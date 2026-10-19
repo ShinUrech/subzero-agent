@@ -1,0 +1,29 @@
+# Secrets and sessions: never commit these
+.env
+.env.*
+!.env.example
+secrets/
+sessions/
+*.session.json
+storage-state*.json
+credentials*
+*.pem
+*.key
+
+# Run output that may contain personal data (screenshots, traces, videos)
+runs/
+artifacts/
+traces/
+*.har
+*.webm
+
+# Node / build
+node_modules/
+dist/
+coverage/
+*.log
+
+# Local database
+*.sqlite
+*.sqlite3
+*.db
