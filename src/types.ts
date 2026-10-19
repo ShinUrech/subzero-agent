@@ -43,7 +43,11 @@ export interface FlowContext {
    * Run one step. On failure: detect blockers (captcha, login code, ...), otherwise try the AI fallback once.
    * `goal` is a plain-language description the AI fallback uses when the scripted action fails.
    */
-  step(name: string, fn: () => Promise<void>, opts?: { goal?: string }): Promise<void>;
+  step(
+    name: string,
+    fn: () => Promise<void>,
+    opts?: { goal?: string; /** default true: run fn again once a human has cleared a blocker */ rerunAfterHuman?: boolean },
+  ): Promise<void>;
   /** The page has reached the final confirm button. We stop here and never click it. */
   reachConfirm(confirm: Locator): Promise<void>;
 }
@@ -64,6 +68,8 @@ export interface RunResult {
   handoffs: string[];
   failureStep?: string;
   failureReason?: FailureReason;
+  /** Product mode only: the owner approved and the final button was pressed. */
+  confirmed: boolean;
   steps: StepLog[];
   aiCalls: AiCallLog[];
   durationS: number;

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
   tokens_out INTEGER NOT NULL DEFAULT 0,
   cost_chf_list REAL,
   blocked_writes INTEGER NOT NULL DEFAULT 0,
+  confirmed INTEGER NOT NULL DEFAULT 0,
   script_version TEXT NOT NULL,
   flow_verified INTEGER NOT NULL DEFAULT 0
 );
@@ -49,5 +50,8 @@ export function openDb(path = process.env.DB_PATH ?? 'data/runs.sqlite'): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  // Older databases: add columns introduced later.
+  const cols = (db.prepare('PRAGMA table_info(runs)').all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('confirmed')) db.exec('ALTER TABLE runs ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0');
   return db;
 }

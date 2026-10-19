@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subzero – tester prototype</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>sub<b>zero</b></header>
+<main>
+
+<section class="card" id="s-intro">
+  <h1>Cancel a subscription with Subzero</h1>
+  <p>Student research prototype (EPFL, CS-500). Subzero logs in for you, finds the cancellation page, and stops before the last click. <b>You</b> decide whether to cancel.</p>
+  <label for="svc">Which subscription?</label>
+  <select id="svc"></select>
+  <div id="plan-wrap" hidden>
+    <label for="plan">Which GitHub plan?</label>
+    <select id="plan"><option value="pro">GitHub Pro (downgrade to Free)</option><option value="copilot">GitHub Copilot</option></select>
+  </div>
+  <label for="owner">Your name</label>
+  <input type="text" id="owner" autocomplete="name">
+  <label for="pass">Tester passcode (from the team)</label>
+  <input type="password" id="pass" autocomplete="off">
+  <div class="notice">
+    <b>Authorization</b>
+    <p style="margin:6px 0 0">I authorize Subzero, acting as my limited agent, to log in to my account for the sole purpose of reaching the cancellation page. I understand that:</p>
+    <ul>
+      <li>this is a research prototype and Subzero will <b>not</b> press the final cancel button unless I approve it;</li>
+      <li>the service's terms may forbid automated access, so the service could restrict my account;</li>
+      <li>my password is used for this one run, kept in memory only, and never stored or logged;</li>
+      <li>I can stop at any time.</li>
+    </ul>
+  </div>
+  <label class="check"><input type="checkbox" id="consent"><span>I own this account and I agree to the above.</span></label>
+  <button id="go-intro">Continue</button>
+  <div class="err" id="e-intro"></div>
+</section>
+
+<section class="card" id="s-creds" hidden>
+  <h1>Log in details</h1>
+  <p>Used for this one run only. Nothing is saved.</p>
+  <label for="user">Email or username</label>
+  <input type="text" id="user" autocomplete="off" autocapitalize="off">
+  <label for="pw">Password</label>
+  <input type="password" id="pw" autocomplete="off">
+  <button id="go-creds">Continue</button>
+  <div class="err" id="e-creds"></div>
+</section>
+
+<section class="card" id="s-ad" hidden>
+  <h1>One moment</h1>
+  <p>Subzero is free: you watch a short ad, then we start.</p>
+  <div class="ad"><small>Advertisement (placeholder)</small><div id="ad-left">…</div><div class="bar"><i id="ad-bar"></i></div></div>
+  <div class="err" id="e-ad"></div>
+</section>
+
+<section class="card" id="s-run" hidden>
+  <h1 id="run-title">Working…</h1>
+  <p id="run-msg"></p>
+  <div id="code-box" hidden>
+    <label for="code">Login code</label>
+    <input type="text" id="code" autocomplete="one-time-code" inputmode="numeric">
+    <button id="go-code">Send code</button>
+  </div>
+  <div id="approve-box" hidden>
+    <p><b>What the service's page says right now</b> (Subzero has not clicked the final button):</p>
+    <pre id="summary"></pre>
+    <button id="yes">Yes, cancel it</button><button class="secondary" id="no">No, stop</button>
+  </div>
+  <button id="stop" class="secondary" style="margin-left:0">Stop</button>
+  <div class="err" id="e-run"></div>
+</section>
+
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

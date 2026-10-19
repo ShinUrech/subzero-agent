@@ -1,0 +1,20 @@
+import { aiFromEnv } from './ai/fallback.js';
+import { openDb } from './db.js';
+import { flows } from './flows/index.js';
+import { logins } from './logins.js';
+import { createApp } from './server.js';
+import type { Host } from './types.js';
+
+const passcode = process.env.TESTER_PASSCODE ?? '';
+if (passcode.length < 8) {
+  console.error('Set TESTER_PASSCODE (at least 8 characters). Product mode stays off without it.');
+  process.exit(1);
+}
+const port = Number(process.env.PORT ?? 8787);
+const host = process.env.HOST ?? '127.0.0.1';
+const adSeconds = Math.max(15, Number(process.env.AD_SECONDS ?? 15)); // the placeholder ad is 15 s or more
+
+createApp({
+  passcode,
+  deps: { flows, logins, db: openDb(), ai: aiFromEnv(), host: (process.env.HOST_LABEL ?? 'other') as Host, adSeconds },
+}).listen(port, host, () => console.log(`Subzero product mode on http://${host}:${port} (put HTTPS in front of it)`));

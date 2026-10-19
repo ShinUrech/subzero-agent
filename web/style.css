@@ -1,0 +1,27 @@
+:root { --night:#061226; --night2:#0c2547; --ice:#a5e4ff; --brand:#0a64a8; --ink:#071a33; --ink2:#44566e; --line:#dbe7f2; --soft:#f1f7fc; --bad:#b91c1c; --ok:#178a4a; }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.5 Inter,system-ui,sans-serif; color:var(--ink); background:linear-gradient(180deg,var(--night),var(--night2) 60%,#134477) fixed; min-height:100vh; }
+header { max-width:640px; margin:0 auto; padding:22px 20px 0; color:#fff; font:700 22px "Space Grotesk",Inter,sans-serif; letter-spacing:-.03em; }
+header b { color:var(--ice); }
+main { max-width:640px; margin:18px auto 60px; padding:0 20px; }
+.card { background:#fff; border-radius:22px; padding:28px; box-shadow:0 30px 60px -30px rgba(0,0,0,.7); }
+h1 { margin:0 0 8px; font:700 28px/1.15 "Space Grotesk",Inter,sans-serif; letter-spacing:-.03em; }
+p { margin:0 0 14px; color:var(--ink2); }
+label { display:block; margin:14px 0 6px; font-weight:600; font-size:14px; }
+input[type=text], input[type=password], select { width:100%; font:inherit; padding:12px 14px; border:1px solid #cbd5e1; border-radius:10px; }
+input:focus, select:focus { outline:2px solid var(--brand); }
+.notice { background:var(--soft); border-radius:14px; padding:14px 16px; font-size:14px; color:var(--ink2); margin:16px 0; }
+.notice ul { margin:8px 0 0; padding-left:18px; }
+.check { display:flex; gap:10px; align-items:flex-start; font-weight:400; font-size:14px; color:var(--ink); }
+.check input { margin-top:4px; width:18px; height:18px; flex:none; }
+button { font:600 16px Inter,system-ui,sans-serif; border:0; border-radius:999px; padding:13px 26px; background:var(--brand); color:#fff; cursor:pointer; margin-top:18px; }
+button.secondary { background:#e2e8f0; color:var(--ink); margin-left:8px; }
+button:disabled { opacity:.45; cursor:default; }
+.err { color:var(--bad); font-size:14px; margin-top:12px; min-height:1.2em; }
+.ad { border:2px dashed #94a3b8; border-radius:16px; padding:36px 20px; text-align:center; background:var(--soft); }
+.ad small { display:block; color:var(--ink2); margin-bottom:10px; letter-spacing:.1em; text-transform:uppercase; }
+.bar { height:8px; background:#e2e8f0; border-radius:99px; overflow:hidden; margin-top:16px; }
+.bar i { display:block; height:100%; width:0; background:var(--brand); transition:width 1s linear; }
+pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:14px; font:13px/1.45 ui-monospace,monospace; max-height:240px; overflow:auto; color:var(--ink); }
+.done { color:var(--ok); } .failed { color:var(--bad); }
+[hidden] { display:none !important; }

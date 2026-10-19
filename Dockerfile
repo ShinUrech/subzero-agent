@@ -5,4 +5,6 @@ COPY package*.json ./
 RUN npm ci
 COPY . .
 ENV BROWSER_CHANNEL=chromium
-CMD ["npx", "tsx", "src/cli.ts"]
+# Product mode server. For the experiment CLI use: docker run ... npx tsx src/cli.ts dryrun ...
+EXPOSE 8787
+CMD ["npx", "tsx", "src/serve.ts"]

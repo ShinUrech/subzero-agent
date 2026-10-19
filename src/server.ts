@@ -1,0 +1,122 @@
+/**
+ * Web API + static pages for PRODUCT mode. Plain node:http, no framework.
+ * Put it behind HTTPS (reverse proxy) on the VM; never expose it over plain HTTP on the internet.
+ * Request bodies (which contain passwords) are never logged.
+ */
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ProductRun, type Deps } from './product.js';
+import type { Service } from './types.js';
+
+export interface AppOptions { deps: Deps; passcode: string; webDir?: string }
+
+const SERVICES: { id: Service; label: string }[] = [
+  { id: 'netflix', label: 'Netflix' },
+  { id: 'spotify', label: 'Spotify' },
+  { id: 'disney', label: 'Disney+' },
+  { id: 'github', label: 'GitHub' },
+];
+const STATIC: Record<string, [string, string]> = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+};
+const sha = (s: string) => createHash('sha256').update(s).digest();
+
+export function createApp({ deps, passcode, webDir }: AppOptions): Server {
+  const dir = webDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
+  const runs = new Map<string, ProductRun>();
+  const hits = new Map<string, number[]>();
+
+  const sweep = setInterval(() => {
+    for (const [id, r] of runs) {
+      const age = Date.now() - (r.finishedAt ?? r.createdAt);
+      if ((r.finishedAt && age > 15 * 60_000) || (!r.finishedAt && r.status === 'created' && age > 10 * 60_000)) runs.delete(id);
+    }
+  }, 60_000);
+  sweep.unref();
+
+  const json = (res: ServerResponse, code: number, body: unknown) => {
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const readBody = (req: IncomingMessage) => new Promise<Record<string, unknown>>((resolve, reject) => {
+    let n = 0; const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => { n += c.length; if (n > 16_384) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}')); } catch { reject(new Error('bad json')); } });
+    req.on('error', reject);
+  });
+  const tooMany = (ip: string) => {
+    const now = Date.now();
+    const recent = (hits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
+    recent.push(now); hits.set(ip, recent);
+    return recent.length > 12;
+  };
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+  return createServer(async (req, res) => {
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+    const url = new URL(req.url ?? '/', 'http://x');
+    const path = url.pathname;
+
+    try {
+      if (req.method === 'GET' && STATIC[path]) {
+        const [file, type] = STATIC[path]!;
+        res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
+        return res.end(await readFile(join(dir, file)));
+      }
+      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES });
+
+      if (req.method === 'POST' && path === '/api/runs') {
+        const ip = req.socket.remoteAddress ?? '?';
+        if (tooMany(ip)) return json(res, 429, { error: 'Too many attempts. Try again later.' });
+        const b = await readBody(req);
+        const given = sha(str(b.passcode, 200));
+        if (!timingSafeEqual(given, sha(passcode))) { await new Promise((r) => setTimeout(r, 800)); return json(res, 403, { error: 'Wrong tester passcode.' }); }
+        if (b.consent !== true) return json(res, 400, { error: 'Consent is required.' });
+        const service = str(b.service, 20) as Service;
+        if (!SERVICES.some((s) => s.id === service)) return json(res, 400, { error: 'Unknown service.' });
+        const username = str(b.username, 200), password = str(b.password, 200), owner = str(b.owner, 60).trim();
+        if (!username || !password || !owner) return json(res, 400, { error: 'Name, username and password are required.' });
+        if ([...runs.values()].some((r) => r.active)) return json(res, 429, { error: 'Another test is running. Try again in a few minutes.' });
+        const plan = b.plan === 'copilot' ? 'copilot' : 'pro';
+        const run = new ProductRun(deps, service, owner, { username, password }, service === 'github' ? { plan } : {});
+        runs.set(run.sid, run);
+        return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
+      }
+
+      const m = path.match(/^\/api\/runs\/([0-9a-f-]{36})(?:\/(start|code|decision|stop))?$/);
+      if (m) {
+        const run = runs.get(m[1]!);
+        if (!run) return json(res, 404, { error: 'Unknown run.' });
+        const action = m[2];
+        if (req.method === 'GET' && !action) {
+          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary });
+        }
+        if (req.method === 'POST' && action === 'start') {
+          const why = run.canStart();
+          if (why) return json(res, 425, { error: why });
+          run.start();
+          return json(res, 202, { ok: true });
+        }
+        if (req.method === 'POST' && action === 'code') {
+          const code = str((await readBody(req)).code, 20).trim();
+          return code && run.provideCode(code) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'No code is needed right now.' });
+        }
+        if (req.method === 'POST' && action === 'decision') {
+          const b = await readBody(req);
+          return run.decide(b.approve === true) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'Nothing to approve right now.' });
+        }
+        if (req.method === 'POST' && action === 'stop') { run.stop(); return json(res, 200, { ok: true }); }
+      }
+      json(res, 404, { error: 'Not found.' });
+    } catch (e) {
+      json(res, 400, { error: e instanceof Error ? e.message : 'Bad request.' });
+    }
+  });
+}

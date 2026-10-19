@@ -31,6 +31,18 @@ export interface RunOptions {
   flowOptions?: FlowOptions;
   db?: Db;
   stepTimeoutMs?: number;
+  /** Called with the DB run id as soon as the run exists (needed to issue approval tokens). */
+  onStart?: (runId: number) => void;
+  onStatus?: (status: 'logging_in' | 'navigating' | 'awaiting_approval') => void;
+  /** Runs first, inside the browser (product mode: log in with the owner's credentials). */
+  login?: (ctx: FlowContext) => Promise<void>;
+  /** Called when a human-only blocker appears. Resolve once handled, or throw to give up. Overrides `assist`. */
+  awaitHuman?: (kind: FailureReason, page: Page) => Promise<void>;
+  /**
+   * Called once the confirm step is reached, while the browser is still open. Product mode waits here for the
+   * owner's approval and presses the button via the guard. Returns whether the cancellation was confirmed.
+   */
+  afterConfirm?: (h: { page: Page; confirm: Locator; runId: number; disarm: () => void }) => Promise<boolean>;
 }
 
 /** Things the AI must never click, whatever the service. */
@@ -48,7 +60,7 @@ function launchOptions(headless: boolean) {
   return { headless, ...(channel === 'chromium' ? {} : { channel }) };
 }
 
-async function waitForHuman(kind: FailureReason): Promise<void> {
+async function waitForHuman(kind: FailureReason, _page?: Page): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   await rl.question(`\n[handoff: ${kind}] Solve it in the browser window, then press Enter here to continue... `);
   rl.close();
@@ -74,6 +86,7 @@ async function applySuggestion(page: Page, s: Suggestion, forbidden: RegExp): Pr
 export async function runFlow(o: RunOptions): Promise<RunResult> {
   const db = o.db ?? openDb();
   const t0 = Date.now();
+  const human = o.awaitHuman ?? (o.assist ? waitForHuman : undefined);
   const stepTimeout = o.stepTimeoutMs ?? 15_000;
   const runId = Number(
     db.prepare(
@@ -81,6 +94,7 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
     ).run(o.flow.service, o.mode, o.host, o.owner, new Date().toISOString(), process.env.SCRIPT_VERSION ?? '0.1.0', o.flow.verified ? 1 : 0)
       .lastInsertRowid,
   );
+  o.onStart?.(runId);
 
   const steps: StepLog[] = [];
   const aiCalls: AiCallLog[] = [];
@@ -88,6 +102,8 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
   let reachedConfirm = false;
   let armed = false;
   let blockedWrites = 0;
+  let confirmed = false;
+  let lastConfirm: Locator | undefined;
   let failureStep: string | undefined;
   let failureReason: FailureReason | undefined;
 
@@ -128,14 +144,18 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
           const msg = e instanceof Error ? e.message.split('\n')[0] ?? 'error' : String(e);
 
           if (reason) {
-            if (o.assist && HUMAN_BLOCKERS.includes(reason)) {
-              handoffs.push(reason);
-              await waitForHuman(reason);
+            if (human && HUMAN_BLOCKERS.includes(reason)) {
+              let cleared = false;
               try {
-                await attempt();
+                await human(reason, page);
+                handoffs.push(reason);
+                if (opts?.rerunAfterHuman === false) cleared = !(await classifyPage(page));
+                else { await attempt(); cleared = true; }
+              } catch { /* could not be cleared */ }
+              if (cleared) {
                 record(name, true, started, false);
                 return;
-              } catch { /* fall through to failure */ }
+              }
             }
             record(name, false, started, false, reason);
             throw new FlowStop(name, reason);
@@ -171,11 +191,20 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
         }, { goal: 'Reach the page that shows the final confirm-cancellation button (do NOT click it).' });
         armed = true;
         reachedConfirm = true;
+        lastConfirm = confirm;
       },
     };
 
     try {
+      if (o.login) {
+        o.onStatus?.('logging_in');
+        await o.login(ctx);
+      }
+      o.onStatus?.('navigating');
       await o.flow.run(ctx);
+      if (reachedConfirm && o.afterConfirm && lastConfirm) {
+        confirmed = await o.afterConfirm({ page, confirm: lastConfirm, runId, disarm: () => { armed = false; } });
+      }
     } catch (e) {
       if (e instanceof FlowStop) {
         failureStep = e.step;
@@ -195,11 +224,11 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
   const durationS = (Date.now() - t0) / 1000;
   db.prepare(
     `UPDATE runs SET duration_s=?, reached_confirm=?, handoffs=?, failure_step=?, failure_reason=?, ai_used=?, ai_calls=?,
-       tokens_in=?, tokens_out=?, cost_chf_list=?, blocked_writes=? WHERE id=?`,
+       tokens_in=?, tokens_out=?, cost_chf_list=?, blocked_writes=?, confirmed=? WHERE id=?`,
   ).run(
     durationS, reachedConfirm ? 1 : 0, JSON.stringify(handoffs), failureStep ?? null, failureReason ?? null,
     aiCalls.length > 0 ? 1 : 0, aiCalls.length, tokensIn, tokensOut,
-    aiCalls.length > 0 ? costChf(tokensIn, tokensOut) : 0, blockedWrites, runId,
+    aiCalls.length > 0 ? costChf(tokensIn, tokensOut) : 0, blockedWrites, confirmed ? 1 : 0, runId,
   );
   const insStep = db.prepare(`INSERT INTO steps (run_id, seq, name, ok, ms, used_ai, error) VALUES (?,?,?,?,?,?,?)`);
   steps.forEach((s, i) => insStep.run(runId, i, s.name, s.ok ? 1 : 0, s.ms, s.usedAi ? 1 : 0, s.error ?? null));
@@ -209,6 +238,6 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
   return {
     runId, service: o.flow.service as Service, reachedConfirm, handoffs,
     ...(failureStep ? { failureStep } : {}), ...(failureReason ? { failureReason } : {}),
-    steps, aiCalls, durationS,
+    confirmed, steps, aiCalls, durationS,
   };
 }

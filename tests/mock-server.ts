@@ -12,6 +12,13 @@ export async function startMock(): Promise<Mock> {
     const u = req.url ?? '/';
     const send = (html: string, status = 200) => { res.writeHead(status, { 'content-type': 'text/html' }); res.end(page(html)); };
     if (req.method === 'POST' && u === '/api/confirm') { confirms++; res.writeHead(200); res.end('cancelled'); return; }
+    if (u === '/auth' || u === '/auth?code=1') {
+      const next = u.endsWith('code=1') ? '/code' : '/account';
+      return send(`<h1>Welcome</h1><label>Username <input name="u"></label><label>Password <input type="password" name="p"></label><button onclick="location.href='${next}'">Continue</button>`);
+    }
+    if (u === '/code') {
+      return send(`<h1>Enter the verification code we emailed you</h1><form onsubmit="location.href='/account';return false"><label>Verification code <input name="c"></label></form>`);
+    }
     if (u === '/login') return send('<h1>Sign in</h1><label>Email <input></label><button>Sign in</button>');
     if (u === '/protected') { res.writeHead(302, { location: '/login' }); res.end(); return; }
     if (u === '/captcha') return send('<h1>Please verify you are human</h1>');

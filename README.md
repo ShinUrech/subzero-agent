@@ -29,14 +29,19 @@ npm run cli -- wipe             # delete saved sessions at the end of the experi
 ```
 `dryrun` only ever walks to the confirm step. It cannot press it: the click lives in `src/guard.ts` and needs an owner-approval token that dry runs never get. As a second layer, once the confirm step is reached the browser aborts every request that could change data (counted as `blocked_writes`).
 
-## Status (week 1)
+## Product mode (web form)
+```bash
+TESTER_PASSCODE=<something long> npm run serve     # http://127.0.0.1:8787 (put HTTPS in front of it, see docs/DEPLOY.md)
+```
+Flow: consent and authorization notice -> login form -> placeholder ad (15 s minimum, enforced by the server) -> Subzero logs in and walks to the confirm step -> the owner sees what the page says and approves or stops. A login code is requested from the owner when the service asks for one. The password is held in memory for that one run, then dropped; a test checks it never reaches the database. Only invited testers (passcode), one run at a time.
+
+## Status
 | Part | State |
 |---|---|
 | Runner, run log (SQLite), report, blockers (captcha / login code / re-ask password / expired session) | Built and tested against a mock site |
 | Confirm guard + write-blocking safety net | Built and tested |
 | Encrypted session vault | Built and tested |
 | AI fallback (text only, OpenAI-compatible, tokens and cost logged) | Built, tested with a fake model; not tried against a real model |
-| GitHub and Netflix flows | Written from help pages, **unverified** against live accounts |
-| Spotify, Disney+ flows | Not started (need a live walkthrough first) |
-| Web UI, API, placeholder ad, approve step | Not started (week 3) |
+| Product mode: server, tester web page, placeholder ad, login code, approval step | Built; 8 integration tests against the mock site |
+| Flows for GitHub, Netflix, Spotify, Disney+ and their password logins | Written from help pages and **unverified** against live accounts. Disney+ is the weakest (2021 sources only). |
 | Docker image | Draft, never built |

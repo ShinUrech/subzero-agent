@@ -10,7 +10,8 @@
   "scripts": {
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "serve": "tsx src/serve.ts"
   },
   "dependencies": {
     "playwright": "^1.64.1"
