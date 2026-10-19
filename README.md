@@ -16,3 +16,27 @@ Part of the CS-500 AI Product Management project (Group 11). The fake-door site 
 - Only the owners' own accounts, with their written consent; capped logins per day; no scaling.
 - Never commit credentials, session files or run artifacts (see `.gitignore`).
 - Services' terms of service forbid automated access; this is reported as a finding.
+
+## Quick start
+```bash
+npm install
+cp .env.example .env            # then fill in SESSION_PASSPHRASE (and AI_* if you have model access)
+npm test                        # 15 tests: confirm guard, vault, runner against a mock site
+npm run cli -- session:capture github --owner <name>   # log in by hand once; saves the session, not the password
+npm run cli -- dryrun github --owner <name> --n 5 --host laptop [--assist] [--ai] [--plan pro|copilot]
+npm run cli -- report
+npm run cli -- wipe             # delete saved sessions at the end of the experiment
+```
+`dryrun` only ever walks to the confirm step. It cannot press it: the click lives in `src/guard.ts` and needs an owner-approval token that dry runs never get. As a second layer, once the confirm step is reached the browser aborts every request that could change data (counted as `blocked_writes`).
+
+## Status (week 1)
+| Part | State |
+|---|---|
+| Runner, run log (SQLite), report, blockers (captcha / login code / re-ask password / expired session) | Built and tested against a mock site |
+| Confirm guard + write-blocking safety net | Built and tested |
+| Encrypted session vault | Built and tested |
+| AI fallback (text only, OpenAI-compatible, tokens and cost logged) | Built, tested with a fake model; not tried against a real model |
+| GitHub and Netflix flows | Written from help pages, **unverified** against live accounts |
+| Spotify, Disney+ flows | Not started (need a live walkthrough first) |
+| Web UI, API, placeholder ad, approve step | Not started (week 3) |
+| Docker image | Draft, never built |
