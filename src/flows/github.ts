@@ -2,15 +2,21 @@ import type { Flow } from '../types.js';
 import { clickable } from './helpers.js';
 
 /**
- * GitHub: Pro -> Settings > Billing and licensing > plan "Edit" > "Downgrade to Free" > "I understand. Continue with downgrade".
- *         Copilot -> Billing > Licensing > Copilot > "Manage subscription" > "Cancel subscription" > "Cancel Copilot Pro".
- * We stop BEFORE the last button. Source: docs.github.com billing pages. UNVERIFIED against a live account.
+ * GitHub (English UI, new billing platform), path observed LIVE on 2026-11-05 for GitHub Pro:
+ *   /settings/billing/licensing -> "Current GitHub base plan: GitHub Pro" with an "Edit" button
+ *   click "Edit"                 -> menu: "Switch to yearly billing" | "Downgrade to Free"
+ *   click "Downgrade to Free"    -> dialog "Are you sure you want to downgrade?" listing what is lost,
+ *                                   buttons "Close" | "I understand. Continue with downgrade."  <- FINAL
+ *   After the final click: plan shows "Downgrade pending", effective at the end of the billing period.
+ * Copilot (Manage subscription > Cancel subscription > "Cancel Copilot ...") is from the docs only: UNVERIFIED.
+ * `verified` stays false until this code is dry-run end to end: the walkthrough account now has a pending
+ * downgrade, so a dry run needs an account that is still on a paid plan.
  * GitHub may ask to re-confirm the password or 2FA before billing changes ("sudo mode"): logged as reauth_prompt.
  */
 export const github: Flow = {
   service: 'github',
   verified: false,
-  finalButton: /continue with downgrade|cancel copilot/i,
+  finalButton: /continue with downgrade|cancel copilot|i understand/i,
 
   async run({ page, step, reachConfirm, options }) {
     const plan = options.plan ?? 'pro';
@@ -29,15 +35,16 @@ export const github: Flow = {
       return;
     }
 
-    await step('open billing', async () => {
-      await page.goto('https://github.com/settings/billing', { waitUntil: 'domcontentloaded' });
-    }, { goal: 'Open GitHub Settings > Billing and licensing.' });
-    await step('open plan editor', async () => {
-      await clickable(page, /^edit$/i).click();
-    }, { goal: 'Open the editor for the current plan ("Edit" next to Current plan).' });
+    await step('open licensing', async () => {
+      await page.goto('https://github.com/settings/billing/licensing', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('button', { name: 'Edit', exact: true }).waitFor({ state: 'visible' });
+    }, { goal: 'Open GitHub Settings > Billing and licensing > Licensing, which shows the current base plan.' });
+    await step('open plan menu', async () => {
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    }, { goal: 'Click "Edit" next to the current GitHub base plan.' });
     await step('choose downgrade', async () => {
-      await clickable(page, /downgrade to free/i).click();
-    }, { goal: 'Choose "Downgrade to Free". Not the final "Continue with downgrade" button.' });
+      await page.getByRole('menuitem', { name: 'Downgrade to Free', exact: true }).click();
+    }, { goal: 'Choose "Downgrade to Free" in the menu. Not the final "Continue with downgrade" button.' });
     await reachConfirm(page.getByRole('button', { name: /continue with downgrade/i }));
   },
 };

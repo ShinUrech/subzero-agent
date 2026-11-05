@@ -20,7 +20,7 @@ const opt = (name: string, def?: string) => {
 };
 
 const HELP = `Subzero agent
-  session:capture <service> --owner <name>   log in by hand once; saves the session (not the password), encrypted
+  session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (GitHub only)
   dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--ai] [--plan pro|copilot] [--delay-s 60]
   recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
@@ -42,9 +42,22 @@ async function main() {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(LOGIN_URL[service]!);
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    await rl.question(`\nLog in to ${service} in the browser window (you type the password, we never see it).\nPress Enter here when you are logged in... `);
-    rl.close();
+    if (flag('auto')) {
+      // No keyboard needed: wait until the page itself shows we are logged in (GitHub), or time out.
+      const waitMs = Number(opt('wait-s', '300')) * 1000;
+      console.log(`\nLog in to ${service} in the browser window (you type the password, we never see it). Waiting up to ${waitMs / 1000}s...`);
+      const t0 = Date.now();
+      let ok = false;
+      while (Date.now() - t0 < waitMs && !ok) {
+        ok = await page.evaluate(() => !!document.querySelector('meta[name="user-login"]')?.getAttribute('content')).catch(() => false);
+        if (!ok) await page.waitForTimeout(1500);
+      }
+      if (!ok) { await browser.close(); throw new Error('Not logged in before the time limit; nothing saved.'); }
+    } else {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      await rl.question(`\nLog in to ${service} in the browser window (you type the password, we never see it).\nPress Enter here when you are logged in... `);
+      rl.close();
+    }
     const file = saveSession(service, owner, await context.storageState());
     await browser.close();
     console.log(`Saved encrypted session to ${file}\nDelete it at the end of the experiment: npm run cli wipe`);
