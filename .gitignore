@@ -30,3 +30,6 @@ coverage/
 *.sqlite
 *.sqlite3
 *.db
+
+# One-off exploration scripts
+scratch/

@@ -1,34 +1,41 @@
 import type { Flow } from '../types.js';
-import { clickable, clickIfVisible } from './helpers.js';
 
 /**
- * Disney+: profile > Account > Subscription > "Cancel Subscription" > reason survey > final button.
- * Source: 2021 articles only (heise, PCtipp); Disney's own help pages could not be read. LOW CONFIDENCE and
- * UNVERIFIED: do a live walkthrough with a real account before trusting any of these names.
+ * Disney+ (UK/EU account, English), path observed LIVE on 2026-11-05:
+ *   /account/subscription -> redirects to /commerce/subscription: buttons "Change", "Pause Subscription", "Cancel Subscription"
+ *   click "Cancel Subscription"  -> /commerce/cancel/recommendations: "Keep Subscription" | "Continue to Cancel"
+ *   click "Continue to Cancel"   -> /commerce/cancel/pause (pause offer): "Pause Subscription" | "Keep Subscription" | "Cancel Subscription"
+ *   click "Cancel Subscription" HERE is the FINAL button: it cancels at once and lands on /commerce/cancel/success
+ *   (optional "why did you cancel" survey + "Restart Subscription"). Nothing else needs to be clicked.
+ *
+ * The final button has the SAME name as the first-step button, so we only treat it as final on the /pause page.
+ * `verified` stays false until this code has been dry-run end to end: the account used for the walkthrough is now
+ * cancelled, so a dry run needs another owner's active Disney+ subscription.
+ * Other locales (de-ch, fr-ch) will use different button names.
  */
 export const disney: Flow = {
   service: 'disney',
   verified: false,
-  finalButton: /complete cancell?ation|k[uü]ndigung abschliessen|nein,? danke.*k[uü]ndigen|no,? thanks.*cancel/i,
+  // Also forbids the AI from clicking "Cancel Subscription" anywhere, which is the safe side.
+  finalButton: /cancel subscription/i,
 
   async run({ page, step, reachConfirm }) {
     await step('open subscription page', async () => {
       await page.goto('https://www.disneyplus.com/account/subscription', { waitUntil: 'domcontentloaded' });
-    }, { goal: 'Open the Disney+ account page that shows the subscription.' });
+      await page.getByRole('button', { name: 'Cancel Subscription', exact: true }).waitFor({ state: 'visible' });
+    }, { goal: 'Open the Disney+ account subscription page while logged in.' });
 
     await step('start cancellation', async () => {
-      await clickable(page, /cancel subscription|abo k[uü]ndigen/i).click();
-    }, { goal: 'Click the button that starts cancelling the Disney+ subscription. Not the final confirm.' });
+      await page.getByRole('button', { name: 'Cancel Subscription', exact: true }).click();
+      await page.waitForURL(/\/commerce\/cancel\/recommendations/);
+    }, { goal: 'Click "Cancel Subscription" on the subscription page. This only opens the retention offer.' });
 
-    // Disney+ is reported to ask for a reason first.
-    await step('answer reason survey', async () => {
-      const radio = page.getByRole('radio').first();
-      if (await radio.isVisible().catch(() => false)) await radio.check();
-      await clickIfVisible(page, /^(continue|weiter|next)$/i);
-    });
+    await step('continue past the retention offer', async () => {
+      await page.getByRole('button', { name: 'Continue to Cancel', exact: true }).click();
+      await page.waitForURL(/\/commerce\/cancel\/pause/);
+    }, { goal: 'Click "Continue to Cancel" (not "Keep Subscription") on the retention offer page.' });
 
-    await reachConfirm(page.getByRole('button', {
-      name: /complete cancell?ation|k[uü]ndigung abschliessen|nein,? danke.*k[uü]ndigen|no,? thanks.*cancel/i,
-    }));
+    // The pause-offer page: its "Cancel Subscription" button really cancels, so we stop here.
+    await reachConfirm(page.getByRole('button', { name: 'Cancel Subscription', exact: true }));
   },
 };
