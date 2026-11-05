@@ -1,31 +1,37 @@
 import type { Flow } from '../types.js';
-import { clickable, clickIfVisible } from './helpers.js';
 
 /**
- * Spotify Premium: account page > subscription/manage > "Cancel subscription" > (stay offer) > final confirm.
- * Source: support.spotify.com "cancel premium" page. UNVERIFIED against a live account: the exact name of the
- * final button is a guess (English and German variants), to be fixed in the live walkthrough.
- * The login has a reCAPTCHA that cannot be switched off, so a saved session is the realistic way in.
+ * Spotify Premium (English UI), path observed LIVE on 2026-11-05, walked to the confirmation page and STOPPED
+ * (the owner kept the subscription):
+ *   /<locale>/account/overview  -> link "Cancel subscription"
+ *   /<locale>/account/cancel/   -> "How you listen will change ... you'll switch to our free service on <date>"
+ *                                  buttons: "Back to account" | the confirm button (accessible name "Yes, cancel",
+ *                                  visible text "Continue to cancel"). Whether anything follows it is UNVERIFIED.
+ *
+ * IMPORTANT FINDING: Spotify's login CANNOT be automated. A browser launched by Playwright gets "Something went
+ * wrong" at the reCAPTCHA, and a saved session is rejected when replayed (back to the login page).
+ * What works: the owner logs in by hand in a normal Chrome started with --remote-debugging-port, then the tool
+ * attaches to that window (scratch/explore.mts ATTACH=...). A fully unattended Spotify run is not possible.
+ *
+ * `verified` stays false: this code has not been run end to end.
  */
 export const spotify: Flow = {
   service: 'spotify',
   verified: false,
-  finalButton: /yes,? cancel|ja,? (abo )?k[uü]ndigen|confirm cancel|oui,? annuler|cancel premium/i,
+  // The confirm button's accessible name is "Yes, cancel"; its visible text is "Continue to cancel".
+  finalButton: /yes,? cancel|continue to cancel/i,
 
   async run({ page, step, reachConfirm }) {
-    await step('open subscription page', async () => {
-      await page.goto('https://www.spotify.com/account/subscription/manage/', { waitUntil: 'domcontentloaded' });
-    }, { goal: 'Open the Spotify account page that manages the Premium subscription.' });
+    await step('open account overview', async () => {
+      await page.goto('https://www.spotify.com/account/overview/', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('link', { name: 'Cancel subscription', exact: true }).waitFor({ state: 'visible' });
+    }, { goal: 'Open the Spotify account overview while logged in.' });
 
-    await step('start cancellation', async () => {
-      await clickable(page, /cancel (subscription|premium)|abo k[uü]ndigen|annuler l.abonnement/i).click();
-    }, { goal: 'Click the button that starts cancelling Spotify Premium. Not the final confirm.' });
+    await step('open cancellation page', async () => {
+      await page.getByRole('link', { name: 'Cancel subscription', exact: true }).click();
+      await page.waitForURL(/\/account\/cancel\//);
+    }, { goal: 'Follow the "Cancel subscription" link. This only opens the confirmation page.' });
 
-    // Spotify may show a "stay" offer or a list of features you lose before the final confirm.
-    await step('dismiss offers', async () => {
-      await clickIfVisible(page, /continue (to cancel)?|no,? thanks|weiter|cancel anyway/i);
-    });
-
-    await reachConfirm(page.getByRole('button', { name: /yes,? cancel|ja,? (abo )?k[uü]ndigen|confirm cancel|oui,? annuler|cancel premium/i }));
+    await reachConfirm(page.getByRole('button', { name: /yes,? cancel/i }));
   },
 };

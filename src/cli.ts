@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
-import { chromium } from 'playwright';
+import { chromium, type Page } from 'playwright';
 import { aiFromEnv } from './ai/fallback.js';
 import { openDb } from './db.js';
 import { listInteractive, pathOnly } from './recon.js';
@@ -20,12 +20,28 @@ const opt = (name: string, def?: string) => {
 };
 
 const HELP = `Subzero agent
-  session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (GitHub only)
+  session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (github, netflix, spotify)
   dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--ai] [--plan pro|copilot] [--delay-s 60]
   recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
   wipe                                        delete all saved sessions
 Services: ${Object.keys(flows).join(', ')}.  Needs SESSION_PASSPHRASE.  See .env.example.`;
+
+/** Has the owner finished logging in? Checked from what the page itself shows; no credentials involved. */
+async function loggedIn(service: Service, page: Page): Promise<boolean> {
+  const u = (() => { try { return new URL(page.url()); } catch { return null; } })();
+  if (!u) return false;
+  if (service === 'github') {
+    return page.evaluate(() => !!document.querySelector('meta[name="user-login"]')?.getAttribute('content')).catch(() => false);
+  }
+  if (service === 'netflix') {
+    return u.hostname.endsWith('netflix.com') && /\/(browse|profilesgate|youraccount|account|cancelplan)/i.test(u.pathname);
+  }
+  if (service === 'spotify') {
+    return u.hostname.endsWith('spotify.com') && u.hostname !== 'accounts.spotify.com' && !/login|challenge/i.test(u.pathname);
+  }
+  return false;
+}
 
 function serviceArg(): Service {
   const s = positional[0] as Service | undefined;
@@ -49,7 +65,7 @@ async function main() {
       const t0 = Date.now();
       let ok = false;
       while (Date.now() - t0 < waitMs && !ok) {
-        ok = await page.evaluate(() => !!document.querySelector('meta[name="user-login"]')?.getAttribute('content')).catch(() => false);
+        ok = await loggedIn(service, page);
         if (!ok) await page.waitForTimeout(1500);
       }
       if (!ok) { await browser.close(); throw new Error('Not logged in before the time limit; nothing saved.'); }
