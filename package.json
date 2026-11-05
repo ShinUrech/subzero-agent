@@ -8,10 +8,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "cli": "tsx src/cli.ts",
+    "cli": "node --env-file-if-exists=.env --import tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "serve": "tsx src/serve.ts"
+    "serve": "node --env-file-if-exists=.env --import tsx src/serve.ts"
   },
   "dependencies": {
     "playwright": "^1.64.1"

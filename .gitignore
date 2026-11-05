@@ -10,6 +10,9 @@ credentials*
 *.pem
 *.key
 
+# Recon output lists page element names (can include personal data)
+recon/
+
 # Run output that may contain personal data (screenshots, traces, videos)
 runs/
 artifacts/

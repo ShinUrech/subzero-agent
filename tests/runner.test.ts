@@ -114,3 +114,20 @@ describe('runner against the mock site', () => {
     expect(text).toContain('session_expired');
   });
 });
+
+import { listInteractive } from '../src/recon.js';
+import { chromium } from 'playwright';
+
+describe('recon', () => {
+  it('lists only roles and names, and never clicks', async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const page = await browser.newPage();
+    const before = mock.confirmCount();
+    await page.goto(`${mock.url}/confirm`);
+    const items = await listInteractive(page);
+    await browser.close();
+    expect(items).toContain('button "Finish Cancellation"');
+    expect(items.join('\n')).not.toContain('Are you sure');   // headings/text are not kept
+    expect(mock.confirmCount()).toBe(before);
+  });
+});

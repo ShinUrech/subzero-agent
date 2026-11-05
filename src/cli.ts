@@ -1,7 +1,9 @@
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { chromium } from 'playwright';
 import { aiFromEnv } from './ai/fallback.js';
 import { openDb } from './db.js';
+import { listInteractive, pathOnly } from './recon.js';
 import { flows, LOGIN_URL } from './flows/index.js';
 import { report } from './report.js';
 import { runFlow } from './runner.js';
@@ -20,6 +22,7 @@ const opt = (name: string, def?: string) => {
 const HELP = `Subzero agent
   session:capture <service> --owner <name>   log in by hand once; saves the session (not the password), encrypted
   dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--ai] [--plan pro|copilot] [--delay-s 60]
+  recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
   wipe                                        delete all saved sessions
 Services: ${Object.keys(flows).join(', ')}.  Needs SESSION_PASSPHRASE.  See .env.example.`;
@@ -65,6 +68,35 @@ async function main() {
         `${r.handoffs.length ? ` handoffs=${r.handoffs.join(',')}` : ''} ${r.durationS.toFixed(1)}s ai-calls=${r.aiCalls.length}`);
       if (i < n) await new Promise((res) => setTimeout(res, Number(opt('delay-s', '60')) * 1000));
     }
+  } else if (cmd === 'recon') {
+    const service = serviceArg();
+    const owner = opt('owner');
+    if (!owner) throw new Error('--owner is required');
+    const START: Record<Service, string> = {
+      disney: 'https://www.disneyplus.com/account/subscription',
+      netflix: 'https://www.netflix.com/account',
+      spotify: 'https://www.spotify.com/account/subscription/manage/',
+      github: 'https://github.com/settings/billing',
+    };
+    const browser = await chromium.launch({ headless: false, ...(process.env.BROWSER_CHANNEL === 'chromium' ? {} : { channel: process.env.BROWSER_CHANNEL ?? 'chrome' }) });
+    const context = await browser.newContext({ storageState: loadSession(service, owner) as never });
+    const page = await context.newPage();
+    await page.goto(opt('url', START[service])!, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    mkdirSync('recon', { recursive: true, mode: 0o700 });
+    const file = `recon/${service}-${Date.now()}.txt`;
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    console.log(`\nRECON (read-only). Click through the cancellation pages yourself in the browser window.\nSTOP BEFORE THE FINAL BUTTON: never click the one that really cancels.\nOn each new page, come back here and press Enter to list its buttons. Type q + Enter when done.\nOutput file: ${file}\n`);
+    for (let n = 1; ; n++) {
+      const a = (await rl.question(`[page ${n}] Press Enter to list this page (q to quit): `)).trim().toLowerCase();
+      if (a === 'q') break;
+      const items = await listInteractive(page);
+      const block = `--- page ${n}: ${pathOnly(page.url())} ---\n${items.join('\n')}\n`;
+      appendFileSync(file, block, { mode: 0o600 });
+      console.log(block);
+    }
+    rl.close();
+    await browser.close();
+    console.log(`Saved ${file}. Tell Claude the file path or paste its contents.`);
   } else if (cmd === 'report') {
     console.log(report(openDb()));
   } else if (cmd === 'wipe') {
