@@ -43,7 +43,8 @@ Flow: consent and authorization notice -> login form -> placeholder ad (15 s min
 | Encrypted session vault | Built and tested |
 | AI fallback (text only, OpenAI-compatible, tokens and cost logged) | Built, tested with a fake model; not tried against a real model |
 | Product mode: server, tester web page, placeholder ad, login code, approval step | Built; 8 integration tests against the mock site |
-| Netflix flow and password logins | Written from help pages and **unverified** against live accounts (no Netflix test account yet). |
+| Netflix flow | **Path observed live (2026-11-09)** on a German account: `/cancelplan` goes straight to the final page; final button is `data-uia="action-finish-cancellation"` (language independent). Stopped there, nothing cancelled. Code not yet dry-run end to end. |
+| Password logins (product mode) | Written from guesses, **unverified**. |
 | Spotify flow | **Path observed live (2026-11-05)** up to the confirmation page, then stopped. **Finding: Spotify's login cannot be automated** (reCAPTCHA blocks automated browsers; saved sessions are rejected). A human must log in. |
 | GitHub Pro flow | **Path observed live (2026-11-05)**: Edit > Downgrade to Free > "I understand. Continue with downgrade." (final). Copilot path is docs-only. Code not yet dry-run end to end. |
 | Disney+ flow | **Path observed live (2026-11-05)**: 3 pages, the final button is "Cancel Subscription" on the pause-offer page. Code not yet dry-run end to end (the test account is now cancelled). |
