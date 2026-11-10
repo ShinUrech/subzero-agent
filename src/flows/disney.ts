@@ -16,6 +16,9 @@ import type { Flow } from '../types.js';
  */
 export const disney: Flow = {
   service: 'disney',
+  startUrl: 'https://www.disneyplus.com/account/subscription',
+  stopPath: /\/commerce\/cancel\/(pause|success)/,
+  finalLocator: (page) => page.getByRole('button', { name: /^(cancel subscription|continue to cancel)$/i }),
   verified: true, // one clean end-to-end dry run on 2026-11-11 (run #3); two earlier runs failed on the renamed button
   // Also forbids the AI from clicking "Cancel Subscription" anywhere, which is the safe side.
   finalButton: /cancel subscription|continue to cancel/i,
@@ -42,6 +45,6 @@ export const disney: Flow = {
     }, { goal: 'Click "Continue to Cancel" (not "Keep Subscription") on the retention offer page.' });
 
     // The pause-offer page: its "Cancel Subscription" button really cancels, so we stop here.
-    await reachConfirm(page.getByRole('button', { name: /^(cancel subscription|continue to cancel)$/i }));
+    await reachConfirm(disney.finalLocator!(page));
   },
 };

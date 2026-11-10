@@ -104,8 +104,11 @@
     const pass = h('input', { type: 'password', id: 'f-pass', value: passcode, autocomplete: 'off' });
     const ok = h('input', { type: 'checkbox' });
     const err = h('div', { class: 'err' });
+    const mode = { v: cfg.ai ? 'ai' : 'scripted' };
+    const radio = (val, text) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'f-mode', value: val, checked: mode.v === val ? 'checked' : false, onchange: () => { mode.v = val; } }), h('span', {}, text));
     show(h('h2', {}, `Cancel ${s.name}`),
       h('p', {}, 'Subzero will open the service, walk the cancellation pages, and stop one click before cancelling. You decide.'),
+      cfg.ai ? h('div', { class: 'box' }, h('b', {}, 'Who drives the browser?'), radio('ai', 'AI agent (Claude decides every click)'), radio('scripted', 'Script (fixed steps, no AI)')) : false,
       h('label', { for: 'f-name' }, 'Your name'), name, h('label', { for: 'f-pass' }, 'Tester passcode'), pass,
       h('div', { class: 'box' }, 'I authorize Subzero, acting as my limited agent, to reach the cancellation page of my account. It will not press the final button unless I approve. The service’s terms may forbid automated access. I can stop at any time.'),
       h('label', { class: 'check' }, ok, h('span', {}, 'I own this account and I agree.')), err,
@@ -115,7 +118,7 @@
           if (!name.value.trim() || !pass.value) { err.textContent = 'Please fill in your name and the passcode.'; return; }
           if (!ok.checked) { err.textContent = 'Please tick the box to continue.'; return; }
           owner = name.value; passcode = pass.value;
-          const r = await post('/api/runs', { service: s.id, owner, passcode, consent: true, demo: true });
+          const r = await post('/api/runs', { service: s.id, owner, passcode, consent: true, demo: true, mode: mode.v });
           if (!r.ok) { err.textContent = r.data.error || 'Could not start.'; return; }
           sid = r.data.sid; ad(s, r.data.adSeconds);
         } }, 'Continue'),
@@ -155,8 +158,9 @@
       h('div', { class: 'btns' },
         h('button', { onclick: () => post(`/api/runs/${sid}/decision`, { approve: true }) }, 'Yes, cancel it'),
         h('button', { class: 'ghost', onclick: () => post(`/api/runs/${sid}/decision`, { approve: false }) }, 'No, stop')));
+    const statsEl = h('p', { class: 'note' });
     const closeBtn = h('div', { class: 'btns', hidden: true }, h('button', { class: 'ghost', onclick: close }, 'Close'));
-    show(title, msg, steps, code, approve, err, closeBtn);
+    show(title, msg, steps, code, approve, statsEl, err, closeBtn);
     poll = setInterval(async () => {
       const r = await fetch(`/api/runs/${sid}`); if (!r.ok) return;
       const d = await r.json();
@@ -168,6 +172,7 @@
       if (!['done', 'stopped', 'failed'].includes(d.status)) title.textContent = { awaiting_approval: 'Your decision', needs_code: 'Login code needed', cancelling: 'Cancelling…' }[d.status] || 'Working…';
       if (['done', 'stopped', 'failed'].includes(d.status)) {
         clearInterval(poll); running = false; closeBtn.hidden = false;
+        if (d.stats) statsEl.textContent = `AI agent: ${d.stats.turns} turns, ${d.stats.tokens.toLocaleString('en-GB')} tokens, about US$${d.stats.costUsd.toFixed(2)}, ${d.stats.seconds} s in total.`;
         title.textContent = { done: 'Cancelled', stopped: 'Stopped, nothing cancelled', failed: 'Could not finish' }[d.status];
         title.className = d.status === 'done' ? 'good' : d.status === 'failed' ? 'badtxt' : '';
         if (d.status === 'done') { s.cancelled = true; s.plan = 'Cancelled with Subzero'; s.endsLabel = 'Ends at the end of the billing period'; renderAll(); }

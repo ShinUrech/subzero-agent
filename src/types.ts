@@ -59,6 +59,12 @@ export interface Flow {
   /** Accessible name of the final confirm button. The AI fallback is never allowed to click anything matching it. */
   finalButton: RegExp;
   run(ctx: FlowContext): Promise<void>;
+  /** Where the AI agent starts (a logged-in page of the service). */
+  startUrl?: string;
+  /** Pages where the AI agent is NOT allowed to click any more (the last step before cancelling). Enforced in code. */
+  stopPath?: RegExp;
+  /** The final confirm button on the stop page. Pressed only after the owner approves. */
+  finalLocator?(page: Page): Locator;
   /** After the owner-approved final click: did the service really accept it? Optional. */
   confirmed?(page: Page): Promise<boolean>;
 }

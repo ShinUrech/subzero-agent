@@ -73,7 +73,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
         return res.end(await readFile(join(dir, file)));
       }
-      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner });
+      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: !!deps.aiAgent && !!deps.demoOwner });
 
       if (req.method === 'POST' && path === '/api/runs') {
         const ip = req.socket.remoteAddress ?? '?';
@@ -89,7 +89,8 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (!owner || (!demo && (!username || !password))) return json(res, 400, { error: 'Name, username and password are required.' });
         if ([...runs.values()].some((r) => r.active)) return json(res, 429, { error: 'Another test is running. Try again in a few minutes.' });
         const plan = b.plan === 'copilot' ? 'copilot' : 'pro';
-        const run = new ProductRun(deps, service, owner, demo ? undefined : { username, password }, service === 'github' ? { plan } : {});
+        const mode = b.mode === 'ai' && demo && deps.aiAgent ? 'ai' : 'scripted';
+        const run = new ProductRun(deps, service, owner, demo ? undefined : { username, password }, service === 'github' ? { plan } : {}, mode);
         runs.set(run.sid, run);
         return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
       }
@@ -100,7 +101,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (!run) return json(res, 404, { error: 'Unknown run.' });
         const action = m[2];
         if (req.method === 'GET' && !action) {
-          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary, steps: run.stepsDone });
+          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary, steps: run.stepsDone, mode: run.mode, stats: run.stats ?? null });
         }
         if (req.method === 'POST' && action === 'start') {
           const why = run.canStart();

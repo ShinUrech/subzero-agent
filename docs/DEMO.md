@@ -43,3 +43,20 @@ The browser window shows only the real Disney+ pages, with a pause around every 
 
 ## After the demo
 Delete saved logins: `npm run cli -- wipe`. Stop the server. If a real cancellation was done, check the confirmation email.
+
+## AI-agent version (the one for the class demo)
+```bash
+cd ~/subzero-agent
+DEMO_OWNER=shin HEADED=1 TESTER_PASSCODE=<pick one> npm run serve
+# open http://127.0.0.1:8787/dashboard
+```
+Click **Cancel with Subzero** on Disney+, keep **AI agent (Claude decides every click)** selected, tick consent, Continue.
+After the ad, a visible Chrome window opens on your Disney+ account and a real Claude agent (Claude Code, run in the background by the server)
+decides each click. Its only tool is `src/agent/browser-tool.ts` (look / click / finish). The tool refuses every click on the service's last pages,
+enforced in code, so the final click is only ever made by the server after you press **Yes, cancel it** (guarded by an approval token).
+The web page shows the agent's steps with its own one-sentence reasons, then your decision, then what the run cost.
+
+Measured on 2026-11-12 (declined at the approval screen): 5 turns, 76,115 tokens, about US$0.08, about 40 s of agent time, about 55 s from clicking to the approval screen.
+- It uses your own Claude Code login and usage. `AI_AGENT=off` disables the AI mode; `AI_AGENT_MODEL=haiku` makes it cheaper and faster (not tested).
+- The agent sees only button and link names, never page text or your login.
+- If the AI mode misbehaves on stage, pick **Script** in the same dialog: same page, no AI.

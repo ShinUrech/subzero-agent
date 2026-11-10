@@ -2,8 +2,13 @@
  * Product mode: one web-form run. The tester's password lives ONLY in this object's memory, is dropped as soon as
  * the run ends, and is never written to the database, logs or screenshots.
  */
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { Page } from 'playwright';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Page } from 'playwright';
 import type { AiFallback } from './ai/fallback.js';
 import type { Db } from './db.js';
 import { confirmCancellation, issueApproval } from './guard.js';
@@ -15,7 +20,13 @@ import type { FailureReason, Flow, FlowOptions, Host, RunResult, Service } from 
 export type Status =
   | 'created' | 'running' | 'needs_code' | 'awaiting_approval' | 'cancelling' | 'done' | 'stopped' | 'failed';
 
+export interface AiAgentConfig { bin: string; model: string; timeoutMs?: number }
+
+export interface AiStats { tokens: number; costUsd: number; seconds: number; turns: number }
+
 export interface Deps {
+  /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */
+  aiAgent?: AiAgentConfig;
   flows: Record<Service, Flow>;
   logins: typeof logins;
   db: Db;
@@ -72,6 +83,8 @@ export class ProductRun {
   stepsDone: { name: string; ok: boolean }[] = [];
   /** After the approved click: did the service show its success page? undefined = not checked. */
   resultChecked?: boolean;
+  /** AI mode: tokens, cost, time and turns the agent used. */
+  stats?: AiStats;
 
   private creds?: Creds;
   private runId?: number;
@@ -85,6 +98,7 @@ export class ProductRun {
     private owner: string,
     creds: Creds | undefined,
     private flowOptions: FlowOptions = {},
+    readonly mode: 'scripted' | 'ai' = 'scripted',
   ) {
     this.creds = creds;
   }
@@ -99,6 +113,7 @@ export class ProductRun {
   }
 
   start(): void {
+    if (this.mode === 'ai') { this.started = true; void this.startAi(); return; }
     this.started = true;
     this.status = 'running';
     this.message = 'Starting…';
@@ -167,6 +182,134 @@ export class ProductRun {
       this.summary = this.status === 'awaiting_approval' ? '' : this.summary;
       this.finishedAt = Date.now();
     });
+  }
+
+  /**
+   * AI mode. The server opens a (visible) browser on the owner's saved login and starts a Claude agent. The agent can only
+   * use browser-tool.ts: look / click / finish. That tool refuses to click on the service's last pages, so the final click
+   * is always made HERE, through the guard, after the owner approves.
+   */
+  private async startAi(): Promise<void> {
+    const { flows, db, aiAgent } = this.deps;
+    const flow = flows[this.service];
+    this.status = 'running';
+    this.message = 'Opening the browser…';
+    const t0 = Date.now();
+    const runId = Number(db.prepare(
+      `INSERT INTO runs (service, mode, host, owner, started_at, script_version, flow_verified, ai_used) VALUES (?,?,?,?,?,?,?,1)`,
+    ).run(this.service, 'product', this.deps.host, this.owner, new Date().toISOString(), 'ai-agent', flow.verified ? 1 : 0).lastInsertRowid);
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    let armed = false;
+    let reached = false, confirmed = false, blocked = 0;
+    try {
+      if (!aiAgent || !this.deps.demoOwner || !flow.startUrl || !flow.stopPath || !flow.finalLocator) throw new Error('AI mode is not available for this service');
+      const port = 9444;
+      browser = await chromium.launch({
+        channel: process.env.BROWSER_CHANNEL ?? 'chrome', headless: this.deps.headless ?? true,
+        args: [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'],
+      });
+      const ctx = await browser.newContext({
+        storageState: loadSession(this.service, this.deps.demoOwner) as never,
+        ...(this.deps.headless === false ? { viewport: null } : {}),
+      });
+      await ctx.route('**/*', (route) => {
+        if (armed && !['GET', 'HEAD', 'OPTIONS'].includes(route.request().method())) { blocked++; return route.abort('blockedbyclient'); }
+        return route.continue();
+      });
+      const page = await ctx.newPage();
+      await page.goto(flow.startUrl, { waitUntil: 'domcontentloaded' });
+      await page.waitForLoadState('networkidle').catch(() => {});
+
+      // Live progress: the tool writes one line per action to this file; we turn them into the checklist.
+      const eventsFile = join(mkdtempSync(join(tmpdir(), 'sz-ai-')), 'events.jsonl');
+      let seen = 0;
+      const pump = () => {
+        let lines: string[] = [];
+        try { lines = readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean); } catch { return; }
+        for (; seen < lines.length; seen++) {
+          const e = JSON.parse(lines[seen]!) as { kind: string; page?: string; name?: string; why?: string };
+          if (e.kind === 'look') this.stepsDone.push({ name: `AI agent looked at the page ${e.page}`, ok: true });
+          else if (e.kind === 'click') this.stepsDone.push({ name: `AI agent clicked “${e.name}”${e.why ? `: ${e.why}` : ''}`, ok: true });
+          else if (e.kind === 'refused') this.stepsDone.push({ name: `Blocked: the agent tried “${e.name}” (${e.why})`, ok: false });
+          else if (e.kind === 'finish') this.stepsDone.push({ name: `AI agent finished${e.why ? `: ${e.why}` : ''}`, ok: true });
+        }
+      };
+      const timer = setInterval(pump, 600);
+      this.message = 'The AI agent is deciding what to click…';
+
+      const here = dirname(fileURLToPath(import.meta.url));
+      const tool = join(here, 'agent', 'browser-tool.ts');
+      const label = this.service === 'disney' ? 'Disney+' : this.service;
+      const prompt = `You are Subzero's cancellation agent. The account owner has authorised you to walk the cancellation pages of THEIR OWN ${label} subscription in the browser window that is already open, but you must STOP at the last page before cancelling. You never cancel anything yourself.
+
+Your only tool is this command, run through Bash:
+  npx tsx ${tool} look
+  npx tsx ${tool} click "<exact name of a button or link>" --why "<one short sentence>"
+  npx tsx ${tool} finish --why "<one short sentence>"
+
+How to work: run look first. Choose the single button or link that moves toward cancelling the subscription (not keep, not pause, not plan changes). Click it with a short --why. The tool prints the next page; repeat. When the tool prints HARD STOP, or you reach the page where the next click would complete the cancellation, call finish. Use only exact names the tool listed. Do not run any other command and do not read any file. Be brief.`;
+      const out = await new Promise<string>((resolve) => {
+        let buf = '';
+        const child = spawn(aiAgent.bin, [
+          '-p', prompt, '--output-format', 'json', '--model', aiAgent.model, '--tools', 'Bash',
+          '--allowedTools', `Bash(npx tsx ${tool} *)`, '--strict-mcp-config', '--no-session-persistence',
+        ], {
+          cwd: join(here, '..'),
+          env: { ...process.env, AGENT_CDP_PORT: String(port), AGENT_SERVICE: this.service, AGENT_EVENTS_FILE: eventsFile },
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const kill = setTimeout(() => child.kill('SIGKILL'), aiAgent.timeoutMs ?? 180_000);
+        child.stdout.on('data', (d: Buffer) => { buf += d.toString(); });
+        child.on('close', () => { clearTimeout(kill); resolve(buf); });
+        child.on('error', () => { clearTimeout(kill); resolve(buf); });
+      });
+      clearInterval(timer);
+      pump();
+      try {
+        const j = JSON.parse(out) as { num_turns?: number; total_cost_usd?: number; usage?: Record<string, number> };
+        const u = j.usage ?? {};
+        this.stats = {
+          tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0),
+          costUsd: j.total_cost_usd ?? 0, seconds: Math.round((Date.now() - t0) / 1000), turns: j.num_turns ?? 0,
+        };
+      } catch { /* no stats */ }
+
+      // Trust the browser, not the agent: are we really on the last page before cancelling, with the final button there?
+      const onStop = flow.stopPath.test(new URL(page.url()).pathname);
+      reached = onStop && (await flow.finalLocator(page).first().isVisible().catch(() => false));
+      if (!reached) throw new Error('The agent did not reach the last step.');
+      armed = true; // from here on the browser refuses any request that could change data, until the owner approves
+      this.summary = (await page.locator('main, body').first().innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+\n/g, '\n').split('\n').filter((l) => !/^(skip to main content|back to account)$/i.test(l.trim())).join('\n').trim().slice(0, 700);
+      this.status = 'awaiting_approval';
+      this.message = 'The AI agent stopped one click before cancelling. Review and decide.';
+      const ok = await new Promise<boolean>((res) => {
+        this.approvalResolver = res;
+        setTimeout(() => res(false), this.deps.approvalTimeoutMs ?? 300_000);
+      });
+      this.approvalResolver = undefined;
+      if (ok) {
+        this.status = 'cancelling'; this.message = 'Cancelling…';
+        armed = false;
+        await confirmCancellation(flow.finalLocator(page), issueApproval(runId, this.service, this.owner), runId, this.service);
+        this.resultChecked = flow.confirmed ? await flow.confirmed(page) : undefined;
+        await page.waitForTimeout(2500);
+        confirmed = true;
+      }
+      if (confirmed) {
+        this.status = 'done';
+        this.message = this.resultChecked === false
+          ? 'The final button was pressed, but Subzero could not see the success page. Check your account or email.'
+          : 'Done. Your cancellation was submitted. Check the service’s confirmation email.';
+      } else { this.status = 'stopped'; this.message = 'Stopped. Nothing was cancelled.'; }
+    } catch (e) {
+      this.status = 'failed';
+      this.message = e instanceof Error && e.message ? e.message : FRIENDLY.other;
+    } finally {
+      db.prepare(`UPDATE runs SET duration_s=?, reached_confirm=?, confirmed=?, ai_calls=?, tokens_in=?, tokens_out=0, blocked_writes=? WHERE id=?`)
+        .run((Date.now() - t0) / 1000, reached ? 1 : 0, confirmed ? 1 : 0, this.stats?.turns ?? 0, this.stats?.tokens ?? 0, blocked, runId);
+      await browser?.close().catch(() => {});
+      this.finishedAt = Date.now();
+    }
   }
 
   provideCode(code: string): boolean {
