@@ -67,6 +67,11 @@ describe('product mode API', () => {
     expect((await create({ service: 'hbo' })).status).toBe(400);
   });
 
+  it('serves the dashboard page and its files', async () => {
+    for (const f of ['/dashboard', '/dashboard.js', '/dashboard.css']) expect((await fetch(base + f)).status).toBe(200);
+    expect(await (await fetch(base + '/dashboard')).text()).toContain('your subscriptions');
+  });
+
   it('serves the pages and config', async () => {
     const page = await fetch(base + '/');
     expect(page.status).toBe(200);

@@ -132,7 +132,7 @@ export class ProductRun {
         throw new Error(`cannot handle ${kind}`);
       },
       afterConfirm: async ({ page, confirm, runId, disarm }) => {
-        this.summary = (await page.locator('main, body').first().innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+\n/g, '\n').split('\n').filter((l) => !l.startsWith('Subzero agent:')).join('\n').trim().slice(0, 700);
+        this.summary = (await page.locator('main, body').first().innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+\n/g, '\n').split('\n').filter((l) => !/^(skip to main content|back to account|subzero agent:.*)$/i.test(l.trim())).join('\n').trim().slice(0, 700);
         this.status = 'awaiting_approval';
         this.message = 'Subzero stopped before the final click. Review and decide.';
         const ok = await new Promise<boolean>((res) => {
