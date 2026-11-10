@@ -2,7 +2,6 @@ import { createInterface } from 'node:readline/promises';
 import { chromium, type Locator, type Page } from 'playwright';
 import { classifyPage } from './blockers.js';
 import { costChf } from './cost.js';
-import { installDemoOverlay, setBanner } from './demo.js';
 import type { Db } from './db.js';
 import { openDb } from './db.js';
 import type { AiFallback, Suggestion } from './ai/fallback.js';
@@ -33,7 +32,7 @@ export interface RunOptions {
   db?: Db;
   stepTimeoutMs?: number;
   /** Called with the DB run id as soon as the run exists (needed to issue approval tokens). */
-  /** Demo pacing in ms: shows a cursor and a step banner, and pauses around every step. Off when unset or 0. */
+  /** Demo pacing in ms: pauses around every step so an audience can follow. Nothing is added to the page. Off when unset or 0. */
   demoPaceMs?: number;
   onStart?: (runId: number) => void;
   /** Called each time a step finishes (for live progress in the UI). */
@@ -118,7 +117,6 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
     const context = await browser.newContext({ storageState: o.storageState as never });
     // Safety net: once the confirm step is reached, any request that could change data is aborted.
     const pace = o.demoPaceMs ?? 0;
-    if (pace > 0) await installDemoOverlay(context);
     await context.route('**/*', (route) => {
       if (armed && !['GET', 'HEAD', 'OPTIONS'].includes(route.request().method())) {
         blockedWrites++;
@@ -140,7 +138,7 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
       options: o.flowOptions ?? {},
 
       async step(name, fn, opts) {
-        if (pace > 0) { await setBanner(page, `Subzero agent: ${name}`); await page.waitForTimeout(pace); }
+        if (pace > 0) await page.waitForTimeout(pace);
         const started = Date.now();
         const attempt = async () => {
           await fn();
@@ -205,10 +203,7 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
         armed = true;
         reachedConfirm = true;
         lastConfirm = confirm;
-        if (pace > 0) {
-          await setBanner(page, 'Subzero agent: stopped ONE click before cancelling. Waiting for the owner.', 'warn');
-          await page.waitForTimeout(pace * 2);
-        }
+        if (pace > 0) await page.waitForTimeout(pace * 2);
       },
     };
 
