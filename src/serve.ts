@@ -21,5 +21,6 @@ createApp({
     // Demo: DEMO_OWNER = whose saved session may be used without typing a password; HEADED=1 shows the browser window.
     ...(process.env.DEMO_OWNER ? { demoOwner: process.env.DEMO_OWNER } : {}),
     headless: process.env.HEADED !== '1',
+    ...(process.env.DEMO_PACE_MS ? { demoPaceMs: Number(process.env.DEMO_PACE_MS) } : {}),
   },
 }).listen(port, host, () => console.log(`Subzero product mode on http://${host}:${port} (put HTTPS in front of it)`));

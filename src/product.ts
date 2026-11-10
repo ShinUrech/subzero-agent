@@ -25,6 +25,8 @@ export interface Deps {
   demoOwner?: string;
   /** false = show the browser window (demos). */
   headless?: boolean;
+  /** Demo pacing in ms (cursor, banner, pauses). Unset = full speed. */
+  demoPaceMs?: number;
   /** Minimum seconds between creating a run and starting it (the placeholder ad). */
   adSeconds: number;
   stepTimeoutMs?: number;
@@ -105,6 +107,7 @@ export class ProductRun {
     void runFlow({
       flow: this.deps.flows[this.service], mode: 'product', host: this.deps.host, owner: this.owner,
       db: this.deps.db, ai: this.deps.ai, flowOptions: this.flowOptions, headless: this.deps.headless ?? true,
+      ...(this.deps.demoPaceMs ? { demoPaceMs: this.deps.demoPaceMs } : {}),
       ...(demo ? { storageState: loadSession(this.service, this.deps.demoOwner!) } : {}),
       onStep: (s) => { this.stepsDone.push({ name: s.name, ok: s.ok }); },
       ...(this.deps.stepTimeoutMs ? { stepTimeoutMs: this.deps.stepTimeoutMs } : {}),
@@ -129,7 +132,7 @@ export class ProductRun {
         throw new Error(`cannot handle ${kind}`);
       },
       afterConfirm: async ({ page, confirm, runId, disarm }) => {
-        this.summary = (await page.locator('main, body').first().innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+\n/g, '\n').trim().slice(0, 700);
+        this.summary = (await page.locator('main, body').first().innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+\n/g, '\n').split('\n').filter((l) => !l.startsWith('Subzero agent:')).join('\n').trim().slice(0, 700);
         this.status = 'awaiting_approval';
         this.message = 'Subzero stopped before the final click. Review and decide.';
         const ok = await new Promise<boolean>((res) => {

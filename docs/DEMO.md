@@ -7,18 +7,21 @@ The owner approves or declines. Rehearsed end to end on 2026-11-11 (declined at 
 ## The day before (and again right before going on)
 1. **Refresh the Disney+ login.** Saved sessions expire (it expired after the account was reactivated):
    `cd ~/subzero-agent && npm run cli -- session:capture disney --owner shin --auto`   (log in in the window that opens)
-2. **Rehearse the safe way:** `npm run cli -- dryrun disney --owner shin --headed --slowmo 500`  (stops before the last button, cancels nothing).
+2. **Rehearse the safe way:** `npm run cli -- dryrun disney --owner shin --headed --slowmo 700 --pace 1800`  (stops before the last button, cancels nothing).
 3. Check the account is active: the subscription page must show a "Cancel Subscription" button.
 
 ## Start the demo server
 ```bash
 cd ~/subzero-agent
-DEMO_OWNER=shin HEADED=1 BROWSER_SLOWMO_MS=500 TESTER_PASSCODE=<pick one> npm run serve
+DEMO_OWNER=shin HEADED=1 BROWSER_SLOWMO_MS=700 DEMO_PACE_MS=1800 TESTER_PASSCODE=<pick one> npm run serve
 # open http://127.0.0.1:8787  (local only; do not expose it)
 ```
 On the page: pick Disney+, type any name and the passcode, tick the consent box, press **"Demo: use the saved login (no password)"**.
 Watch the 15 s placeholder ad, then the Chrome window opens and the live checklist fills in
 (open subscription page, start cancellation, continue past the retention offer, reach confirm step).
+In the browser window the audience sees a **red cursor dot** gliding to each button, a **pulse** on every click, and a **banner at the top**
+naming the current step; at the end the banner turns amber: "stopped ONE click before cancelling. Waiting for the owner."
+The whole run takes about 25 s. Faster or slower: change `DEMO_PACE_MS` (pause around each step) and `BROWSER_SLOWMO_MS` (delay per action).
 
 ## The decision moment (say this out loud)
 "The agent has stopped one click before cancelling. It will not press the last button unless I approve it."

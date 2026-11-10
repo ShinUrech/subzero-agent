@@ -39,6 +39,16 @@ describe('runner against the mock site', () => {
     expect(row).toMatchObject({ reached_confirm: 1, ai_used: 0, flow_verified: 0 });
   });
 
+  it('demo pace shows the overlay and slows the run down', async () => {
+    const t0 = Date.now();
+    const r = await runFlow({ ...base, flow: flowFor('/account', async ({ page }) => {
+      expect(await page.locator('#__sz_banner').textContent()).toContain('stopped ONE click before cancelling');
+      expect(await page.locator('#__sz_cursor').count()).toBe(1);
+    }), db: openDb(':memory:'), demoPaceMs: 300 });
+    expect(r.reachedConfirm).toBe(true);
+    expect(Date.now() - t0).toBeGreaterThan(2000);   // 3 steps x 450 ms + 600 ms at the end, plus browser start
+  });
+
   it('safety net: even a buggy flow that clicks the final button changes nothing', async () => {
     const db = openDb(':memory:');
     const before = mock.confirmCount();

@@ -23,7 +23,7 @@ process.env.BROWSER_SLOWMO_MS ??= opt('slowmo');
 
 const HELP = `Subzero agent
   session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (github, netflix, spotify, disney)
-  dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--slowmo ms] [--ai] [--plan pro|copilot] [--delay-s 60]
+  dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--slowmo ms] [--pace ms] [--ai] [--plan pro|copilot] [--delay-s 60]
   recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
   wipe                                        delete all saved sessions
@@ -96,7 +96,7 @@ async function main() {
     for (let i = 1; i <= n; i++) {
       const r = await runFlow({
         flow: flows[service]!, mode: 'experiment', host, owner, storageState, ai, db,
-        headless: !flag('headed'), assist: flag('assist'), flowOptions: plan ? { plan } : {},
+        headless: !flag('headed'), assist: flag('assist'), ...(opt('pace') ? { demoPaceMs: Number(opt('pace')) } : {}), flowOptions: plan ? { plan } : {},
       });
       console.log(`run ${i}/${n} #${r.runId} ${service}: ${r.reachedConfirm ? 'REACHED CONFIRM STEP (not clicked)' : `stopped at "${r.failureStep}" (${r.failureReason})`}` +
         `${r.handoffs.length ? ` handoffs=${r.handoffs.join(',')}` : ''} ${r.durationS.toFixed(1)}s ai-calls=${r.aiCalls.length}`);
