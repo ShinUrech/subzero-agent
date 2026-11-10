@@ -20,6 +20,11 @@ export const disney: Flow = {
   // Also forbids the AI from clicking "Cancel Subscription" anywhere, which is the safe side.
   finalButton: /cancel subscription|continue to cancel/i,
 
+  /** Observed 2026-11-05: the final click lands on /commerce/cancel/success. */
+  async confirmed(page) {
+    return page.waitForURL(/\/commerce\/cancel\/success/, { timeout: 15_000 }).then(() => true).catch(() => false);
+  },
+
   async run({ page, step, reachConfirm }) {
     await step('open subscription page', async () => {
       await page.goto('https://www.disneyplus.com/account/subscription', { waitUntil: 'domcontentloaded' });

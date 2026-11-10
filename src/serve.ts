@@ -16,5 +16,10 @@ const adSeconds = Math.max(15, Number(process.env.AD_SECONDS ?? 15)); // the pla
 
 createApp({
   passcode,
-  deps: { flows, logins, db: openDb(), ai: aiFromEnv(), host: (process.env.HOST_LABEL ?? 'other') as Host, adSeconds },
+  deps: {
+    flows, logins, db: openDb(), ai: aiFromEnv(), host: (process.env.HOST_LABEL ?? 'other') as Host, adSeconds,
+    // Demo: DEMO_OWNER = whose saved session may be used without typing a password; HEADED=1 shows the browser window.
+    ...(process.env.DEMO_OWNER ? { demoOwner: process.env.DEMO_OWNER } : {}),
+    headless: process.env.HEADED !== '1',
+  },
 }).listen(port, host, () => console.log(`Subzero product mode on http://${host}:${port} (put HTTPS in front of it)`));

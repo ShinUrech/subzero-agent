@@ -92,6 +92,7 @@ describe('product mode API', () => {
     await api(`/api/runs/${data.sid}/start`, 'POST');
     const waiting = await until(data.sid, 'awaiting_approval');
     expect(waiting.summary).toContain('Are you sure?');
+    expect(waiting.steps.map((x: { name: string }) => x.name)).toEqual(expect.arrayContaining(['log in', 'open', 'start cancellation', 'reach confirm step']));
     expect(mock.confirmCount()).toBe(before);          // nothing pressed yet
     await sleep(500);
     expect(mock.confirmCount()).toBe(before);

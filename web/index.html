@@ -36,6 +36,7 @@
   </div>
   <label class="check"><input type="checkbox" id="consent"><span>I own this account and I agree to the above.</span></label>
   <button id="go-intro">Continue</button>
+  <button id="go-demo" class="secondary" hidden>Demo: use the saved login (no password)</button>
   <div class="err" id="e-intro"></div>
 </section>
 
@@ -60,6 +61,7 @@
 <section class="card" id="s-run" hidden>
   <h1 id="run-title">Working…</h1>
   <p id="run-msg"></p>
+  <ul id="steps" class="steps"></ul>
   <div id="code-box" hidden>
     <label for="code">Login code</label>
     <input type="text" id="code" autocomplete="one-time-code" inputmode="numeric">

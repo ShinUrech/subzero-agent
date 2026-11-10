@@ -19,9 +19,11 @@ const opt = (name: string, def?: string) => {
   return i >= 0 && rest[i + 1] && !rest[i + 1]!.startsWith('--') ? rest[i + 1]! : def;
 };
 
+process.env.BROWSER_SLOWMO_MS ??= opt('slowmo');
+
 const HELP = `Subzero agent
   session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (github, netflix, spotify, disney)
-  dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--ai] [--plan pro|copilot] [--delay-s 60]
+  dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--slowmo ms] [--ai] [--plan pro|copilot] [--delay-s 60]
   recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
   wipe                                        delete all saved sessions

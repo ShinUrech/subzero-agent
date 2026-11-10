@@ -70,7 +70,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
         return res.end(await readFile(join(dir, file)));
       }
-      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES });
+      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner });
 
       if (req.method === 'POST' && path === '/api/runs') {
         const ip = req.socket.remoteAddress ?? '?';
@@ -81,11 +81,12 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (b.consent !== true) return json(res, 400, { error: 'Consent is required.' });
         const service = str(b.service, 20) as Service;
         if (!SERVICES.some((s) => s.id === service)) return json(res, 400, { error: 'Unknown service.' });
+        const demo = b.demo === true && !!deps.demoOwner;   // demo: use the owner's SAVED session, no password typed
         const username = str(b.username, 200), password = str(b.password, 200), owner = str(b.owner, 60).trim();
-        if (!username || !password || !owner) return json(res, 400, { error: 'Name, username and password are required.' });
+        if (!owner || (!demo && (!username || !password))) return json(res, 400, { error: 'Name, username and password are required.' });
         if ([...runs.values()].some((r) => r.active)) return json(res, 429, { error: 'Another test is running. Try again in a few minutes.' });
         const plan = b.plan === 'copilot' ? 'copilot' : 'pro';
-        const run = new ProductRun(deps, service, owner, { username, password }, service === 'github' ? { plan } : {});
+        const run = new ProductRun(deps, service, owner, demo ? undefined : { username, password }, service === 'github' ? { plan } : {});
         runs.set(run.sid, run);
         return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
       }
@@ -96,7 +97,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (!run) return json(res, 404, { error: 'Unknown run.' });
         const action = m[2];
         if (req.method === 'GET' && !action) {
-          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary });
+          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary, steps: run.stepsDone });
         }
         if (req.method === 'POST' && action === 'start') {
           const why = run.canStart();

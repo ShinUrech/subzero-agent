@@ -10,6 +10,7 @@
   fetch('/api/config').then((r) => r.json()).then((c) => {
     cfg = c;
     for (const s of c.services) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.label; $('svc').append(o); }
+    $('go-demo').hidden = !c.demo;
   });
   $('svc').addEventListener('change', () => { $('plan-wrap').hidden = $('svc').value !== 'github'; });
 
@@ -18,6 +19,16 @@
     if (!$('owner').value.trim() || !$('pass').value) { $('e-intro').textContent = 'Please fill in your name and the tester passcode.'; return; }
     if (!$('consent').checked) { $('e-intro').textContent = 'Please tick the box to continue.'; return; }
     show('s-creds');
+  });
+
+  // Demo: same flow, but the server uses the owner's saved session instead of a typed password.
+  $('go-demo').addEventListener('click', async () => {
+    $('e-intro').textContent = '';
+    if (!$('owner').value.trim() || !$('pass').value) { $('e-intro').textContent = 'Please fill in your name and the tester passcode.'; return; }
+    if (!$('consent').checked) { $('e-intro').textContent = 'Please tick the box to continue.'; return; }
+    const r = await post('/api/runs', { service: $('svc').value, plan: $('plan').value, owner: $('owner').value, passcode: $('pass').value, consent: true, demo: true });
+    if (!r.ok) { $('e-intro').textContent = r.data.error || 'Could not start.'; return; }
+    sid = r.data.sid; runAd(r.data.adSeconds);
   });
 
   $('go-creds').addEventListener('click', async () => {
@@ -54,6 +65,8 @@
     if (!r.ok) return;
     const s = await r.json();
     $('run-msg').textContent = s.message;
+    const ul = $('steps'); ul.textContent = '';
+    for (const st of s.steps || []) { const li = document.createElement('li'); li.textContent = st.name; if (!st.ok) li.className = 'bad'; ul.append(li); }
     $('code-box').hidden = s.status !== 'needs_code';
     $('approve-box').hidden = s.status !== 'awaiting_approval';
     if (s.status === 'awaiting_approval') $('summary').textContent = s.summary || '(no text found on the page)';

@@ -8,6 +8,7 @@ import type { AiFallback } from './ai/fallback.js';
 import type { Db } from './db.js';
 import { confirmCancellation, issueApproval } from './guard.js';
 import { logins, type Creds } from './logins.js';
+import { loadSession } from './vault.js';
 import { runFlow } from './runner.js';
 import type { FailureReason, Flow, FlowOptions, Host, RunResult, Service } from './types.js';
 
@@ -20,6 +21,10 @@ export interface Deps {
   db: Db;
   ai: AiFallback | null;
   host: Host;
+  /** Demo: owner whose SAVED session (vault) can be used instead of typing a password. */
+  demoOwner?: string;
+  /** false = show the browser window (demos). */
+  headless?: boolean;
   /** Minimum seconds between creating a run and starting it (the placeholder ad). */
   adSeconds: number;
   stepTimeoutMs?: number;
@@ -61,6 +66,10 @@ export class ProductRun {
   summary = '';
   finishedAt?: number;
   result?: RunResult;
+  /** Steps finished so far (names only), for the live checklist. */
+  stepsDone: { name: string; ok: boolean }[] = [];
+  /** After the approved click: did the service show its success page? undefined = not checked. */
+  resultChecked?: boolean;
 
   private creds?: Creds;
   private runId?: number;
@@ -72,7 +81,7 @@ export class ProductRun {
     private deps: Deps,
     readonly service: Service,
     private owner: string,
-    creds: Creds,
+    creds: Creds | undefined,
     private flowOptions: FlowOptions = {},
   ) {
     this.creds = creds;
@@ -91,16 +100,19 @@ export class ProductRun {
     this.started = true;
     this.status = 'running';
     this.message = 'Starting…';
-    const creds = this.creds!;
+    const creds = this.creds;
+    const demo = !creds;
     void runFlow({
       flow: this.deps.flows[this.service], mode: 'product', host: this.deps.host, owner: this.owner,
-      db: this.deps.db, ai: this.deps.ai, flowOptions: this.flowOptions, headless: true,
+      db: this.deps.db, ai: this.deps.ai, flowOptions: this.flowOptions, headless: this.deps.headless ?? true,
+      ...(demo ? { storageState: loadSession(this.service, this.deps.demoOwner!) } : {}),
+      onStep: (s) => { this.stepsDone.push({ name: s.name, ok: s.ok }); },
       ...(this.deps.stepTimeoutMs ? { stepTimeoutMs: this.deps.stepTimeoutMs } : {}),
       onStart: (id) => { this.runId = id; },
       onStatus: (s) => { this.message = s === 'logging_in' ? 'Logging in…' : s === 'navigating' ? 'Finding the cancellation page…' : this.message; },
-      login: (ctx) => this.deps.logins[this.service](ctx, creds),
+      ...(creds ? { login: (ctx) => this.deps.logins[this.service](ctx, creds) } : {}),
       awaitHuman: async (kind, page) => {
-        if (kind === 'reauth_prompt') return reenterPassword(page, creds.password);
+        if (kind === 'reauth_prompt' && creds) return reenterPassword(page, creds.password);
         if (kind === 'login_code') {
           this.status = 'needs_code';
           this.message = 'The service sent you a login code. Enter it below.';
@@ -130,12 +142,19 @@ export class ProductRun {
         this.message = 'Cancelling…';
         disarm();
         await confirmCancellation(confirm, issueApproval(runId, this.service, this.owner), runId, this.service);
+        const flow = this.deps.flows[this.service];
+        this.resultChecked = flow.confirmed ? await flow.confirmed(page) : undefined;
         await page.waitForTimeout(2500);
         return true;
       },
     }).then((r) => {
       this.result = r;
-      if (r.confirmed) { this.status = 'done'; this.message = 'Done. Your cancellation was submitted. Check the service\'s confirmation email.'; }
+      if (r.confirmed) {
+        this.status = 'done';
+        this.message = this.resultChecked === false
+          ? 'The final button was pressed, but Subzero could not see the success page. Check your account or email.'
+          : 'Done. Your cancellation was submitted. Check the service\'s confirmation email.';
+      }
       else if (r.reachedConfirm) { this.status = 'stopped'; this.message = 'Stopped. Nothing was cancelled.'; }
       else { this.status = 'failed'; this.message = r.failureReason ? FRIENDLY[r.failureReason] : FRIENDLY.other; }
     }).catch(() => {

@@ -33,6 +33,8 @@ export interface RunOptions {
   stepTimeoutMs?: number;
   /** Called with the DB run id as soon as the run exists (needed to issue approval tokens). */
   onStart?: (runId: number) => void;
+  /** Called each time a step finishes (for live progress in the UI). */
+  onStep?: (s: StepLog) => void;
   onStatus?: (status: 'logging_in' | 'navigating' | 'awaiting_approval') => void;
   /** Runs first, inside the browser (product mode: log in with the owner's credentials). */
   login?: (ctx: FlowContext) => Promise<void>;
@@ -57,7 +59,8 @@ class Blocked extends Error {
 
 function launchOptions(headless: boolean) {
   const channel = process.env.BROWSER_CHANNEL ?? 'chrome';
-  return { headless, ...(channel === 'chromium' ? {} : { channel }) };
+  const slowMo = Number(process.env.BROWSER_SLOWMO_MS ?? 0);
+  return { headless, ...(slowMo > 0 ? { slowMo } : {}), ...(channel === 'chromium' ? {} : { channel }) };
 }
 
 async function waitForHuman(kind: FailureReason, _page?: Page): Promise<void> {
@@ -121,8 +124,11 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
     const page = await context.newPage();
     page.setDefaultTimeout(stepTimeout);
 
-    const record = (name: string, ok: boolean, started: number, usedAi: boolean, error?: string) =>
-      steps.push({ name, ok, ms: Date.now() - started, usedAi, ...(error ? { error } : {}) });
+    const record = (name: string, ok: boolean, started: number, usedAi: boolean, error?: string) => {
+      const s: StepLog = { name, ok, ms: Date.now() - started, usedAi, ...(error ? { error } : {}) };
+      steps.push(s);
+      o.onStep?.(s);
+    };
 
     const ctx: FlowContext = {
       page,

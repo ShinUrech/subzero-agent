@@ -33,6 +33,8 @@ npm run cli -- wipe             # delete saved sessions at the end of the experi
 ```bash
 TESTER_PASSCODE=<something long> npm run serve     # http://127.0.0.1:8787 (put HTTPS in front of it, see docs/DEPLOY.md)
 ```
+Demo with a visible browser: see docs/DEMO.md.
+
 Flow: consent and authorization notice -> login form -> placeholder ad (15 s minimum, enforced by the server) -> Subzero logs in and walks to the confirm step -> the owner sees what the page says and approves or stops. A login code is requested from the owner when the service asks for one. The password is held in memory for that one run, then dropped; a test checks it never reaches the database. Only invited testers (passcode), one run at a time.
 
 ## Status

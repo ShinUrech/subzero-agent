@@ -24,4 +24,8 @@ button:disabled { opacity:.45; cursor:default; }
 .bar i { display:block; height:100%; width:0; background:var(--brand); transition:width 1s linear; }
 pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:14px; font:13px/1.45 ui-monospace,monospace; max-height:240px; overflow:auto; color:var(--ink); }
 .done { color:var(--ok); } .failed { color:var(--bad); }
+.steps { list-style:none; padding:0; margin:0 0 8px; }
+.steps li { padding:6px 0 6px 26px; position:relative; color:var(--ink2); font-size:15px; }
+.steps li::before { content:'✓'; position:absolute; left:0; color:var(--ok); font-weight:700; }
+.steps li.bad::before { content:'✗'; color:var(--bad); }
 [hidden] { display:none !important; }

@@ -59,6 +59,8 @@ export interface Flow {
   /** Accessible name of the final confirm button. The AI fallback is never allowed to click anything matching it. */
   finalButton: RegExp;
   run(ctx: FlowContext): Promise<void>;
+  /** After the owner-approved final click: did the service really accept it? Optional. */
+  confirmed?(page: Page): Promise<boolean>;
 }
 
 export interface RunResult {
