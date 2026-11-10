@@ -48,6 +48,31 @@ describe('runner against the mock site', () => {
     expect(Date.now() - t0).toBeGreaterThan(2000);   // 3 steps x 450 ms + 600 ms at the end, plus browser start
   });
 
+  it('demo pace scrolls a tall page smoothly (no big jumps) and ends back at the top', async () => {
+    const samples: number[] = [];
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const r = await runFlow({
+      ...base, db: openDb(':memory:'), demoPaceMs: 200,
+      flow: {
+        service: 'netflix', verified: false, finalButton: FINAL,
+        async run({ page, step }) {
+          await step('open tall page', async () => {
+            await page.goto(`${mock.url}/tall`);
+            timer = setInterval(() => { page.evaluate('window.scrollY').then((y) => samples.push(Number(y))).catch(() => {}); }, 80);
+          });
+          await step('wait', async () => { await page.waitForTimeout(100); });   // the scroll tour runs between the two steps
+          clearInterval(timer);
+        },
+      },
+    });
+    clearInterval(timer);
+    expect(r.failureReason).toBeUndefined();
+    expect(Math.max(...samples)).toBeGreaterThan(300);                           // it really scrolled down
+    expect(samples[samples.length - 1]).toBe(0);                                  // and came back to the top
+    const biggestJump = Math.max(...samples.slice(1).map((y, i) => Math.abs(y - samples[i]!)));
+    expect(biggestJump).toBeLessThan(250);                                        // glides, does not jump
+  });
+
   it('safety net: even a buggy flow that clicks the final button changes nothing', async () => {
     const db = openDb(':memory:');
     const before = mock.confirmCount();

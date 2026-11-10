@@ -19,6 +19,7 @@ export async function startMock(): Promise<Mock> {
     if (u === '/code') {
       return send(`<h1>Enter the verification code we emailed you</h1><form onsubmit="location.href='/account';return false"><label>Verification code <input name="c"></label></form>`);
     }
+    if (u === '/tall') return send('<h1>Tall page</h1><div style="height:3000px">tall</div><button>End</button>');
     if (u === '/login') return send('<h1>Sign in</h1><label>Email <input></label><button>Sign in</button>');
     if (u === '/protected') { res.writeHead(302, { location: '/login' }); res.end(); return; }
     if (u === '/captcha') return send('<h1>Please verify you are human</h1>');
