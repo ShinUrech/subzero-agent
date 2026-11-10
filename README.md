@@ -47,5 +47,5 @@ Flow: consent and authorization notice -> login form -> placeholder ad (15 s min
 | Password logins (product mode) | Written from guesses, **unverified**. |
 | Spotify flow | **Path observed live (2026-11-05)** up to the confirmation page, then stopped. **Finding: Spotify's login cannot be automated** (reCAPTCHA blocks automated browsers; saved sessions are rejected). A human must log in. |
 | GitHub Pro flow | **Path observed live (2026-11-05)**: Edit > Downgrade to Free > "I understand. Continue with downgrade." (final). Copilot path is docs-only. Code not yet dry-run end to end. |
-| Disney+ flow | **Path observed live (2026-11-05)**: 3 pages, the final button is "Cancel Subscription" on the pause-offer page. Code not yet dry-run end to end (the test account is now cancelled). |
+| Disney+ flow | **Dry-run end to end (2026-11-11)**: reaches the pause-offer page and stops before the last button, 5.9 s, no AI. Earlier the same day it failed twice because Disney renamed that button ("Cancel Subscription" -> "Continue to Cancel" in 6 days). |
 | Docker image | Draft, never built |

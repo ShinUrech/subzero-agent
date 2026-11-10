@@ -8,16 +8,17 @@ import type { Flow } from '../types.js';
  *   click "Cancel Subscription" HERE is the FINAL button: it cancels at once and lands on /commerce/cancel/success
  *   (optional "why did you cancel" survey + "Restart Subscription"). Nothing else needs to be clicked.
  *
- * The final button has the SAME name as the first-step button, so we only treat it as final on the /pause page.
- * `verified` stays false until this code has been dry-run end to end: the account used for the walkthrough is now
- * cancelled, so a dry run needs another owner's active Disney+ subscription.
+ * DRIFT OBSERVED: on 2026-11-11 the pause-offer page's last button was named "Continue to Cancel" (it was "Cancel Subscription"
+ * six days earlier). Both names are accepted. Whether "Continue to Cancel" cancels at once or leads to one more page is
+ * UNVERIFIED: the dry run stops before it.
+ * The final button can have the SAME name as an earlier button, so we only treat it as final on the /pause page.
  * Other locales (de-ch, fr-ch) will use different button names.
  */
 export const disney: Flow = {
   service: 'disney',
-  verified: false,
+  verified: true, // one clean end-to-end dry run on 2026-11-11 (run #3); two earlier runs failed on the renamed button
   // Also forbids the AI from clicking "Cancel Subscription" anywhere, which is the safe side.
-  finalButton: /cancel subscription/i,
+  finalButton: /cancel subscription|continue to cancel/i,
 
   async run({ page, step, reachConfirm }) {
     await step('open subscription page', async () => {
@@ -36,6 +37,6 @@ export const disney: Flow = {
     }, { goal: 'Click "Continue to Cancel" (not "Keep Subscription") on the retention offer page.' });
 
     // The pause-offer page: its "Cancel Subscription" button really cancels, so we stop here.
-    await reachConfirm(page.getByRole('button', { name: 'Cancel Subscription', exact: true }));
+    await reachConfirm(page.getByRole('button', { name: /^(cancel subscription|continue to cancel)$/i }));
   },
 };

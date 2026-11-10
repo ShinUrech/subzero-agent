@@ -20,7 +20,7 @@ const opt = (name: string, def?: string) => {
 };
 
 const HELP = `Subzero agent
-  session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (github, netflix, spotify)
+  session:capture <service> --owner <name> [--auto]   log in by hand once; saves the session (not the password), encrypted. --auto: no Enter needed (github, netflix, spotify, disney)
   dryrun <service> --owner <name> [--n 5] [--host laptop|epfl|vps] [--assist] [--headed] [--ai] [--plan pro|copilot] [--delay-s 60]
   recon <service> --owner <name> [--url <page>]  read-only: you click through by hand, it lists the buttons on each page (never clicks)
   report                                      results per service and host
@@ -39,6 +39,9 @@ async function loggedIn(service: Service, page: Page): Promise<boolean> {
   }
   if (service === 'spotify') {
     return u.hostname.endsWith('spotify.com') && u.hostname !== 'accounts.spotify.com' && !/login|challenge/i.test(u.pathname);
+  }
+  if (service === 'disney') {
+    return u.hostname.endsWith('disneyplus.com') && !/\/(identity|login)/i.test(u.pathname);
   }
   return false;
 }
