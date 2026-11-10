@@ -19,8 +19,8 @@ DEMO_OWNER=shin HEADED=1 BROWSER_SLOWMO_MS=700 DEMO_PACE_MS=1800 TESTER_PASSCODE
 On the page: pick Disney+, type any name and the passcode, tick the consent box, press **"Demo: use the saved login (no password)"**.
 Watch the 15 s placeholder ad, then the Chrome window opens and the live checklist fills in
 (open subscription page, start cancellation, continue past the retention offer, reach confirm step).
-In the browser window the audience sees a **red cursor dot** gliding to each button, a **pulse** on every click, and a **banner at the top**
-naming the current step; at the end the banner turns amber: "stopped ONE click before cancelling. Waiting for the owner."
+In the browser window the audience sees a **banner at the top** naming the current step, with a pause around every step;
+at the end the banner turns amber: "stopped ONE click before cancelling. Waiting for the owner."
 The whole run takes about 25 s. Faster or slower: change `DEMO_PACE_MS` (pause around each step) and `BROWSER_SLOWMO_MS` (delay per action).
 
 ## The decision moment (say this out loud)
