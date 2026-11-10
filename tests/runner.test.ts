@@ -48,7 +48,7 @@ describe('runner against the mock site', () => {
     expect(Date.now() - t0).toBeGreaterThan(2000);   // 3 steps x 450 ms + 600 ms at the end, plus browser start
   });
 
-  it('demo pace scrolls a tall page smoothly (no big jumps) and ends back at the top', async () => {
+  it('demo pace scrolls a tall page once, smoothly (no big jumps), without scrolling back up', async () => {
     const samples: number[] = [];
     let timer: ReturnType<typeof setInterval> | undefined;
     const r = await runFlow({
@@ -60,7 +60,7 @@ describe('runner against the mock site', () => {
             await page.goto(`${mock.url}/tall`);
             timer = setInterval(() => { page.evaluate('window.scrollY').then((y) => samples.push(Number(y))).catch(() => {}); }, 80);
           });
-          await step('wait', async () => { await page.waitForTimeout(100); });   // the scroll tour runs between the two steps
+          await step('wait', async () => { await page.waitForTimeout(100); });   // the scroll glide runs between the two steps
           clearInterval(timer);
         },
       },
@@ -68,7 +68,8 @@ describe('runner against the mock site', () => {
     clearInterval(timer);
     expect(r.failureReason).toBeUndefined();
     expect(Math.max(...samples)).toBeGreaterThan(300);                           // it really scrolled down
-    expect(samples[samples.length - 1]).toBe(0);                                  // and came back to the top
+    expect(samples[samples.length - 1]).toBeGreaterThan(300);                     // and stayed there: no second scroll back up
+    expect(samples.every((y, i) => i === 0 || y >= samples[i - 1]! - 1)).toBe(true); // never moves up
     const biggestJump = Math.max(...samples.slice(1).map((y, i) => Math.abs(y - samples[i]!)));
     expect(biggestJump).toBeLessThan(250);                                        // glides, does not jump
   });

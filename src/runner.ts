@@ -52,13 +52,13 @@ export interface RunOptions {
 /**
  * Demo smoothness. Plain strings on purpose: tsx rewrites functions with a helper that does not exist in the browser.
  *  - CSS makes automatic scrolling (for example before a click) glide instead of jump.
- *  - The tour slowly scrolls down the page and back up, so the audience can see it being read. It does nothing on short pages.
+ *  - After each step the page glides down ONCE (no scrolling back up), so the audience can see it being read. It does nothing on short pages.
  */
 const SMOOTH_CSS_JS = `(function () {
   function add() { var s = document.createElement('style'); s.textContent = 'html{scroll-behavior:smooth}'; (document.head || document.documentElement).appendChild(s); }
   add(); document.addEventListener('DOMContentLoaded', function () { if (!document.querySelector('style[data-sz]')) add(); });
 })();`;
-const SCROLL_TOUR_JS = `(async function () {
+const SCROLL_GLIDE_JS = `(async function () {
   var max = Math.min(document.documentElement.scrollHeight - innerHeight, 700);
   if (max <= 40) return;
   function ease(t) { return t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
@@ -69,7 +69,7 @@ const SCROLL_TOUR_JS = `(async function () {
       requestAnimationFrame(f);
     });
   }
-  await go(max, 1100); await new Promise(function (r) { setTimeout(r, 400); }); await go(0, 1100);
+  await go(max, 1400);
 })()`;
 
 /** Things the AI must never click, whatever the service. */
@@ -172,7 +172,7 @@ export async function runFlow(o: RunOptions): Promise<RunResult> {
         try {
           await attempt();
           record(name, true, started, false);
-          if (pace > 0) { await page.evaluate(SCROLL_TOUR_JS).catch(() => {}); await page.waitForTimeout(pace / 2); }
+          if (pace > 0) { await page.evaluate(SCROLL_GLIDE_JS).catch(() => {}); await page.waitForTimeout(pace / 2); }
           return;
         } catch (e) {
           const reason = e instanceof Blocked ? e.reason : await classifyPage(page);
