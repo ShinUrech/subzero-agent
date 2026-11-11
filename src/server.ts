@@ -73,14 +73,27 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
         return res.end(await readFile(join(dir, file)));
       }
-      if (req.method === 'GET' && path === '/api/config') return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: !!deps.aiAgent && !!deps.demoOwner });
+      const agentOn = !!deps.demoOwner && (!!deps.aiAgent || deps.agentMode === 'session');
+      if (req.method === 'GET' && path === '/api/config') {
+        return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
+      }
+      // Session mode: the Claude session driving the demo polls this to learn that the owner clicked Cancel.
+      // Same-computer only, and it carries no secrets (a port, a path, instructions).
+      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+      if (req.method === 'GET' && path === '/api/pending') {
+        if (!local) return json(res, 403, { error: 'Local only.' });
+        const waiting = [...runs.values()].find((r) => r.pending);
+        return json(res, 200, { pending: waiting?.pending ?? null });
+      }
 
       if (req.method === 'POST' && path === '/api/runs') {
         const ip = req.socket.remoteAddress ?? '?';
         if (tooMany(ip)) return json(res, 429, { error: 'Too many attempts. Try again later.' });
         const b = await readBody(req);
         const given = sha(str(b.passcode, 200));
-        if (!timingSafeEqual(given, sha(passcode))) { await new Promise((r) => setTimeout(r, 800)); return json(res, 403, { error: 'Wrong tester passcode.' }); }
+        // Open demo (this computer only, saved-login demo runs): no passcode needed.
+        const openOk = !!deps.openDemo && b.demo === true && local;
+        if (!openOk && !timingSafeEqual(given, sha(passcode))) { await new Promise((r) => setTimeout(r, 800)); return json(res, 403, { error: 'Wrong tester passcode.' }); }
         if (b.consent !== true) return json(res, 400, { error: 'Consent is required.' });
         const service = str(b.service, 20) as Service;
         if (!SERVICES.some((s) => s.id === service)) return json(res, 400, { error: 'Unknown service.' });
@@ -89,13 +102,13 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (!owner || (!demo && (!username || !password))) return json(res, 400, { error: 'Name, username and password are required.' });
         if ([...runs.values()].some((r) => r.active)) return json(res, 429, { error: 'Another test is running. Try again in a few minutes.' });
         const plan = b.plan === 'copilot' ? 'copilot' : 'pro';
-        const mode = b.mode === 'ai' && demo && deps.aiAgent ? 'ai' : 'scripted';
+        const mode = b.mode === 'ai' && demo && agentOn ? 'ai' : 'scripted';
         const run = new ProductRun(deps, service, owner, demo ? undefined : { username, password }, service === 'github' ? { plan } : {}, mode);
         runs.set(run.sid, run);
         return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
       }
 
-      const m = path.match(/^\/api\/runs\/([0-9a-f-]{36})(?:\/(start|code|decision|stop))?$/);
+      const m = path.match(/^\/api\/runs\/([0-9a-f-]{36})(?:\/(start|code|decision|stop|stats))?$/);
       if (m) {
         const run = runs.get(m[1]!);
         if (!run) return json(res, 404, { error: 'Unknown run.' });
@@ -118,6 +131,14 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
           return run.decide(b.approve === true) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'Nothing to approve right now.' });
         }
         if (req.method === 'POST' && action === 'stop') { run.stop(); return json(res, 200, { ok: true }); }
+        // Session mode: the launching Claude session reports what the agent used (tokens, seconds) once it is done.
+        if (req.method === 'POST' && action === 'stats') {
+          if (!local) return json(res, 403, { error: 'Local only.' });
+          const b = await readBody(req);
+          const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+          run.setStats({ tokens: num(b.tokens) ?? 0, seconds: num(b.seconds) ?? 0, turns: num(b.turns), costUsd: num(b.costUsd) });
+          return json(res, 200, { ok: true });
+        }
       }
       json(res, 404, { error: 'Not found.' });
     } catch (e) {

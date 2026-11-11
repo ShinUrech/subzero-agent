@@ -51,20 +51,21 @@
       const b = h('button', { class: 'opt' + (mode === val ? ' on' : ''), onclick: () => { mode = val; for (const x of opts.children) x.classList.toggle('on', x === b); } }, label);
       return b;
     };
-    if (cfg.ai) opts.append(opt('ai', 'AI agent'), opt('scripted', 'Script'));
-    const pass = h('input', { type: 'password', id: 'f-pass', placeholder: 'Tester passcode', value: passcode, autocomplete: 'off', 'aria-label': 'Tester passcode' });
+    const showToggle = cfg.ai && cfg.agent !== 'session';   // in session mode Claude is the only agent: nothing to choose
+    if (showToggle) opts.append(opt('ai', 'AI agent'), opt('scripted', 'Script'));
+    const pass = cfg.open ? false : h('input', { type: 'password', id: 'f-pass', placeholder: 'Tester passcode', value: passcode, autocomplete: 'off', 'aria-label': 'Tester passcode' });
     const ok = h('input', { type: 'checkbox', id: 'f-ok' });
     const err = h('div', { class: 'err' });
     show(h('h2', {}, 'Cancel ' + s.name),
       h('p', {}, 'Subzero stops one click before cancelling. You decide.'),
-      cfg.ai ? opts : false, pass,
+      showToggle ? opts : false, pass,
       h('label', { class: 'check', for: 'f-ok' }, ok, h('span', {}, 'I own this account and authorize Subzero to reach its cancellation page.')), err,
       h('div', { class: 'btns' },
         h('button', { onclick: async () => {
           err.textContent = '';
-          if (!pass.value) { err.textContent = 'Enter the tester passcode.'; return; }
+          if (pass && !pass.value) { err.textContent = 'Enter the tester passcode.'; return; }
           if (!ok.checked) { err.textContent = 'Please tick the box.'; return; }
-          passcode = pass.value;
+          if (pass) passcode = pass.value;
           const r = await post('/api/runs', { service: s.id, owner: 'Demo', passcode, consent: true, demo: true, mode });
           if (!r.ok) { err.textContent = r.data.error || 'Could not start.'; return; }
           sid = r.data.sid; ad(s, r.data.adSeconds);
@@ -117,7 +118,7 @@
       if (!final) title.textContent = { awaiting_approval: 'Your decision', needs_code: 'Login code needed', cancelling: 'Cancelling…' }[d.status] || 'Working…';
       if (final) {
         clearInterval(poll); running = false; closeBtn.hidden = false;
-        if (d.stats) statsEl.textContent = d.stats.turns + ' agent turns · ' + d.stats.tokens.toLocaleString('en-GB') + ' tokens · about US$' + d.stats.costUsd.toFixed(2) + ' · ' + d.stats.seconds + ' s';
+        if (d.stats) statsEl.textContent = [d.stats.turns != null ? d.stats.turns + ' agent turns' : null, d.stats.tokens.toLocaleString('en-GB') + ' tokens', d.stats.costUsd != null ? 'about US$' + d.stats.costUsd.toFixed(2) : null, d.stats.seconds + ' s'].filter(Boolean).join(' · ');
         title.textContent = { done: 'Cancelled', stopped: 'Nothing cancelled', failed: 'Could not finish' }[d.status];
         title.className = d.status === 'done' ? 'good' : d.status === 'failed' ? 'badtxt' : '';
         if (d.status === 'done') { s.cancelled = true; s.plan = 'Cancelled with Subzero'; s.endsLabel = 'Cancelled'; render(); }

@@ -72,6 +72,10 @@ describe('product mode API', () => {
     expect(await (await fetch(base + '/dashboard')).text()).toContain('your subscriptions');
   });
 
+  it('has nothing pending when no agent is being waited for', async () => {
+    expect((await api('/api/pending')).data).toEqual({ pending: null });
+  });
+
   it('serves the pages and config', async () => {
     const page = await fetch(base + '/');
     expect(page.status).toBe(200);

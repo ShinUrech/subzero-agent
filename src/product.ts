@@ -22,11 +22,19 @@ export type Status =
 
 export interface AiAgentConfig { bin: string; model: string; timeoutMs?: number }
 
-export interface AiStats { tokens: number; costUsd: number; seconds: number; turns: number }
+export interface AiStats { tokens: number; costUsd: number | null; seconds: number; turns: number | null }
+
+/** What an externally launched agent (session mode) needs to drive the browser the server opened. */
+export interface PendingAgent { sid: string; service: string; port: number; eventsFile: string; tool: string; prompt: string; since: number }
 
 export interface Deps {
   /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */
   aiAgent?: AiAgentConfig;
+  /** 'session': the server does NOT start the agent; another Claude session picks the request up (GET /api/pending) and launches it. */
+  agentMode?: 'spawn' | 'session';
+  sessionAgentTimeoutMs?: number;
+  /** Demo on this computer only: no tester passcode needed. */
+  openDemo?: boolean;
   flows: Record<Service, Flow>;
   logins: typeof logins;
   db: Db;
@@ -85,6 +93,10 @@ export class ProductRun {
   resultChecked?: boolean;
   /** AI mode: tokens, cost, time and turns the agent used. */
   stats?: AiStats;
+  /** Session mode: set while the server is waiting for another Claude session to launch the agent. */
+  pending?: PendingAgent;
+
+  setStats(s: AiStats): void { this.stats = s; }
 
   private creds?: Creds;
   private runId?: number;
@@ -202,7 +214,7 @@ export class ProductRun {
     let armed = false;
     let reached = false, confirmed = false, blocked = 0;
     try {
-      if (!aiAgent || !this.deps.demoOwner || !flow.startUrl || !flow.stopPath || !flow.finalLocator) throw new Error('AI mode is not available for this service');
+      if ((!aiAgent && this.deps.agentMode !== 'session') || !this.deps.demoOwner || !flow.startUrl || !flow.stopPath || !flow.finalLocator) throw new Error('AI mode is not available for this service');
       const port = 9444;
       browser = await chromium.launch({
         channel: process.env.BROWSER_CHANNEL ?? 'chrome', headless: this.deps.headless ?? true,
@@ -223,32 +235,46 @@ export class ProductRun {
       // Live progress: the tool writes one line per action to this file; we turn them into the checklist.
       const eventsFile = join(mkdtempSync(join(tmpdir(), 'sz-ai-')), 'events.jsonl');
       let seen = 0;
+      let finishSeenAt = 0;   // when the agent said it was done: we do not wait for its process to wind down
       const pump = () => {
         let lines: string[] = [];
         try { lines = readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean); } catch { return; }
         for (; seen < lines.length; seen++) {
           const e = JSON.parse(lines[seen]!) as { kind: string; page?: string; name?: string; why?: string };
+          if (this.status === 'running') this.message = 'The AI agent is deciding what to click…';
           if (e.kind === 'look') this.stepsDone.push({ name: `AI agent looked at the page ${e.page}`, ok: true });
           else if (e.kind === 'click') this.stepsDone.push({ name: `AI agent clicked “${e.name}”${e.why ? `: ${e.why}` : ''}`, ok: true });
           else if (e.kind === 'refused') this.stepsDone.push({ name: `Blocked: the agent tried “${e.name}” (${e.why})`, ok: false });
-          else if (e.kind === 'finish') this.stepsDone.push({ name: `AI agent finished${e.why ? `: ${e.why}` : ''}`, ok: true });
+          else if (e.kind === 'finish') { finishSeenAt = Date.now(); this.stepsDone.push({ name: `AI agent finished${e.why ? `: ${e.why}` : ''}`, ok: true }); }
         }
       };
       const timer = setInterval(pump, 600);
-      this.message = 'The AI agent is deciding what to click…';
+      const session = this.deps.agentMode === 'session';
+      this.message = session ? 'Waiting for Claude to take over…' : 'The AI agent is deciding what to click…';
 
       const here = dirname(fileURLToPath(import.meta.url));
       const tool = join(here, 'agent', 'browser-tool.ts');
       const label = this.service === 'disney' ? 'Disney+' : this.service;
+      // In session mode the agent is launched by another Claude session, so the tool's settings travel inside the command.
+      const env = session ? `AGENT_CDP_PORT=${port} AGENT_SERVICE=${this.service} AGENT_EVENTS_FILE=${eventsFile} ` : '';
       const prompt = `You are Subzero's cancellation agent. The account owner has authorised you to walk the cancellation pages of THEIR OWN ${label} subscription in the browser window that is already open, but you must STOP at the last page before cancelling. You never cancel anything yourself.
 
-Your only tool is this command, run through Bash:
-  npx tsx ${tool} look
-  npx tsx ${tool} click "<exact name of a button or link>" --why "<one short sentence>"
-  npx tsx ${tool} finish --why "<one short sentence>"
+Your only tool is this command, run through Bash (keep the settings in front of the command exactly as written):
+  ${env}npx tsx ${tool} look
+  ${env}npx tsx ${tool} click "<exact name of a button or link>" --why "<one short sentence>"
+  ${env}npx tsx ${tool} finish --why "<one short sentence>"
 
 How to work: run look first. Choose the single button or link that moves toward cancelling the subscription (not keep, not pause, not plan changes). Click it with a short --why. The tool prints the next page; repeat. When the tool prints HARD STOP, or you reach the page where the next click would complete the cancellation, call finish. Use only exact names the tool listed. Do not run any other command and do not read any file. Be brief.`;
-      const out = await new Promise<string>((resolve) => {
+      let out = '';
+      if (session) {
+        // Not started by the server: the Claude session the owner is talking to launches the agent. We publish what it needs
+        // (GET /api/pending) and wait until the agent says it has finished.
+        this.pending = { sid: this.sid, service: this.service, port, eventsFile, tool, prompt, since: Date.now() };
+        await new Promise<void>((res) => {
+          const iv = setInterval(() => { if (finishSeenAt || Date.now() - t0 > (this.deps.sessionAgentTimeoutMs ?? 600_000)) { clearInterval(iv); res(); } }, 500);
+        });
+        this.pending = undefined;
+      } else if (aiAgent) out = await new Promise<string>((resolve) => {
         let buf = '';
         const child = spawn(aiAgent.bin, [
           '-p', prompt, '--output-format', 'json', '--model', aiAgent.model, '--tools', 'Bash',
@@ -259,9 +285,11 @@ How to work: run look first. Choose the single button or link that moves toward 
           stdio: ['ignore', 'pipe', 'ignore'],
         });
         const kill = setTimeout(() => child.kill('SIGKILL'), aiAgent.timeoutMs ?? 180_000);
+        // After `finish`, give the process 10 s to print its summary (tokens, cost), then stop waiting for it.
+        const watchdog = setInterval(() => { if (finishSeenAt && Date.now() - finishSeenAt > 10_000) child.kill('SIGTERM'); }, 1000);
         child.stdout.on('data', (d: Buffer) => { buf += d.toString(); });
-        child.on('close', () => { clearTimeout(kill); resolve(buf); });
-        child.on('error', () => { clearTimeout(kill); resolve(buf); });
+        child.on('close', () => { clearTimeout(kill); clearInterval(watchdog); resolve(buf); });
+        child.on('error', () => { clearTimeout(kill); clearInterval(watchdog); resolve(buf); });
       });
       clearInterval(timer);
       pump();
