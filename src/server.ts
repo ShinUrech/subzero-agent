@@ -8,6 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { auditStatement, MAX_CSV_BYTES, type AuditResult } from './audit.js';
 import { ProductRun, type Deps } from './product.js';
 import type { Service } from './types.js';
 
@@ -25,6 +27,7 @@ const STATIC: Record<string, [string, string]> = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/dashboard': ['dashboard.html', 'text/html; charset=utf-8'],
   '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
+  '/sample.csv': ['../samples/statement.csv', 'text/csv; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
 };
 const sha = (s: string) => createHash('sha256').update(s).digest();
@@ -33,6 +36,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
   const dir = webDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
   const runs = new Map<string, ProductRun>();
   const hits = new Map<string, number[]>();
+  const audits = new Map<string, { status: 'running' | 'done' | 'failed'; result?: AuditResult; error?: string; at: number }>();
 
   const sweep = setInterval(() => {
     for (const [id, r] of runs) {
@@ -46,9 +50,9 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
   };
-  const readBody = (req: IncomingMessage) => new Promise<Record<string, unknown>>((resolve, reject) => {
+  const readBody = (req: IncomingMessage, max = 16_384) => new Promise<Record<string, unknown>>((resolve, reject) => {
     let n = 0; const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => { n += c.length; if (n > 16_384) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', (c: Buffer) => { n += c.length; if (n > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}')); } catch { reject(new Error('bad json')); } });
     req.on('error', reject);
   });
@@ -75,7 +79,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
       }
       const agentOn = !!deps.demoOwner && (!!deps.aiAgent || deps.agentMode === 'session');
       if (req.method === 'GET' && path === '/api/config') {
-        return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
+        return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, audit: !!deps.audit, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
       }
       // Session mode: the Claude session driving the demo polls this to learn that the owner clicked Cancel.
       // Same-computer only, and it carries no secrets (a port, a path, instructions).
@@ -84,6 +88,25 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         if (!local) return json(res, 403, { error: 'Local only.' });
         const waiting = [...runs.values()].find((r) => r.pending);
         return json(res, 200, { pending: waiting?.pending ?? null });
+      }
+
+      // Statement audit (the just-fucking-cancel skill): upload a CSV, poll for the list. Same-computer only; read-only; cancels nothing.
+      if (req.method === 'POST' && path === '/api/audit') {
+        if (!local) return json(res, 403, { error: 'Local only.' });
+        if (!deps.audit) return json(res, 404, { error: 'Statement reading is not enabled.' });
+        if ([...audits.values()].some((a) => a.status === 'running')) return json(res, 429, { error: 'A statement is already being read.' });
+        const csv = str((await readBody(req, MAX_CSV_BYTES + 2_000)).csv, MAX_CSV_BYTES + 1);
+        const id = randomUUID();
+        const job: { status: 'running' | 'done' | 'failed'; result?: AuditResult; error?: string; at: number } = { status: 'running', at: Date.now() };
+        audits.set(id, job);
+        auditStatement(csv, deps.audit).then((r) => { job.result = r; job.status = 'done'; }, (e: unknown) => { job.error = e instanceof Error ? e.message : 'Could not read the statement.'; job.status = 'failed'; });
+        return json(res, 202, { id });
+      }
+      const am = path.match(/^\/api\/audit\/([0-9a-f-]{36})$/);
+      if (req.method === 'GET' && am) {
+        if (!local) return json(res, 403, { error: 'Local only.' });
+        const a = audits.get(am[1]!);
+        return a ? json(res, 200, { status: a.status, result: a.result ?? null, error: a.error ?? null }) : json(res, 404, { error: 'Unknown audit.' });
       }
 
       if (req.method === 'POST' && path === '/api/runs') {

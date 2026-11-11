@@ -28,6 +28,8 @@ export interface AiStats { tokens: number; costUsd: number | null; seconds: numb
 export interface PendingAgent { sid: string; service: string; port: number; eventsFile: string; tool: string; prompt: string; since: number }
 
 export interface Deps {
+  /** Statement reader (the just-fucking-cancel skill). Unset = the dashboard shows only its built-in example. */
+  audit?: import('./audit.js').AuditRunner;
   /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */
   aiAgent?: AiAgentConfig;
   /** 'session': the server does NOT start the agent; another Claude session picks the request up (GET /api/pending) and launches it. */

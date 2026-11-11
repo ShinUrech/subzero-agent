@@ -62,5 +62,8 @@ details summary { cursor:pointer; }
 pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:12px; font:13px/1.45 ui-monospace,monospace; max-height:180px; overflow:auto; color:var(--ink); margin:8px 0 0; }
 .note { color:var(--ink3); font-size:13px; margin:12px 0 0; }
 .good { color:var(--ok); } .badtxt { color:var(--bad); }
+.empty { padding:34px 0 30px; text-align:center; } .empty h2 { font-size:28px; margin-bottom:8px; color:var(--ink); } .empty p { color:var(--ink2); max-width:440px; margin:0 auto 6px; }
+.empty .btns { justify-content:center; } .empty .prog { max-width:300px; margin:22px auto 0; }
+.btnlink { display:inline-block; border-radius:999px; padding:12px 24px; font-weight:600; background:var(--brand); color:#fff; text-decoration:none; }
 [hidden] { display:none !important; }
 @media (max-width:560px) { .row { grid-template-columns:44px 1fr auto; } .slot { grid-column:2 / 4; text-align:left; } }

@@ -6,33 +6,74 @@
     for (const c of kids.flat()) { if (c === false || c == null || c === true) continue; e.append(c instanceof Node ? c : document.createTextNode(String(c))); }
     return e;
   };
-  const chf = (n) => 'CHF ' + n.toFixed(2);
-  const addDays = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x; };
-  const fmt = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   const post = async (url, body) => {
     const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
   };
 
-  // Example data, except Disney+ and GitHub (our own test accounts). `days` = days until renewal.
-  const subs = [
-    { id: 'disney', name: 'Disney+', plan: 'Standard', price: 13.9, cycle: 'month', days: 31, color: '#113ccf', initials: 'D+', live: true },
-    { id: 'spotify', name: 'Spotify', plan: 'Premium', price: 12.95, cycle: 'month', days: 2, color: '#1db954', initials: 'S' },
-    { id: 'netflix', name: 'Netflix', plan: 'Standard', price: 18.9, cycle: 'month', days: 9, color: '#e50914', initials: 'N' },
-    { id: 'adobe', name: 'Adobe Creative Cloud', plan: 'Annual', price: 262.8, cycle: 'year', days: 6, color: '#fa0f00', initials: 'Ad' },
-    { id: 'icloud', name: 'iCloud+', plan: '200 GB', price: 3, cycle: 'month', days: 23, color: '#3b82f6', initials: 'iC' },
-    { id: 'github', name: 'GitHub Pro', plan: 'Cancelled with Subzero', price: 3.6, cycle: 'month', days: 0, color: '#24292f', initials: 'G', cancelled: true, endsLabel: 'Ends 11 Nov' },
-  ];
-  const monthly = (s) => (s.cycle === 'year' ? s.price / 12 : s.price);
+  // The list comes from the just-fucking-cancel skill reading the owner's bank statement (POST /api/audit). Nothing is hard-coded.
+  let subs = [], currency = 'CHF', stats = null, stage = 'empty', auditErr = '';
+  const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
+  const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
+  const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+  const money = (n) => currency + ' ' + n.toFixed(2);
+  const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
+  const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
 
   function render() {
+    const panel = $('list');
+    if (stage === 'reading') {
+      $('total').textContent = 'Reading your statement…';
+      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Looking for recurring charges'), h('p', {}, 'The just-fucking-cancel skill is going through your statement. This takes about 30 seconds.'), h('div', { class: 'prog' }, h('i', { id: 'readbar' }))));
+      requestAnimationFrame(() => { const b = $('readbar'); if (b) { b.style.transitionDuration = '40s'; b.style.width = '95%'; } });
+      return;
+    }
+    if (stage === 'empty') {
+      $('total').textContent = 'Find out what you pay for every month.';
+      const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, id: 'f-file', onchange: (e) => { const f = e.target.files[0]; if (f) f.text().then(readStatement); } });
+      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your bank statement'),
+        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. The file is not kept.'),
+        auditErr ? h('div', { class: 'err' }, auditErr) : false,
+        h('div', { class: 'btns' },
+          h('button', { onclick: () => file.click() }, 'Choose CSV file'),
+          h('button', { class: 'ghost', onclick: () => fetch('/sample.csv').then((r) => r.text()).then(readStatement) }, 'Use a sample statement')), file));
+      return;
+    }
     const active = subs.filter((s) => !s.cancelled);
-    $('total').replaceChildren(h('b', {}, chf(active.reduce((n, s) => n + monthly(s), 0))), ' a month');
-    $('list').replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
-      h('div', { class: 'logo-c', style: 'background:' + s.color }, s.initials),
-      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? s.plan : s.plan + ' · renews ' + fmt(addDays(s.days)))),
-      h('div', { class: 'price' }, chf(s.price), h('small', {}, 'per ' + s.cycle)),
-      h('div', { class: 'slot' }, s.live ? h('button', { class: 'act', onclick: () => openRun(s) }, 'Cancel') : s.cancelled ? h('span', { class: 'tag' }, s.endsLabel) : false))));
+    $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + ' subscriptions found');
+    panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
+      h('div', { class: 'logo-c', style: 'background:' + colorOf(s.name) }, initials(s.name)),
+      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
+      h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
+      h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => cancelClick(s) }, 'Cancel')))));
+  }
+  function foot() {
+    $('foot').textContent = stage === 'list' && stats ? 'Read by the just-fucking-cancel skill in ' + stats.seconds + ' s' + (stats.costUsd != null ? ' · about US$' + stats.costUsd.toFixed(2) : '') : '';
+  }
+
+  async function readStatement(csv) {
+    auditErr = ''; stage = 'reading'; render();
+    const r = await post('/api/audit', { csv });
+    if (!r.ok) { stage = 'empty'; auditErr = r.data.error || 'Could not start.'; render(); return; }
+    const iv = setInterval(async () => {
+      const d = await fetch('/api/audit/' + r.data.id).then((x) => x.json()).catch(() => null);
+      if (!d || d.status === 'running') return;
+      clearInterval(iv);
+      if (d.status === 'failed' || !d.result || !d.result.subs.length) { stage = 'empty'; auditErr = d.error || 'No recurring charges found in that file.'; }
+      else { subs = d.result.subs; currency = d.result.currency; stats = d.result.stats; stage = 'list'; }
+      render(); foot();
+    }, 1500);
+  }
+
+  // Services with a guarded Subzero flow and a saved login (Disney+ in this demo) go through the agent; for the others we hand over the
+  // skill's cancel page, because Subzero has no guarded flow for them yet.
+  function cancelClick(s) {
+    if (s.service === 'disney' && cfg.demo) return openRun(s);
+    show(h('h2', {}, 'Cancel ' + s.name), h('p', {}, "Subzero can't cancel this one for you yet."), s.note ? h('p', { class: 'note' }, s.note) : false,
+      h('div', { class: 'btns' },
+        s.cancelUrl ? h('a', { class: 'btnlink', href: s.cancelUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open cancel page') : false,
+        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; close(); render(); } }, 'I cancelled it'),
+        h('button', { class: 'ghost', onclick: close }, 'Close')));
   }
 
   // ---- dialog ----
@@ -66,7 +107,7 @@
           if (pass && !pass.value) { err.textContent = 'Enter the tester passcode.'; return; }
           if (!ok.checked) { err.textContent = 'Please tick the box.'; return; }
           if (pass) passcode = pass.value;
-          const r = await post('/api/runs', { service: s.id, owner: 'Demo', passcode, consent: true, demo: true, mode });
+          const r = await post('/api/runs', { service: s.service, owner: 'Demo', passcode, consent: true, demo: true, mode });
           if (!r.ok) { err.textContent = r.data.error || 'Could not start.'; return; }
           sid = r.data.sid; ad(s, r.data.adSeconds);
         } }, 'Continue'),
@@ -121,7 +162,7 @@
         if (d.stats) statsEl.textContent = [d.stats.turns != null ? d.stats.turns + ' agent turns' : null, d.stats.tokens.toLocaleString('en-GB') + ' tokens', d.stats.costUsd != null ? 'about US$' + d.stats.costUsd.toFixed(2) : null, d.stats.seconds + ' s'].filter(Boolean).join(' · ');
         title.textContent = { done: 'Cancelled', stopped: 'Nothing cancelled', failed: 'Could not finish' }[d.status];
         title.className = d.status === 'done' ? 'good' : d.status === 'failed' ? 'badtxt' : '';
-        if (d.status === 'done') { s.cancelled = true; s.plan = 'Cancelled with Subzero'; s.endsLabel = 'Cancelled'; render(); }
+        if (d.status === 'done') { s.cancelled = true; render(); }
       }
     }, 1200);
   }
