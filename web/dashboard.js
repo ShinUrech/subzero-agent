@@ -99,7 +99,7 @@
   // ---- dialog ----
   const veil = $('veil'), modal = $('modal');
   let sid, poll, running = false, cfg = { demo: false }, passcode = '';
-  const show = (...kids) => { modal.classList.remove('wide'); modal.replaceChildren(...kids); veil.hidden = false; };
+  const show = (...kids) => { modal.classList.remove('wide'); modal.replaceChildren(...kids.filter((k) => k !== false && k != null)); veil.hidden = false; };   // replaceChildren would print `false` as text
   const close = () => { veil.hidden = true; clearInterval(poll); };
   veil.addEventListener('click', (e) => { if (e.target === veil && !running) close(); });
   fetch('/api/config').then((r) => r.json()).then((c) => { cfg = c; }).catch(() => {});
