@@ -1,4 +1,6 @@
 (() => {
+  // YouTube refuses to play embeds on a bare IP-address origin; the same server answers on the hostname `localhost`.
+  if (location.hostname === '127.0.0.1') { location.replace(location.href.replace('//127.0.0.1', '//localhost')); return; }
   const $ = (id) => document.getElementById(id);
   const h = (tag, props = {}, ...kids) => {
     const e = document.createElement(tag);
@@ -158,8 +160,11 @@
     running = true;
     const left = h('div', { style: 'font:700 30px "Space Grotesk",Inter,sans-serif' }, String(seconds));
     const bar = h('i', {}); const err = h('div', { class: 'err' });
+    // The "ad" is a Rick Roll (YouTube embed, starts at the chorus). The iframe disappears when the countdown ends and the modal changes.
+    const video = h('iframe', { class: 'adframe', title: 'Ad', allow: 'autoplay; encrypted-media', referrerpolicy: 'strict-origin-when-cross-origin',
+      src: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=43&controls=0&rel=0&modestbranding=1&playsinline=1' });
     show(h('h2', {}, 'One moment'), h('p', {}, 'Subzero is free. Watch a short ad, then we start.'),
-      h('div', { class: 'ad' }, h('small', {}, 'Ad'), left, h('div', { class: 'prog' }, bar)), err);
+      h('div', { class: 'ad' }, h('small', {}, 'Ad'), video, left, h('div', { class: 'prog' }, bar)), err);
     requestAnimationFrame(() => { bar.style.transitionDuration = seconds + 's'; bar.style.width = '100%'; });
     let t = seconds;
     const iv = setInterval(async () => {
