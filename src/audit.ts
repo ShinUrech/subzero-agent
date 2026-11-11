@@ -1,5 +1,5 @@
 /**
- * Statement audit = the just-fucking-cancel skill behind an API.
+ * Statement audit = the subscription-audit skill behind an API.
  * A headless Claude (read-only: Read + Skill tools, no Bash, no browser) runs the skill's steps 1-2 on the uploaded CSV
  * and returns the recurring charges as JSON. Nothing here cancels anything.
  */
@@ -23,7 +23,7 @@ export type AuditRunner = (csvPath: string) => Promise<string>;
 
 export const MAX_CSV_BYTES = 1_000_000;
 
-const PROMPT = (csvPath: string) => `Use the just-fucking-cancel skill, but ONLY its steps 1 and 2 (read the statement, find the recurring charges). Do not ask questions, do not build the HTML report, do not open a browser.
+const PROMPT = (csvPath: string) => `Use the subscription-audit skill, but ONLY its steps 1 and 2 (read the statement, find the recurring charges). Do not ask questions, do not build the HTML report, do not open a browser.
 The bank statement is the CSV file at: ${csvPath}
 For every recurring charge look up the service in the skill's references/common-services.md.
 Reply with ONLY one JSON object, no other text, in this shape:
@@ -192,7 +192,7 @@ export interface ApiAuditConfig { model?: string; skillDir?: string; maxTokens?:
 const PRICES: Record<string, [number, number, number]> = { 'claude-sonnet-5-5': [2, 10, 0.1], 'claude-haiku-5-5': [0.1, 0.5, 0.01] };
 
 /** The skill's own files stay the source of truth: SKILL.md (steps) + references/common-services.md (cancel pages, warnings). */
-export async function loadSkill(dir = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'just-fucking-cancel')) {
+export async function loadSkill(dir = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'subscription-audit')) {
   const [steps, services] = await Promise.all([readFile(join(dir, 'SKILL.md'), 'utf8'), readFile(join(dir, 'references', 'common-services.md'), 'utf8')]);
   return `You are the analysis engine of a subscription audit. Follow the skill below, but ONLY its steps 1 and 2: read the statement and find the recurring charges. Do not ask questions, do not build a report, do not cancel anything. Use the cancel-pages guide for each service's cancelUrl and note (null when the guide has no entry). "amount" is the price of ONE charge, "cycle" is month or year, "lastCharge" is an ISO date.\n\n<skill>\n${steps}\n</skill>\n\n<common-services>\n${services}\n</common-services>`;
 }

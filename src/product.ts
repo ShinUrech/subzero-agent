@@ -28,7 +28,7 @@ export interface AiStats { tokens: number; costUsd: number | null; seconds: numb
 export interface PendingAgent { sid: string; service: string; port: number; eventsFile: string; tool: string; prompt: string; since: number }
 
 export interface Deps {
-  /** Statement reader (the just-fucking-cancel skill). Unset = the dashboard shows only its built-in example. */
+  /** Statement reader (the subscription-audit skill). Unset = the dashboard shows only its built-in example. */
   audit?: import('./audit.js').AuditRunner;
   /** Hosted site: allow /api/audit from other computers, with a per-IP limit and a daily cap (each call costs money). */
   auditPublic?: { perIpPerHour: number; perDay: number };

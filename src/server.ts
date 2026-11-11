@@ -91,7 +91,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         return json(res, 200, { pending: waiting?.pending ?? null });
       }
 
-      // Statement audit (the just-fucking-cancel skill): upload a CSV, poll for the list. Same-computer only; read-only; cancels nothing.
+      // Statement audit (the subscription-audit skill): upload a CSV, poll for the list. Same-computer only; read-only; cancels nothing.
       if (req.method === 'POST' && path === '/api/audit') {
         if (!local && !deps.auditPublic) return json(res, 403, { error: 'Local only.' });
         if (!deps.audit) return json(res, 404, { error: 'Statement reading is not enabled.' });

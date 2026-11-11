@@ -11,7 +11,7 @@
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
   };
 
-  // The list comes from the just-fucking-cancel skill reading the owner's bank statement (POST /api/audit). Nothing is hard-coded.
+  // The list comes from the subscription-audit skill reading the owner's bank statement (POST /api/audit). Nothing is hard-coded.
   let subs = [], currency = 'CHF', stats = null, stage = 'empty', auditErr = '';
   const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
   const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
@@ -33,7 +33,7 @@
     const panel = $('list');
     if (stage === 'reading') {
       $('total').textContent = 'Reading your statement…';
-      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Looking for recurring charges'), h('p', {}, 'The just-fucking-cancel skill is going through your statement. This takes about 30 seconds.'), h('div', { class: 'prog' }, h('i', { id: 'readbar' }))));
+      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Looking for recurring charges'), h('p', {}, 'Subzero is going through your statement. This takes about 30 seconds.'), h('div', { class: 'prog' }, h('i', { id: 'readbar' }))));
       requestAnimationFrame(() => { const b = $('readbar'); if (b) { b.style.transitionDuration = '40s'; b.style.width = '95%'; } });
       return;
     }
@@ -50,7 +50,7 @@
           ? [h('b', {}, picked.name), h('small', {}, (picked.size / 1024).toFixed(1) + ' KB · click to choose another file')]
           : [h('b', {}, 'Drop your CSV here'), h('small', {}, 'or click to choose a file · .csv, 1 MB max')]);
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your bank statement'),
-        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. The file is not kept.'),
+        h('p', {}, 'Export a CSV from your bank. Subzero reads it with an AI skill built to find subscriptions and lists every recurring charge. The file is not kept.'),
         zone, input,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
@@ -68,7 +68,7 @@
       h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => cancelClick(s) }, 'Cancel')))));
   }
   function foot() {
-    $('foot').textContent = stage === 'list' && stats ? 'Read by the just-fucking-cancel skill in ' + stats.seconds + ' s' + (stats.costUsd != null ? ' · about US$' + stats.costUsd.toFixed(2) : '') : '';
+    $('foot').textContent = stage === 'list' && stats ? 'Read by the audit skill in ' + stats.seconds + ' s' + (stats.costUsd != null ? ' · about US$' + stats.costUsd.toFixed(2) : '') : '';
   }
 
   async function readStatement(csv) {
