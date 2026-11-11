@@ -107,6 +107,8 @@ export class ProductRun {
   private started = false;
   private codeResolver?: (c: string | null) => void;
   private approvalResolver?: (ok: boolean) => void;
+  /** Set by stop(): the owner abandoned the run. The session-mode wait and the AI flow check it. */
+  private aborted = false;
 
   constructor(
     private deps: Deps,
@@ -275,7 +277,7 @@ How to work: run look first. Choose the single button or link that moves toward 
         // (GET /api/pending) and wait until the agent says it has finished.
         this.pending = { sid: this.sid, service: this.service, port, eventsFile, tool, prompt, since: Date.now() };
         await new Promise<void>((res) => {
-          const iv = setInterval(() => { if (finishSeenAt || Date.now() - t0 > (this.deps.sessionAgentTimeoutMs ?? 600_000)) { clearInterval(iv); res(); } }, 500);
+          const iv = setInterval(() => { if (finishSeenAt || this.aborted || Date.now() - t0 > (this.deps.sessionAgentTimeoutMs ?? 600_000)) { clearInterval(iv); res(); } }, 500);
         });
         this.pending = undefined;
       } else if (aiAgent) out = await new Promise<string>((resolve) => {
@@ -297,6 +299,7 @@ How to work: run look first. Choose the single button or link that moves toward 
       });
       clearInterval(timer);
       pump();
+      if (this.aborted) { this.status = 'stopped'; this.message = 'Stopped. Nothing was cancelled.'; return; }   // finally{} closes the browser
       try {
         const j = JSON.parse(out) as { num_turns?: number; total_cost_usd?: number; usage?: Record<string, number> };
         const u = j.usage ?? {};
@@ -357,6 +360,7 @@ How to work: run look first. Choose the single button or link that moves toward 
   }
 
   stop(): void {
+    this.aborted = true;
     this.codeResolver?.(null);
     this.approvalResolver?.(false);
   }
