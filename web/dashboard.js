@@ -20,6 +20,15 @@
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
   const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
 
+  let picked = null;   // { name, size, text } once a valid file is chosen
+  function pick(f) {
+    auditErr = '';
+    if (!f) return;
+    if (!/\.csv$/i.test(f.name) && !/^(text\/csv|application\/vnd\.ms-excel)$/.test(f.type)) { auditErr = 'That is not a CSV file.'; return render(); }
+    if (f.size > 1_000_000) { auditErr = 'That file is too large (1 MB max). Remove columns or older months and try again.'; return render(); }
+    f.text().then((text) => { picked = { name: f.name, size: f.size, text }; render(); });
+  }
+
   function render() {
     const panel = $('list');
     if (stage === 'reading') {
@@ -30,13 +39,24 @@
     }
     if (stage === 'empty') {
       $('total').textContent = 'Find out what you pay for every month.';
-      const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, id: 'f-file', onchange: (e) => { const f = e.target.files[0]; if (f) f.text().then(readStatement); } });
+      const input = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, id: 'f-file', onchange: (e) => pick(e.target.files[0]) });
+      const zone = h('div', { class: 'drop' + (picked ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Upload your bank statement as a CSV file',
+        onclick: () => input.click(),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+        ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
+        ondragleave: () => zone.classList.remove('over'),
+        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); pick(e.dataTransfer.files[0]); } },
+        picked
+          ? [h('b', {}, picked.name), h('small', {}, (picked.size / 1024).toFixed(1) + ' KB · click to choose another file')]
+          : [h('b', {}, 'Drop your CSV here'), h('small', {}, 'or click to choose a file · .csv, 1 MB max')]);
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your bank statement'),
-        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. Before anything is sent to Claude, account numbers, balances, one-off payments, transfers and incoming money are removed, and IBANs, card digits and reference numbers are cut from what is left. The file is not kept.'),
+        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. The file is not kept.'),
+        zone, input,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
-          h('button', { onclick: () => file.click() }, 'Choose CSV file'),
-          h('button', { class: 'ghost', onclick: () => fetch('/sample.csv').then((r) => r.text()).then(readStatement) }, 'Use a sample statement')), file));
+          h('button', { disabled: !picked, onclick: () => readStatement(picked.text) }, 'Find my subscriptions'),
+          h('button', { class: 'ghost', onclick: openAnonymise }, 'Anonymise the data')),
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then(readStatement); } }, 'Use a sample statement'))));
       return;
     }
     const active = subs.filter((s) => !s.cancelled);
@@ -79,10 +99,30 @@
   // ---- dialog ----
   const veil = $('veil'), modal = $('modal');
   let sid, poll, running = false, cfg = { demo: false }, passcode = '';
-  const show = (...kids) => { modal.replaceChildren(...kids); veil.hidden = false; };
+  const show = (...kids) => { modal.classList.remove('wide'); modal.replaceChildren(...kids); veil.hidden = false; };
   const close = () => { veil.hidden = true; clearInterval(poll); };
   veil.addEventListener('click', (e) => { if (e.target === veil && !running) close(); });
   fetch('/api/config').then((r) => r.json()).then((c) => { cfg = c; }).catch(() => {});
+
+  // Instructions for preparing a statement by hand, so the file has no personal data and Subzero can read it without trouble.
+  function openAnonymise() {
+    const step = (title, text) => h('li', {}, h('b', {}, title), text ? h('span', {}, ' ' + text) : false);
+    show(h('h2', {}, 'Anonymise your statement'),
+      h('p', {}, 'Do this in Excel, Numbers or Google Sheets before you upload. It takes about five minutes.'),
+      h('ol', { class: 'how' },
+        step('Export a CSV from your bank,', 'covering at least 3 months (12 if you want yearly subscriptions found).'),
+        step('Open it in a spreadsheet and keep only three columns:', 'Date, Description and Amount. Delete everything else, such as IBAN, account number, balance, name, address and reference.'),
+        step('Name those three columns in the first row', 'exactly Date, Description, Amount, and delete any lines above that row (account name, period, totals).'),
+        step('Delete the rows you do not want to share:', 'salary and other incoming money, transfers to people, rent. Keep card payments and direct debits.'),
+        step('Clean the Description column:', 'remove card numbers, IBANs, names and reference numbers. "NETFLIX.COM" is enough.'),
+        step('Put spending in one Amount column,', 'as plain numbers like -13.90 (no currency text). If your bank has separate Debit and Credit columns, keep only Debit.'),
+        step('Save as CSV (UTF-8),', 'comma or semicolon separated. In Excel: Save As, "CSV UTF-8".')),
+      h('p', { class: 'note' }, 'This is what a finished file looks like:'),
+      h('pre', {}, 'Date,Description,Amount\n2026-09-03,NETFLIX.COM,-18.90\n2026-10-03,NETFLIX.COM,-18.90\n2026-09-09,SPOTIFY,-12.95\n2026-10-09,SPOTIFY,-12.95'),
+      h('p', { class: 'note' }, 'Subzero also removes IBANs, card digits and one-off payments automatically, but it cannot know what is personal to you, so check the file before you upload it.'),
+      h('div', { class: 'btns' }, h('button', { onclick: close }, 'Got it')));
+    modal.classList.add('wide');
+  }
 
   function openRun(s) {
     if (!cfg.demo) return show(h('h2', {}, 'Demo not enabled'), h('p', {}, 'Start the server with DEMO_OWNER set.'), h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: close }, 'Close')));

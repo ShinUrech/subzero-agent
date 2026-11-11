@@ -65,5 +65,11 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .empty { padding:34px 0 30px; text-align:center; } .empty h2 { font-size:28px; margin-bottom:8px; color:var(--ink); } .empty p { color:var(--ink2); max-width:440px; margin:0 auto 6px; }
 .empty .btns { justify-content:center; } .empty .prog { max-width:300px; margin:22px auto 0; }
 .btnlink { display:inline-block; border-radius:999px; padding:12px 24px; font-weight:600; background:var(--brand); color:#fff; text-decoration:none; }
+.drop { margin:18px auto 4px; max-width:440px; border:2px dashed #b4c2d3; border-radius:18px; padding:30px 18px; background:var(--soft); cursor:pointer; transition:border-color .15s,background .15s; }
+.drop b { display:block; color:var(--ink); font-size:17px; word-break:break-all; } .drop small { display:block; color:var(--ink3); font-size:14px; margin-top:4px; }
+.drop:hover, .drop:focus-visible, .drop.over { border-color:var(--brand); background:#e8f2fb; outline:none; } .drop.has { border-style:solid; border-color:var(--brand); }
+.btns button:disabled { opacity:.4; cursor:not-allowed; }
+.alt { font-size:14px; margin:14px 0 0 !important; color:var(--ink3) !important; } .alt a { color:var(--brand); }
+.modal.wide { max-width:600px; } .how { margin:4px 0 12px; padding-left:22px; color:var(--ink2); font-size:15px; } .how li { margin:0 0 9px; } .how b { color:var(--ink); font-weight:600; }
 [hidden] { display:none !important; }
 @media (max-width:560px) { .row { grid-template-columns:44px 1fr auto; } .slot { grid-column:2 / 4; text-align:left; } }
