@@ -72,5 +72,8 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .alt { font-size:14px; margin:14px 0 0 !important; color:var(--ink3) !important; } .alt a { color:var(--brand); }
 .modal.wide { max-width:600px; } .how { margin:4px 0 12px; padding-left:22px; color:var(--ink2); font-size:15px; } .how li { margin:0 0 9px; } .how b { color:var(--ink); font-weight:600; }
 .ad { padding:18px 18px 22px; } .adframe { display:block; width:100%; aspect-ratio:16/9; border:0; border-radius:12px; background:#000; margin:6px 0 12px; }
+.addrow { border-top:1px solid var(--line); padding:18px 0 14px; text-align:center; } .addrow .add { border:0; border-radius:999px; padding:10px 22px; font-weight:600; background:#e9eef4; color:var(--ink); } .addrow .add:hover { background:#dde6ef; }
+.none { text-align:center; color:var(--ink3); margin:26px 0 8px; } .rm { color:var(--brand); }
+.mform label { display:block; font-size:14px; font-weight:600; color:var(--ink); margin:0 0 4px; } .modal input[type=number] { width:100%; font:inherit; padding:12px 14px; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:14px; }
 [hidden] { display:none !important; }
 @media (max-width:560px) { .row { grid-template-columns:44px 1fr auto; } .slot { grid-column:2 / 4; text-align:left; } }

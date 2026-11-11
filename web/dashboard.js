@@ -51,23 +51,57 @@
         picked
           ? [h('b', {}, picked.name), h('small', {}, (picked.size / 1024).toFixed(1) + ' KB · click to choose another file')]
           : [h('b', {}, 'Drop your CSV here'), h('small', {}, 'or click to choose a file · .csv, 1 MB max')]);
-      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your bank statement'),
-        h('p', {}, 'Export a CSV from your bank. Subzero reads it with an AI skill built to find subscriptions and lists every recurring charge. The file is not kept.'),
+      panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
+        h('p', {}, 'Upload a CSV from your bank and Subzero finds every recurring charge, or enter your subscriptions by hand. The file is not kept.'),
         zone, input,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
           h('button', { disabled: !picked, onclick: () => readStatement(picked.text) }, 'Find my subscriptions'),
-          h('button', { class: 'ghost', onclick: openAnonymise }, 'Anonymise the data')),
+          h('button', { class: 'ghost', onclick: openAnonymise }, 'Anonymise the data'),
+          h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
         h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then(readStatement); } }, 'Use a sample statement'))));
       return;
     }
     const active = subs.filter((s) => !s.cancelled);
-    $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + ' subscriptions found');
+    $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (stats ? ' found' : ''));
     panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
       h('div', { class: 'logo-c', style: 'background:' + colorOf(s.name) }, initials(s.name)),
-      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
+      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
       h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
-      h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => cancelClick(s) }, 'Cancel')))));
+      h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => cancelClick(s) }, 'Cancel'))),
+    ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
+    h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription')));
+  }
+
+  // ---- manual entry ----
+  const SERVICE_NAMES = [[/disney/i, 'disney'], [/spotify/i, 'spotify'], [/netflix/i, 'netflix'], [/github/i, 'github']];   // same mapping as the server's statement reader
+  function startManual() { auditErr = ''; subs = []; stats = null; stage = 'list'; render(); foot(); openAdd(); }
+  function openAdd() {
+    let cycle = 'month';
+    const name = h('input', { type: 'text', id: 'm-name', maxlength: '60', placeholder: 'e.g. Netflix', autocomplete: 'off', 'aria-label': 'Subscription name' });
+    const amount = h('input', { type: 'text', id: 'm-amount', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off', 'aria-label': 'Price' });   // text, not number: users type 16,90 or 16.90
+    const url = h('input', { type: 'text', id: 'm-url', placeholder: 'https://… (optional)', autocomplete: 'off', 'aria-label': 'Cancel page link, optional' });
+    const err = h('div', { class: 'err' });
+    const opts = h('div', { class: 'opts' });
+    const opt = (val, label) => { const b = h('button', { type: 'button', class: 'opt' + (cycle === val ? ' on' : ''), onclick: () => { cycle = val; for (const x of opts.children) x.classList.toggle('on', x === b); } }, label); return b; };
+    opts.append(opt('month', 'Monthly'), opt('year', 'Yearly'));
+    const save = () => {
+      const n = name.value.trim(), a = Number(amount.value.replace(',', '.')), u = url.value.trim();
+      if (!n) { err.textContent = 'Enter a name.'; return; }
+      if (!Number.isFinite(a) || a <= 0) { err.textContent = 'Enter a price above 0.'; return; }
+      if (u && !/^https:\/\/\S+$/.test(u)) { err.textContent = 'The cancel page link must start with https://'; return; }
+      const found = SERVICE_NAMES.find(([re]) => re.test(n));
+      subs.push({ id: 'm' + Date.now(), name: n, amount: Math.round(a * 100) / 100, cycle, lastCharge: null, cancelUrl: u || null, note: null, service: found ? found[1] : null, manual: true });
+      stage = 'list'; close(); render();
+    };
+    show(h('h2', {}, 'Add a subscription'), h('p', {}, 'Add something you pay for every month or year.'),
+      h('form', { class: 'mform', onsubmit: (e) => { e.preventDefault(); save(); } },
+        h('label', { for: 'm-name' }, 'Name'), name,
+        h('label', { for: 'm-amount' }, 'Price (' + currency + ')'), amount,
+        opts,
+        h('label', { for: 'm-url' }, 'Cancel page link'), url, err,
+        h('div', { class: 'btns' }, h('button', { type: 'submit' }, 'Add'), h('button', { type: 'button', class: 'ghost', onclick: close }, 'Cancel'))));
+    name.focus();
   }
   function foot() {
     $('foot').textContent = stage === 'list' && stats ? 'Read by the audit skill in ' + stats.seconds + ' s' + (stats.costUsd != null ? ' · about US$' + stats.costUsd.toFixed(2) : '') : '';
