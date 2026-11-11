@@ -76,20 +76,75 @@ function splitLine(line: string, sep: string): string[] {
 }
 const quote = (v: string) => (/[",;\t\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
+const DATE_RE = /date|datum|buchung|booking|valuta/i;
+const TEXT_RE = /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i;
+const DEBIT_RE = /debit|soll|belastung|d[ée]bit/i;
+const CREDIT_RE = /credit|haben|gutschrift|cr[ée]dit/i;
+const AMOUNT_RE = /amount|betrag|montant|value|summe/i;
+/** Bank-side wording of transfers, standing orders and incoming money: people's names live here, subscriptions do not. */
+const NOT_A_SUBSCRIPTION = /dauerauftrag|standing order|ordre permanent|virement|[uü]berweisung|bank transfer|payment to|zahlung an|gutschrift|salary|lohn\b|salaire|gehalt|e-?banking|twint (an|von|to|from)/i;
+
+/** "1'234.50", "1.234,50", "CHF -18.90", "(18.90)", "18.90-" -> number (NaN when it is not one). */
+export function parseAmount(raw: string): number {
+  let t = raw.trim().replace(/[−–]/g, '-');
+  const neg = /^\(.*\)$/.test(t) || t.includes('-');
+  t = t.replace(/[^0-9.,]/g, '');
+  const lastDot = t.lastIndexOf('.'), lastCom = t.lastIndexOf(',');
+  t = lastCom > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  const n = Number(t);
+  return Number.isFinite(n) && t !== '' ? (neg ? -n : n) : NaN;
+}
+
+/** Removes IBANs, card digits, e-mail addresses, phone and reference numbers from a description. */
+export function scrubDescription(d: string): string {
+  return d
+    .replace(/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{1,4}){3,}\b/g, ' ')
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, ' ')
+    .replace(/[x*•]{2,}\s?\d{2,4}/gi, ' ')
+    .replace(/\+?\d[\d ()/.-]{6,}\d/g, ' ')
+    .replace(/\d{5,}/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+const merchantKey = (d: string) => d.toLowerCase().replace(/[0-9]+/g, ' ').replace(/[^\p{L}+ ]/gu, ' ').replace(/\s+/g, ' ').trim();
+
 /**
- * Data minimisation: only date, description and amount columns leave this server (account numbers, balances, names and
- * references stay behind). If the header is not recognised the file is passed on unchanged rather than guessed at.
+ * Data minimisation. Only three things leave this server: the date, a scrubbed description and the amount.
+ *  1. columns: everything but date, description and amount is dropped (account numbers, balances, names, references);
+ *  2. rows: only spending that repeats (same merchant at least twice) is kept; one-off payments, transfers, standing orders and
+ *     incoming money (salary, refunds from people) are dropped, which also removes most personal names;
+ *  3. text: IBANs, card digits, e-mails, phone and reference numbers are cut out of the descriptions that remain.
+ * Fails closed: if the date/description/amount columns cannot be found, nothing is sent. Heuristic, not a guarantee: a monthly
+ * payment to a named person (rent) would still leave in its description.
  */
 export function minimizeCsv(csv: string): string {
   const lines = csv.replace(/\r/g, '').split('\n').filter((l) => l.trim());
   const head = lines[0] ?? '';
   const sep = [';', '\t', ','].map((c) => [c, head.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
   const names = splitLine(head, sep);
-  const keep = names.flatMap((n, i) => (/date|datum|buchung|booking|valuta/i.test(n) || /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i.test(n) || /amount|betrag|montant|debit|credit|soll|haben|value/i.test(n) ? [i] : []));
-  const hasDate = names.some((n) => /date|datum|buchung|booking|valuta/i.test(n));
-  const hasText = names.some((n) => /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i.test(n));
-  if (!hasDate || !hasText || keep.length < 3) return csv;
-  return lines.map((l) => { const f = splitLine(l, sep); return keep.map((i) => quote(f[i] ?? '')).join(sep); }).join('\n');
+  const idx = (re: RegExp) => names.findIndex((n) => re.test(n));
+  const iDate = idx(DATE_RE), iText = idx(TEXT_RE), iDebit = idx(DEBIT_RE), iCredit = idx(CREDIT_RE);
+  const iAmount = idx(AMOUNT_RE) >= 0 && idx(AMOUNT_RE) !== iDate ? idx(AMOUNT_RE) : -1;
+  const amountCols = iAmount >= 0 ? [iAmount] : [iDebit, iCredit].filter((i) => i >= 0);
+  if (iDate < 0 || iText < 0 || !amountCols.length) {
+    throw new Error('Could not find the date, description and amount columns. Rename those headers (or delete the other columns) and try again. Nothing was sent.');
+  }
+  const rows = lines.slice(1).map((l) => splitLine(l, sep));
+  // Which sign is spending? The more common one (purchases are the bulk of any statement; Apple Card shows them as positive).
+  const signs = rows.map((f) => parseAmount(f[amountCols[0]!] ?? '')).filter((n) => Number.isFinite(n) && n !== 0);
+  const spendingSign = signs.filter((n) => n < 0).length >= signs.length / 2 ? -1 : 1;
+  const spending = rows.filter((f) => {
+    if (!f[iText] || NOT_A_SUBSCRIPTION.test(f[iText]!)) return false;
+    if (iAmount >= 0) { const n = parseAmount(f[iAmount] ?? ''); return Number.isFinite(n) && n !== 0 && Math.sign(n) === spendingSign; }
+    const d = iDebit >= 0 ? parseAmount(f[iDebit] ?? '') : NaN;   // separate debit/credit columns: spending = a debit entry
+    return Number.isFinite(d) && d !== 0;
+  });
+  const seen = new Map<string, number>();
+  for (const f of spending) { const k = merchantKey(scrubDescription(f[iText]!)); seen.set(k, (seen.get(k) ?? 0) + 1); }
+  const kept = spending.filter((f) => { const k = merchantKey(scrubDescription(f[iText]!)); return k !== '' && (seen.get(k) ?? 0) >= 2; });
+  const outAmount = amountCols[0]!;
+  const out = [[names[iDate], names[iText], names[outAmount]].map((v) => quote(v ?? '')).join(sep)];
+  for (const f of kept) out.push([f[iDate] ?? '', scrubDescription(f[iText]!), f[outAmount] ?? ''].map(quote).join(sep));
+  return out.join('\n');
 }
 
 const SCHEMA = {

@@ -32,7 +32,7 @@
       $('total').textContent = 'Find out what you pay for every month.';
       const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, id: 'f-file', onchange: (e) => { const f = e.target.files[0]; if (f) f.text().then(readStatement); } });
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your bank statement'),
-        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. Only the date, description and amount are sent to Claude for analysis, and the file is not kept.'),
+        h('p', {}, 'Export a CSV from your bank. Subzero reads it with the just-fucking-cancel skill and lists every recurring charge. Before anything is sent to Claude, account numbers, balances, one-off payments, transfers and incoming money are removed, and IBANs, card digits and reference numbers are cut from what is left. The file is not kept.'),
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
           h('button', { onclick: () => file.click() }, 'Choose CSV file'),

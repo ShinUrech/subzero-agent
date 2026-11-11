@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { networkInterfaces, tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { apiRunner, auditStatement, minimizeCsv, parseAudit, type AuditRunner } from '../src/audit.js';
+import { apiRunner, auditStatement, minimizeCsv, parseAmount, parseAudit, scrubDescription, type AuditRunner } from '../src/audit.js';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
 import type { Flow, Service } from '../src/types.js';
 
 const reply = (subs: unknown[], extra = {}) => JSON.stringify({ result: '```json\n' + JSON.stringify({ currency: 'CHF', subscriptions: subs }) + '\n```', total_cost_usd: 0.14, ...extra });
-const CSV = 'Date,Description,Amount\n2026-10-03,DISNEY PLUS,-13.90\n';
+const CSV = 'Date,Description,Amount\n2026-09-03,DISNEY PLUS,-13.90\n2026-10-03,DISNEY PLUS,-13.90\n';
 
 describe('parseAudit', () => {
   it('reads a fenced reply, maps known services, drops junk and unsafe links', () => {
@@ -74,16 +74,47 @@ describe('audit API', () => {
   });
 });
 
-describe('minimizeCsv', () => {
-  it('keeps only date, description and amount columns', () => {
-    const out = minimizeCsv('Booking date;Account;IBAN;Description;Balance;Amount\n2026-10-03;Main;CH93 0076;"DISNEY PLUS; EU";1200.5;-13.90\n');
-    expect(out.split('\n')[0]).toBe('Booking date;Description;Amount');
-    expect(out).toContain('"DISNEY PLUS; EU";-13.90');
-    expect(out).not.toMatch(/CH93|1200|Main/);
+describe('parseAmount / scrubDescription', () => {
+  it('reads Swiss, European and bracket formats', () => {
+    expect(parseAmount("-1'234.50")).toBe(-1234.5);
+    expect(parseAmount('1.234,50')).toBe(1234.5);
+    expect(parseAmount('CHF -18.90')).toBe(-18.9);
+    expect(parseAmount('(18.90)')).toBe(-18.9);
+    expect(parseAmount('18.90-')).toBe(-18.9);
+    expect(parseAmount('abc')).toBeNaN();
   });
-  it('passes an unrecognised layout through unchanged', () => {
-    const odd = 'a,b,c\n1,2,3\n';
-    expect(minimizeCsv(odd)).toBe(odd);
+  it('cuts IBANs, card digits, e-mails and reference numbers out of descriptions', () => {
+    const d = scrubDescription('NETFLIX.COM CH93 0076 2011 6238 5295 7 card XXXX 4821 ref 8839201 max@mail.ch +41 79 123 45 67');
+    expect(d).toBe('NETFLIX.COM card ref');
+  });
+});
+
+describe('minimizeCsv', () => {
+  const stmt = [
+    'Booking date;Account;IBAN;Description;Balance;Amount',
+    '2026-09-03;Main;CH93 0076;"DISNEY PLUS; EU 8839201";1200.5;-13.90',
+    '2026-10-03;Main;CH93 0076;"DISNEY PLUS; EU 9912004";1190.0;-13.90',
+    '2026-10-09;Main;CH93 0076;Hans Muster private;1100.0;-50.00',
+    '2026-09-25;Main;CH93 0076;Lohn ACME AG;5300.0;4200.00',
+    '2026-10-25;Main;CH93 0076;Lohn ACME AG;5300.0;4200.00',
+    '2026-09-01;Main;CH93 0076;Dauerauftrag Miete Frau Beispiel;900.0;-1500.00',
+    '2026-10-01;Main;CH93 0076;Dauerauftrag Miete Frau Beispiel;900.0;-1500.00',
+  ].join('\n');
+  it('keeps only date, a scrubbed description and the amount of recurring spending', () => {
+    const out = minimizeCsv(stmt).split('\n');
+    expect(out).toEqual(['Booking date;Description;Amount', '2026-09-03;"DISNEY PLUS; EU";-13.90', '2026-10-03;"DISNEY PLUS; EU";-13.90']);
+    expect(out.join()).not.toMatch(/CH93|1200|Main|Hans|Muster|ACME|Miete|Beispiel|8839201/);
+  });
+  it('treats the more common sign as spending (Apple Card shows purchases as positive)', () => {
+    const out = minimizeCsv('Transaction Date,Description,Amount (CHF)\n2026-09-03,SPOTIFY,12.95\n2026-10-03,SPOTIFY,12.95\n2026-10-05,PAYMENT THANK YOU,-500\n');
+    expect(out.split('\n')).toEqual(['Transaction Date,Description,Amount (CHF)', '2026-09-03,SPOTIFY,12.95', '2026-10-03,SPOTIFY,12.95']);
+  });
+  it('handles separate debit and credit columns', () => {
+    const out = minimizeCsv('Datum;Text;Soll;Haben\n2026-09-03;NETFLIX;18.90;\n2026-10-03;NETFLIX;18.90;\n2026-10-25;ACME;;4200\n2026-11-25;ACME;;4200\n');
+    expect(out.split('\n')).toEqual(['Datum;Text;Soll', '2026-09-03;NETFLIX;18.90', '2026-10-03;NETFLIX;18.90']);
+  });
+  it('fails closed when the columns cannot be found: nothing is sent', () => {
+    expect(() => minimizeCsv('a,b,c\n1,2,3\n')).toThrow(/Nothing was sent/);
   });
 });
 
@@ -93,7 +124,7 @@ describe('apiRunner', () => {
   writeFileSync(join(skillDir, 'SKILL.md'), 'STEPS-MARKER');
   writeFileSync(join(skillDir, 'references', 'common-services.md'), 'SERVICES-MARKER');
   const file = join(skillDir, 'statement.csv');
-  writeFileSync(file, 'Date,Description,Amount,IBAN\n2026-10-03,NETFLIX.COM,-18.90,CH9300762011623852957\n');
+  writeFileSync(file, 'Date,Description,Amount,IBAN\n2026-09-03,NETFLIX.COM,-18.90,CH9300762011623852957\n2026-10-03,NETFLIX.COM,-18.90,CH9300762011623852957\n');
   const fake = (over: Record<string, unknown> = {}) => {
     const calls: Record<string, any>[] = [];   // eslint-disable-line @typescript-eslint/no-explicit-any
     const client = { messages: { create: async (req: Record<string, any>) => { calls.push(req); return { stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-03', cancelUrl: 'https://netflix.com/cancelplan', note: null }] }) }], ...over }; } } };

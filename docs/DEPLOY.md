@@ -27,6 +27,11 @@ schema-constrained JSON back. Only the analysis runs this way; cancelling stays 
 | `AUDIT_MODEL` | Default `claude-sonnet-5-5`; try `claude-haiku-5-5` and compare the lists. |
 | `AUDIT_PUBLIC=1` | Let other computers upload (hosted site). Limits: `AUDIT_PER_IP_HOUR` (5), `AUDIT_PER_DAY` (200). Also set a monthly spend cap on the API key in the Console. |
 
-Privacy: before sending, the server keeps only the date, description and amount columns (account numbers and balances stay
-behind), and the temp file is deleted right after. The UI should say the file is sent to Anthropic's API.
+Privacy (`minimizeCsv` in `src/audit.ts`, applied to both backends): only a date, a scrubbed description and the amount leave the
+server. Other columns (IBAN, account, balance, names, references) are dropped; only spending that repeats (same merchant
+twice or more) is kept, so one-off payments, transfers, standing orders and incoming money (salary) are removed; IBANs, card
+digits, e-mails and phone/reference numbers are cut from descriptions. If the date/description/amount columns are not found
+it refuses and sends nothing. Limits: a monthly payment to a named person (rent) keeps its description, and a yearly charge
+that appears only once in the file is dropped (a 12+ month export with two yearly charges is fine). The temp file is deleted
+right after. The UI says what is removed.
 Not yet run against the live API (no key on the dev machine): do the sample-statement comparison from the plan first.
