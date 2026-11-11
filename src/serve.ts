@@ -1,4 +1,4 @@
-import { claudeRunner } from './audit.js';
+import { apiRunner, claudeRunner } from './audit.js';
 import { aiFromEnv } from './ai/fallback.js';
 import { openDb } from './db.js';
 import { flows } from './flows/index.js';
@@ -7,6 +7,10 @@ import { createApp } from './server.js';
 import type { Host } from './types.js';
 
 const passcode = process.env.TESTER_PASSCODE ?? '';
+if (process.env.AUDIT_BACKEND === 'api' && !process.env.ANTHROPIC_API_KEY) {
+  console.error('AUDIT_BACKEND=api needs ANTHROPIC_API_KEY.');
+  process.exit(1);
+}
 if (passcode.length < 8) {
   console.error('Set TESTER_PASSCODE (at least 8 characters). Product mode stays off without it.');
   process.exit(1);
@@ -25,7 +29,12 @@ createApp({
     // AI-agent mode (needs DEMO_OWNER and the `claude` command). AI_AGENT=off disables it.
     ...(process.env.AI_AGENT === 'off' ? {} : { aiAgent: { bin: process.env.CLAUDE_BIN ?? 'claude', model: process.env.AI_AGENT_MODEL ?? 'sonnet' } }),
     // AGENT_MODE=session: the server does NOT start the agent. It waits (GET /api/pending) for the Claude session running the demo.
-    ...(process.env.AI_AGENT === 'off' ? {} : { audit: claudeRunner({ bin: process.env.CLAUDE_BIN ?? 'claude', model: process.env.AI_AGENT_MODEL ?? 'sonnet' }) }),
+    // Statement reader. AUDIT_BACKEND=api: Messages API with ANTHROPIC_API_KEY (hosted); otherwise the local `claude` command.
+    ...(process.env.AUDIT_BACKEND === 'api'
+      ? { audit: apiRunner({ model: process.env.AUDIT_MODEL }) }
+      : process.env.AI_AGENT === 'off' ? {} : { audit: claudeRunner({ bin: process.env.CLAUDE_BIN ?? 'claude', model: process.env.AI_AGENT_MODEL ?? 'sonnet' }) }),
+    // AUDIT_PUBLIC=1: let other computers upload statements (hosted site), limited per IP and per day.
+    ...(process.env.AUDIT_PUBLIC === '1' ? { auditPublic: { perIpPerHour: Number(process.env.AUDIT_PER_IP_HOUR ?? 5), perDay: Number(process.env.AUDIT_PER_DAY ?? 200) } } : {}),
     ...(process.env.AGENT_MODE === 'session' ? { agentMode: 'session' as const } : {}),
     // DEMO_OPEN=1: no tester passcode for demo runs from this computer (the server only listens on 127.0.0.1 by default).
     ...(process.env.DEMO_OPEN === '1' ? { openDemo: true } : {}),

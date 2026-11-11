@@ -13,3 +13,20 @@ Needs: Linux, Docker, outbound HTTPS, one inbound HTTPS port. Ask IT for a DNS n
 5. At the end of the experiment: `npx tsx src/cli.ts wipe`, delete the Docker volume, and delete `.env`.
 
 Checks before testers use it: HTTPS works, wrong passcode is refused, the ad screen waits 15 s, and a run on your own throwaway account stops at the confirm step.
+
+## Hosted statement reader (the just-fucking-cancel skill through the Claude API)
+
+The dashboard's "Add your bank statement" step can run without Claude Code. The server sends the skill's own files
+(`SKILL.md` + `references/common-services.md`) as a cached system prompt, plus the statement, to the Messages API and gets
+schema-constrained JSON back. Only the analysis runs this way; cancelling stays on our guarded flows on the VM.
+
+| Env | Meaning |
+|---|---|
+| `AUDIT_BACKEND=api` | Use the Messages API (needs `ANTHROPIC_API_KEY`, set in the environment only). Default is the local `claude` command (demo). |
+| `SKILL_DIR` | Folder of the skill (default `~/.claude/skills/just-fucking-cancel`). On the VM: `git clone https://github.com/rohunvora/just-fucking-cancel` and point at its `skills`-style folder with `SKILL.md` and `references/`. The repo has no licence file, so we do not copy it into ours. |
+| `AUDIT_MODEL` | Default `claude-sonnet-5-5`; try `claude-haiku-5-5` and compare the lists. |
+| `AUDIT_PUBLIC=1` | Let other computers upload (hosted site). Limits: `AUDIT_PER_IP_HOUR` (5), `AUDIT_PER_DAY` (200). Also set a monthly spend cap on the API key in the Console. |
+
+Privacy: before sending, the server keeps only the date, description and amount columns (account numbers and balances stay
+behind), and the temp file is deleted right after. The UI should say the file is sent to Anthropic's API.
+Not yet run against the live API (no key on the dev machine): do the sample-statement comparison from the plan first.

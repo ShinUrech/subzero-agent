@@ -3,9 +3,10 @@
  * A headless Claude (read-only: Read + Skill tools, no Bash, no browser) runs the skill's steps 1-2 on the uploaded CSV
  * and returns the recurring charges as JSON. Nothing here cancels anything.
  */
+import type Anthropic from '@anthropic-ai/sdk';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Service } from './types.js';
 
@@ -62,13 +63,91 @@ export function parseAudit(stdout: string, seconds = 0): AuditResult {
   return { currency: text(j.currency, 3) ?? 'CHF', subs, stats: { seconds, costUsd: typeof env.total_cost_usd === 'number' ? env.total_cost_usd : null } };
 }
 
+/** Splits one CSV/TSV line, honouring "quoted, fields". */
+function splitLine(line: string, sep: string): string[] {
+  const out: string[] = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+    else if (c === sep && !q) { out.push(cur); cur = ''; } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+const quote = (v: string) => (/[",;\t\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+/**
+ * Data minimisation: only date, description and amount columns leave this server (account numbers, balances, names and
+ * references stay behind). If the header is not recognised the file is passed on unchanged rather than guessed at.
+ */
+export function minimizeCsv(csv: string): string {
+  const lines = csv.replace(/\r/g, '').split('\n').filter((l) => l.trim());
+  const head = lines[0] ?? '';
+  const sep = [';', '\t', ','].map((c) => [c, head.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
+  const names = splitLine(head, sep);
+  const keep = names.flatMap((n, i) => (/date|datum|buchung|booking|valuta/i.test(n) || /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i.test(n) || /amount|betrag|montant|debit|credit|soll|haben|value/i.test(n) ? [i] : []));
+  const hasDate = names.some((n) => /date|datum|buchung|booking|valuta/i.test(n));
+  const hasText = names.some((n) => /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i.test(n));
+  if (!hasDate || !hasText || keep.length < 3) return csv;
+  return lines.map((l) => { const f = splitLine(l, sep); return keep.map((i) => quote(f[i] ?? '')).join(sep); }).join('\n');
+}
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['currency', 'subscriptions'],
+  properties: {
+    currency: { type: 'string' },
+    subscriptions: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['name', 'amount', 'cycle', 'lastCharge', 'cancelUrl', 'note'],
+      properties: {
+        name: { type: 'string' }, amount: { type: 'number' }, cycle: { type: 'string', enum: ['month', 'year'] },
+        lastCharge: { type: ['string', 'null'] }, cancelUrl: { type: ['string', 'null'] }, note: { type: ['string', 'null'] },
+      },
+    } },
+  },
+} as const;
+
+export interface ApiAuditConfig { model?: string; skillDir?: string; maxTokens?: number }
+/** $/MTok: input, output, cache read. Only models we have measured; anything else reports no cost. */
+const PRICES: Record<string, [number, number, number]> = { 'claude-sonnet-5-5': [2, 10, 0.1], 'claude-haiku-5-5': [0.1, 0.5, 0.01] };
+
+/** The skill's own files stay the source of truth: SKILL.md (steps) + references/common-services.md (cancel pages, warnings). */
+export async function loadSkill(dir = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'just-fucking-cancel')) {
+  const [steps, services] = await Promise.all([readFile(join(dir, 'SKILL.md'), 'utf8'), readFile(join(dir, 'references', 'common-services.md'), 'utf8')]);
+  return `You are the analysis engine of a subscription audit. Follow the skill below, but ONLY its steps 1 and 2: read the statement and find the recurring charges. Do not ask questions, do not build a report, do not cancel anything. Use the cancel-pages guide for each service's cancelUrl and note (null when the guide has no entry). "amount" is the price of ONE charge, "cycle" is month or year, "lastCharge" is an ISO date.\n\n<skill>\n${steps}\n</skill>\n\n<common-services>\n${services}\n</common-services>`;
+}
+
+/**
+ * Hosted backend: the same job through the Messages API with an API key (no Claude Code needed). The skill text goes in a cached
+ * system prompt and the reply is schema-constrained JSON. Returns the same envelope shape parseAudit already understands.
+ */
+export const apiRunner = (cfg: ApiAuditConfig = {}, client?: Pick<Anthropic, 'messages'>): AuditRunner => {
+  const model = cfg.model ?? 'claude-sonnet-5-5';
+  let system: Promise<string> | undefined;
+  return async (csvPath) => {
+    const sdk = client ?? new (await import('@anthropic-ai/sdk')).default();
+    system ??= loadSkill(cfg.skillDir);
+    const csv = minimizeCsv(await readFile(csvPath, 'utf8'));
+    const res = await sdk.messages.create({
+      model, max_tokens: cfg.maxTokens ?? 16000, thinking: { type: 'adaptive' },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA as unknown as Record<string, unknown> } },
+      system: [{ type: 'text', text: await system, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: `Here is the bank statement (CSV):\n\n${csv}` }],
+    });
+    if (res.stop_reason === 'refusal' || res.stop_reason === 'max_tokens') return JSON.stringify({ is_error: true, result: res.stop_reason });
+    const u = res.usage, p = PRICES[model];
+    const cost = p ? ((u.input_tokens * p[0] + u.output_tokens * p[1] + (u.cache_read_input_tokens ?? 0) * p[2] + (u.cache_creation_input_tokens ?? 0) * p[0] * 1.25) / 1e6) : null;
+    const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+    return JSON.stringify({ result: text, total_cost_usd: cost });
+  };
+};
+
 export async function auditStatement(csv: string, run: AuditRunner): Promise<AuditResult> {
   if (Buffer.byteLength(csv) > MAX_CSV_BYTES) throw new Error('That file is too large (1 MB max).');
   if (csv.trim().split('\n').length < 2) throw new Error('That does not look like a bank statement.');
   const dir = await mkdtemp(join(tmpdir(), 'subzero-audit-'));
   try {
     const path = join(dir, 'statement.csv');
-    await writeFile(path, csv, { mode: 0o600 });
+    await writeFile(path, minimizeCsv(csv), { mode: 0o600 });   // only date, description, amount leave this server
     const t0 = Date.now();
     const out = await run(path);
     return parseAudit(out, Math.round((Date.now() - t0) / 1000));

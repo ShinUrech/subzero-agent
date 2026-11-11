@@ -36,6 +36,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
   const dir = webDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
   const runs = new Map<string, ProductRun>();
   const hits = new Map<string, number[]>();
+  let auditLog: { ip: string; at: number }[] = [];
   const audits = new Map<string, { status: 'running' | 'done' | 'failed'; result?: AuditResult; error?: string; at: number }>();
 
   const sweep = setInterval(() => {
@@ -92,8 +93,15 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
 
       // Statement audit (the just-fucking-cancel skill): upload a CSV, poll for the list. Same-computer only; read-only; cancels nothing.
       if (req.method === 'POST' && path === '/api/audit') {
-        if (!local) return json(res, 403, { error: 'Local only.' });
+        if (!local && !deps.auditPublic) return json(res, 403, { error: 'Local only.' });
         if (!deps.audit) return json(res, 404, { error: 'Statement reading is not enabled.' });
+        if (!local && deps.auditPublic) {   // every public call spends API money: per-IP and per-day caps
+          const now = Date.now(), ip = req.socket.remoteAddress ?? '?';
+          auditLog = auditLog.filter((e) => now - e.at < 86_400_000);
+          if (auditLog.length >= deps.auditPublic.perDay) return json(res, 429, { error: 'Statement reading is at capacity today. Try again tomorrow.' });
+          if (auditLog.filter((e) => e.ip === ip && now - e.at < 3_600_000).length >= deps.auditPublic.perIpPerHour) return json(res, 429, { error: 'Too many statements from your address. Try again in an hour.' });
+          auditLog.push({ ip, at: now });
+        }
         if ([...audits.values()].some((a) => a.status === 'running')) return json(res, 429, { error: 'A statement is already being read.' });
         const csv = str((await readBody(req, MAX_CSV_BYTES + 2_000)).csv, MAX_CSV_BYTES + 1);
         const id = randomUUID();
@@ -104,7 +112,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
       }
       const am = path.match(/^\/api\/audit\/([0-9a-f-]{36})$/);
       if (req.method === 'GET' && am) {
-        if (!local) return json(res, 403, { error: 'Local only.' });
+        if (!local && !deps.auditPublic) return json(res, 403, { error: 'Local only.' });
         const a = audits.get(am[1]!);
         return a ? json(res, 200, { status: a.status, result: a.result ?? null, error: a.error ?? null }) : json(res, 404, { error: 'Unknown audit.' });
       }

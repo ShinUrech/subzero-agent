@@ -30,6 +30,8 @@ export interface PendingAgent { sid: string; service: string; port: number; even
 export interface Deps {
   /** Statement reader (the just-fucking-cancel skill). Unset = the dashboard shows only its built-in example. */
   audit?: import('./audit.js').AuditRunner;
+  /** Hosted site: allow /api/audit from other computers, with a per-IP limit and a daily cap (each call costs money). */
+  auditPublic?: { perIpPerHour: number; perDay: number };
   /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */
   aiAgent?: AiAgentConfig;
   /** 'session': the server does NOT start the agent; another Claude session picks the request up (GET /api/pending) and launches it. */

@@ -1,8 +1,9 @@
-import { readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { networkInterfaces, tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { auditStatement, parseAudit, type AuditRunner } from '../src/audit.js';
+import { apiRunner, auditStatement, minimizeCsv, parseAudit, type AuditRunner } from '../src/audit.js';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
 import type { Flow, Service } from '../src/types.js';
@@ -70,5 +71,88 @@ describe('audit API', () => {
   it('serves the sample statement and rejects an unknown audit id', async () => {
     expect((await fetch(`${base}/sample.csv`)).headers.get('content-type')).toContain('text/csv');
     expect((await fetch(`${base}/api/audit/00000000-0000-0000-0000-000000000000`)).status).toBe(404);
+  });
+});
+
+describe('minimizeCsv', () => {
+  it('keeps only date, description and amount columns', () => {
+    const out = minimizeCsv('Booking date;Account;IBAN;Description;Balance;Amount\n2026-10-03;Main;CH93 0076;"DISNEY PLUS; EU";1200.5;-13.90\n');
+    expect(out.split('\n')[0]).toBe('Booking date;Description;Amount');
+    expect(out).toContain('"DISNEY PLUS; EU";-13.90');
+    expect(out).not.toMatch(/CH93|1200|Main/);
+  });
+  it('passes an unrecognised layout through unchanged', () => {
+    const odd = 'a,b,c\n1,2,3\n';
+    expect(minimizeCsv(odd)).toBe(odd);
+  });
+});
+
+describe('apiRunner', () => {
+  const skillDir = mkdtempSync(join(tmpdir(), 'skill-'));
+  mkdirSync(join(skillDir, 'references'));
+  writeFileSync(join(skillDir, 'SKILL.md'), 'STEPS-MARKER');
+  writeFileSync(join(skillDir, 'references', 'common-services.md'), 'SERVICES-MARKER');
+  const file = join(skillDir, 'statement.csv');
+  writeFileSync(file, 'Date,Description,Amount,IBAN\n2026-10-03,NETFLIX.COM,-18.90,CH9300762011623852957\n');
+  const fake = (over: Record<string, unknown> = {}) => {
+    const calls: Record<string, any>[] = [];   // eslint-disable-line @typescript-eslint/no-explicit-any
+    const client = { messages: { create: async (req: Record<string, any>) => { calls.push(req); return { stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-03', cancelUrl: 'https://netflix.com/cancelplan', note: null }] }) }], ...over }; } } };
+    return { client: client as never, calls };
+  };
+
+  it('sends the skill as a cached system prompt, a schema, and only the minimised CSV', async () => {
+    const { client, calls } = fake();
+    const r = parseAudit(await apiRunner({ skillDir }, client)(file));
+    const req = calls[0]!;
+    expect(req.model).toBe('claude-sonnet-5-5');
+    expect(req.system[0].text).toContain('STEPS-MARKER');
+    expect(req.system[0].text).toContain('SERVICES-MARKER');
+    expect(req.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(req.output_config.format.type).toBe('json_schema');
+    expect(req.thinking).toEqual({ type: 'adaptive' });
+    expect(req).not.toHaveProperty('temperature');
+    expect(req.messages[0].content).toContain('NETFLIX.COM');
+    expect(req.messages[0].content).not.toContain('CH9300762011623852957');
+    expect(r.subs[0]).toMatchObject({ name: 'Netflix', service: 'netflix' });
+    expect(r.stats.costUsd).toBeCloseTo((2000 * 2 + 300 * 10) / 1e6, 6);
+  });
+  it('turns a refusal or truncation into a failure, not a list', async () => {
+    for (const stop_reason of ['refusal', 'max_tokens']) {
+      const { client } = fake({ stop_reason });
+      expect(() => parseAudit(JSON.stringify({ is_error: true }))).toThrow();
+      await expect(apiRunner({ skillDir }, client)(file).then((o) => parseAudit(o))).rejects.toThrow(/failed/);
+    }
+  });
+});
+
+describe('public audit limits', () => {
+  // A request to the machine's LAN address reaches the server as a non-local caller.
+  const lan = Object.values(networkInterfaces()).flat().find((n) => n && n.family === 'IPv4' && !n.internal)?.address;
+  const mk = (auditPublic?: { perIpPerHour: number; perDay: number }) => createApp({ passcode: 'tester-pass-1', deps: {
+    flows: {} as Record<Service, Flow>, logins: {} as never, db: openDb(':memory:'), ai: null, host: 'laptop', adSeconds: 1,
+    audit: async () => reply([{ name: 'Spotify', amount: 12.95, cycle: 'month' }]), ...(auditPublic ? { auditPublic } : {}),
+  } });
+  const up = async (srv: ReturnType<typeof createApp>) => { await new Promise<void>((r) => srv.listen(0, '0.0.0.0', r)); return (srv.address() as AddressInfo).port; };
+  const post = (host: string, port: number) => fetch(`http://${host}:${port}/api/audit`, { method: 'POST', body: JSON.stringify({ csv: CSV }) });
+
+  it.skipIf(!lan)('refuses remote callers when public mode is off', async () => {
+    const srv = mk(), port = await up(srv);
+    expect((await post(lan!, port)).status).toBe(403);
+    expect((await post('127.0.0.1', port)).status).toBe(202);   // the owner's own computer is unaffected
+    srv.close();
+  });
+  it.skipIf(!lan)('caps remote callers per IP and per day, never the local owner', async () => {
+    const perIp = mk({ perIpPerHour: 1, perDay: 50 }), p1 = await up(perIp);
+    expect((await post(lan!, p1)).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 150));   // let the first job finish: single-flight would answer 429 for a different reason
+    expect((await post(lan!, p1)).status).toBe(429);
+    expect((await post('127.0.0.1', p1)).status).toBe(202);
+    const perDay = mk({ perIpPerHour: 50, perDay: 1 }), p2 = await up(perDay);
+    expect((await post(lan!, p2)).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 150));
+    const capped = await post(lan!, p2);
+    expect(capped.status).toBe(429);
+    expect((await capped.json() as { error: string }).error).toMatch(/capacity/);
+    perIp.close(); perDay.close();
   });
 });
