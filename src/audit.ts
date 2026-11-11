@@ -76,13 +76,15 @@ function splitLine(line: string, sep: string): string[] {
 }
 const quote = (v: string) => (/[",;\t\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
-const DATE_RE = /date|datum|buchung|booking|valuta/i;
-const TEXT_RE = /desc|text|merchant|payee|beschreib|details|libell|empf|verwendung/i;
-const DEBIT_RE = /debit|soll|belastung|d[ée]bit/i;
-const CREDIT_RE = /credit|haben|gutschrift|cr[ée]dit/i;
-const AMOUNT_RE = /amount|betrag|montant|value|summe/i;
+const DATE_RE = /date|datum|data\b|fecha|buchung|booking|valuta/i;
+const TEXT_RE = /desc|text|texte|merchant|payee|beschreib|d[ée]tails?|libell|empf|verwendung|causale|motivo|concepto/i;
+const DEBIT_RE = /debit|soll|belastung|d[ée]bit|addebit|ausgang/i;
+const CREDIT_RE = /credit|haben|gutschrift|cr[ée]dit|accredit|eingang/i;
+/** "Argent entrant/sortant" (Revolut FR), "Betrag", "Importo", "Montant", "Amount", "Valeur"... never balances (Solde, Saldo, Balance). */
+const AMOUNT_RE = /amount|betrag|montant|importo|importe|valeur|value|summe|argent|entrant|sortant/i;
+const BALANCE_RE = /solde|saldo|balance|kontostand/i;
 /** Bank-side wording of transfers, standing orders and incoming money: people's names live here, subscriptions do not. */
-const NOT_A_SUBSCRIPTION = /dauerauftrag|standing order|ordre permanent|virement|[uü]berweisung|bank transfer|payment to|zahlung an|gutschrift|salary|lohn\b|salaire|gehalt|e-?banking|twint (an|von|to|from)/i;
+const NOT_A_SUBSCRIPTION = /dauerauftrag|standing order|ordre permanent|virement|[uü]berweisung|bank transfer|payment to|zahlung an|gutschrift|salary|lohn\b|salaire|gehalt|e-?banking|twint (an|von|to|from)|paiement envoy|change en|retrait d.esp|bargeldbezug|geldautomat|cash withdrawal|atm withdrawal|recharge|vers le compte|top.?up/i;
 
 /** "1'234.50", "1.234,50", "CHF -18.90", "(18.90)", "18.90-" -> number (NaN when it is not one). */
 export function parseAmount(raw: string): number {
@@ -113,22 +115,46 @@ const merchantKey = (d: string) => d.toLowerCase().replace(/[0-9]+/g, ' ').repla
  *  2. rows: only spending that repeats (same merchant at least twice) is kept; one-off payments, transfers, standing orders and
  *     incoming money (salary, refunds from people) are dropped, which also removes most personal names;
  *  3. text: IBANs, card digits, e-mails, phone and reference numbers are cut out of the descriptions that remain.
- * Fails closed: if the date/description/amount columns cannot be found, nothing is sent. Heuristic, not a guarantee: a monthly
+ * The header row is searched for in the whole file (banks put account summaries first and one table per currency); the first table
+ * with transactions is used. Fails closed: if no such table is found, nothing is sent. Heuristic, not a guarantee: a monthly
  * payment to a named person (rent) would still leave in its description.
  */
 export function minimizeCsv(csv: string): string {
-  const lines = csv.replace(/\r/g, '').split('\n').filter((l) => l.trim());
-  const head = lines[0] ?? '';
-  const sep = [';', '\t', ','].map((c) => [c, head.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
-  const names = splitLine(head, sep);
-  const idx = (re: RegExp) => names.findIndex((n) => re.test(n));
-  const iDate = idx(DATE_RE), iText = idx(TEXT_RE), iDebit = idx(DEBIT_RE), iCredit = idx(CREDIT_RE);
-  const iAmount = idx(AMOUNT_RE) >= 0 && idx(AMOUNT_RE) !== iDate ? idx(AMOUNT_RE) : -1;
-  const amountCols = iAmount >= 0 ? [iAmount] : [iDebit, iCredit].filter((i) => i >= 0);
-  if (iDate < 0 || iText < 0 || !amountCols.length) {
-    throw new Error('Could not find the date, description and amount columns. Rename those headers (or delete the other columns) and try again. Nothing was sent.');
+  const lines = csv.replace(/\r/g, '').split('\n');
+  const sepOf = (l: string) => [';', '\t', ','].map((c) => [c, l.split(c).length] as const).sort((x, y) => y[1] - x[1])[0]![0];
+  const blank = (f: string[]) => f.every((c) => !c.trim());
+
+  /** Where do the columns sit in this line, if it is a header row? */
+  const headerAt = (l: string) => {
+    const sep = sepOf(l), names = splitLine(l, sep);
+    const iDate = names.findIndex((n) => DATE_RE.test(n));
+    const iText = names.findIndex((n, i) => i !== iDate && TEXT_RE.test(n));
+    const iDebit = names.findIndex((n, i) => i !== iDate && i !== iText && DEBIT_RE.test(n));
+    const iCredit = names.findIndex((n, i) => i !== iDate && i !== iText && CREDIT_RE.test(n));
+    const iAmount = names.findIndex((n, i) => i !== iDate && i !== iText && AMOUNT_RE.test(n) && !BALANCE_RE.test(n));
+    const amountCols = iAmount >= 0 ? [iAmount] : [iDebit, iCredit].filter((i) => i >= 0);
+    return iDate >= 0 && iText >= 0 && amountCols.length ? { sep, names, iDate, iText, iAmount, iDebit, amountCols } : null;
+  };
+
+  // Banks put summaries, account details and one table per currency in one file: use the first table that has transactions.
+  let table: ReturnType<typeof headerAt> = null, rows: string[][] = [];
+  for (let n = 0; n < lines.length && !rows.length; n++) {
+    const h = lines[n]?.trim() ? headerAt(lines[n]!) : null;
+    if (!h) continue;
+    const body: string[][] = [];
+    for (let m = n + 1; m < lines.length; m++) {
+      const l = lines[m]!;
+      const f = splitLine(l, h.sep);
+      if (!l.trim() || blank(f) || /^-{3,}/.test(l.trim()) || /^total\b/i.test((f[0] ?? '').trim())) break;   // end of this table
+      body.push(f);
+    }
+    if (body.length) { table = h; rows = body; }
   }
-  const rows = lines.slice(1).map((l) => splitLine(l, sep));
+  if (!table) {
+    throw new Error('Could not find a table with date, description and amount columns. Rename those headers (or delete the other columns) and try again. Nothing was sent.');
+  }
+  const { names, iDate, iText, iAmount, iDebit, amountCols } = table;
+
   // Which sign is spending? The more common one (purchases are the bulk of any statement; Apple Card shows them as positive).
   const signs = rows.map((f) => parseAmount(f[amountCols[0]!] ?? '')).filter((n) => Number.isFinite(n) && n !== 0);
   const spendingSign = signs.filter((n) => n < 0).length >= signs.length / 2 ? -1 : 1;
@@ -141,7 +167,7 @@ export function minimizeCsv(csv: string): string {
   const seen = new Map<string, number>();
   for (const f of spending) { const k = merchantKey(scrubDescription(f[iText]!)); seen.set(k, (seen.get(k) ?? 0) + 1); }
   const kept = spending.filter((f) => { const k = merchantKey(scrubDescription(f[iText]!)); return k !== '' && (seen.get(k) ?? 0) >= 2; });
-  const outAmount = amountCols[0]!;
+  const outAmount = amountCols[0]!, sep = table.sep;
   const out = [[names[iDate], names[iText], names[outAmount]].map((v) => quote(v ?? '')).join(sep)];
   for (const f of kept) out.push([f[iDate] ?? '', scrubDescription(f[iText]!), f[outAmount] ?? ''].map(quote).join(sep));
   return out.join('\n');
@@ -202,7 +228,9 @@ export async function auditStatement(csv: string, run: AuditRunner): Promise<Aud
   const dir = await mkdtemp(join(tmpdir(), 'subzero-audit-'));
   try {
     const path = join(dir, 'statement.csv');
-    await writeFile(path, minimizeCsv(csv), { mode: 0o600 });   // only date, description, amount leave this server
+    const minimal = minimizeCsv(csv);   // only date, description, amount leave this server
+    if (minimal.split('\n').length < 2) throw new Error('No recurring charges found in that file.');
+    await writeFile(path, minimal, { mode: 0o600 });
     const t0 = Date.now();
     const out = await run(path);
     return parseAudit(out, Math.round((Date.now() - t0) / 1000));

@@ -113,6 +113,41 @@ describe('minimizeCsv', () => {
     const out = minimizeCsv('Datum;Text;Soll;Haben\n2026-09-03;NETFLIX;18.90;\n2026-10-03;NETFLIX;18.90;\n2026-10-25;ACME;;4200\n2026-11-25;ACME;;4200\n');
     expect(out.split('\n')).toEqual(['Datum;Text;Soll', '2026-09-03;NETFLIX;18.90', '2026-10-03;NETFLIX;18.90']);
   });
+  it('finds the real table in a multi-section export with French headers (Revolut-style)', () => {
+    const q = (...c: string[]) => c.map((x) => `"${x}"`).join(',');
+    const stmt = [
+      q('Comptes courants Récapitulatifs') + ',,,,', ',,,,', q('Compte personnel (CHF)') + ',,,,',
+      q('Numéro de compte (IBAN)') + ',LT563250007821757215,' + q("Date d'ouverture", '11 juil. 2021'),
+      q('Adresse et pays', 'Rue Exemple 1, 1000 Lausanne') + ',,,', '---------,,,,', ',,,,',
+      q('Comptes courants Relevés de transactions') + ',,,,', q('Compte personnel (CHF)') + ',,,,',
+      'Date,Description,Catégorie,"Argent entrant/sortant",Solde,Frais',
+      q('20 janv. 2026', 'Disney+', 'Commerçant', '-16,90 CHF', '23,71 CHF', '0,00 CHF'),
+      q('9 févr. 2026', 'Paiement envoyé par JANE DOE', 'Rechargez', '70,00 CHF', '73,06 CHF', '0,00 CHF'),
+      q('20 févr. 2026', 'Disney+', 'Commerçant', '-16,90 CHF', '81,44 CHF', '0,00 CHF'),
+      q('17 juin 2026', 'Virement international à : John Smith', 'Autres', '-35,60 CHF', '12,07 CHF', '1,60 CHF'),
+      q('6 mars 2026', 'Spotify', 'Commerçant', '-8,95 CHF', '9,24 CHF', '0,00 CHF'),
+      q('14 avr. 2026', 'Spotify', 'Commerçant', '-8,95 CHF', '109,37 CHF', '0,00 CHF'),
+      q('1 mai 2026', 'Retrait d\'espèces à Epfl', 'DAB', '-20,00 CHF', '90,00 CHF', '0,00 CHF'),
+      q('2 mai 2026', 'Retrait d\'espèces à Epfl', 'DAB', '-20,00 CHF', '70,00 CHF', '0,00 CHF'),
+      'Total,,,"17,39 CHF",,"0,00 CHF"', ',,,,', '---------,,,,', ',,,,',
+      q('Compte personnel (HKD)') + ',,,,',
+      'Date,Description,Catégorie,"Argent entrant/sortant",Solde',
+      'Total,,,"0,00 HKD",', ',,,,', '---------,,,,',
+      q('Compte personnel (DKK)') + ',,,,',
+      'Date,Description,Catégorie,"Argent entrant/sortant","Argent entrant/sortant",Solde,Solde',
+      q('28 sept. 2026', 'Change en DKK', 'Changes', '694,82 DKK', '87,97 CHF', '1 DKK', '1 CHF'),
+    ].join('\n');
+    const out = minimizeCsv(stmt).split('\n');
+    expect(out[0]).toBe('Date,Description,Argent entrant/sortant');
+    expect(out.slice(1).sort()).toEqual([
+      '20 janv. 2026,Disney+,"-16,90 CHF"',
+      '20 févr. 2026,Disney+,"-16,90 CHF"', '14 avr. 2026,Spotify,"-8,95 CHF"', '6 mars 2026,Spotify,"-8,95 CHF"',
+    ].sort());
+    expect(out.join('\n')).not.toMatch(/LT5632|JANE|DOE|John|Smith|Lausanne|Retrait|Epfl|Rechargez|Solde|DKK/);
+  });
+  it('says so when the table has no repeating spending', async () => {
+    await expect(auditStatement('Date,Description,Amount\n2026-10-03,One-off shop,-9.90\n', async () => '')).rejects.toThrow(/No recurring charges/);
+  });
   it('fails closed when the columns cannot be found: nothing is sent', () => {
     expect(() => minimizeCsv('a,b,c\n1,2,3\n')).toThrow(/Nothing was sent/);
   });
