@@ -18,7 +18,7 @@ import { runFlow } from './runner.js';
 import type { FailureReason, Flow, FlowOptions, Host, RunResult, Service } from './types.js';
 
 export type Status =
-  | 'created' | 'running' | 'needs_code' | 'awaiting_approval' | 'cancelling' | 'done' | 'stopped' | 'failed';
+  | 'created' | 'running' | 'needs_code' | 'awaiting_approval' | 'awaiting_click' | 'cancelling' | 'done' | 'stopped' | 'failed';
 
 export interface AiAgentConfig { bin: string; model: string; timeoutMs?: number }
 
@@ -30,6 +30,13 @@ export interface PendingAgent { sid: string; service: string; port: number; even
 export interface Deps {
   /** Statement reader (the subscription-audit skill). Unset = the dashboard shows only its built-in example. */
   audit?: import('./audit.js').AuditRunner;
+  /** Local demo: any service can be walked by the agent in a visible browser, with the owner approving each risky click (generic.ts). */
+  generic?: boolean;
+  /** Where this server can be reached by the agent tool on the same computer, e.g. http://127.0.0.1:8787 (used for the owner-approval round trip). */
+  serverUrl?: string;
+  askTimeoutMs?: number;
+  /** Keep the browser window open this long after a generic run ends so the owner can check the result (default 60 s). */
+  holdOpenMs?: number;
   /** Hosted site: allow /api/audit from other computers, with a per-IP limit and a daily cap (each call costs money). */
   auditPublic?: { perIpPerHour: number; perDay: number };
   /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */

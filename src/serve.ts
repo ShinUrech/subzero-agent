@@ -38,6 +38,8 @@ createApp({
     ...(process.env.AGENT_MODE === 'session' ? { agentMode: 'session' as const } : {}),
     // DEMO_OPEN=1: no tester passcode for demo runs from this computer (the server only listens on 127.0.0.1 by default).
     ...(process.env.DEMO_OPEN === '1' ? { openDemo: true } : {}),
+    // Generic ("any service") runs need the visible browser, session mode and a demo owner; the agent tool calls back on serverUrl.
+    ...(process.env.DEMO_OWNER && process.env.AGENT_MODE === 'session' && process.env.HEADED === '1' ? { generic: true, serverUrl: `http://127.0.0.1:${port}` } : {}),
     ...(process.env.DEMO_PACE_MS ? { demoPaceMs: Number(process.env.DEMO_PACE_MS) } : {}),
   },
 }).listen(port, host, () => console.log(`Subzero product mode on http://${host}:${port} (put HTTPS in front of it)`));

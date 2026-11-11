@@ -60,3 +60,16 @@ Measured on 2026-11-12 (declined at the approval screen): 5 turns, 76,115 tokens
 - It uses your own Claude Code login and usage. `AI_AGENT=off` disables the AI mode; `AI_AGENT_MODEL=haiku` makes it cheaper and faster (not tested).
 - The agent sees only button and link names, never page text or your login.
 - If the AI mode misbehaves on stage, pick **Script** in the same dialog: same page, no AI.
+
+## Any service (second half of the subscription skill, supervised)
+
+With the server in session mode and a visible browser (`AGENT_MODE=session HEADED=1 DEMO_OWNER=...`), the Cancel button works for
+every row, not only Disney+: it opens the service's cancel page in a fresh Chrome window and an agent (launched by the Claude
+session, see `npm run wait`) clicks through it. Safety, all enforced in code (`src/agent/gate.ts`, `src/generic.ts`):
+- the agent cannot type, so it never handles credentials: the owner logs in themselves in the window;
+- every click whose name is not plainly navigation ("Account", "Manage membership", "Close"...) waits for the owner's "Allow
+  this click" on the dashboard; "Cancel subscription", "Confirm", "Finish"... are never clicked without it (default-deny);
+- a declined, unanswered (2 min) or unreachable-dashboard click is never made;
+- nothing is verified automatically: the owner checks the service and presses "Mark as cancelled".
+Limits: the allow-list works on button names, so it is a heuristic; an Allow on the last button really cancels. Use only your own
+accounts, and watch the window.

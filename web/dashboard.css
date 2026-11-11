@@ -75,5 +75,6 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .addrow { border-top:1px solid var(--line); padding:18px 0 14px; text-align:center; } .addrow .add { border:0; border-radius:999px; padding:10px 22px; font-weight:600; background:#e9eef4; color:var(--ink); } .addrow .add:hover { background:#dde6ef; }
 .none { text-align:center; color:var(--ink3); margin:26px 0 8px; } .rm { color:var(--brand); }
 .mform label { display:block; font-size:14px; font-weight:600; color:var(--ink); margin:0 0 4px; } .modal input[type=number] { width:100%; font:inherit; padding:12px 14px; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:14px; }
+.ask { color:var(--ink); margin:12px 0 0 !important; } .warn { color:var(--bad); font-weight:600; }
 [hidden] { display:none !important; }
 @media (max-width:560px) { .row { grid-template-columns:44px 1fr auto; } .slot { grid-column:2 / 4; text-align:left; } }

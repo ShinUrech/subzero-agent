@@ -123,13 +123,47 @@
 
   // Services with a guarded Subzero flow and a saved login (Disney+ in this demo) go through the agent; for the others we hand over the
   // skill's cancel page, because Subzero has no guarded flow for them yet.
+  // Services whose cancel page we found while mapping their flows. The skill's guide supplies links for statement rows.
+  const DEFAULT_CANCEL = { netflix: 'https://www.netflix.com/cancelplan', spotify: 'https://www.spotify.com/account/overview/', github: 'https://github.com/settings/billing/licensing' };
+  const isHttps = (u) => /^https:\/\/\S+$/.test(u);
+
+  // Disney+ has a mapped flow and a saved login: the guarded agent flow. Any other service: the agent walks its cancel page in a
+  // visible window (generic run) and the owner approves every risky click. Without that mode, we only hand over the link.
   function cancelClick(s) {
     if (s.service === 'disney' && cfg.demo) return openRun(s);
-    show(h('h2', {}, 'Cancel ' + s.name), h('p', {}, "Subzero can't cancel this one for you yet."), s.note ? h('p', { class: 'note' }, s.note) : false,
+    const url = s.cancelUrl || DEFAULT_CANCEL[s.service] || null;
+    if (cfg.generic && url) return openGeneric(s, url);
+    if (cfg.generic) {   // no cancel page known yet: ask for it, then start
+      const link = h('input', { type: 'text', id: 'g-url', placeholder: 'https://… the service\'s cancel or account page', autocomplete: 'off', 'aria-label': 'Cancel page link' });
+      const err = h('div', { class: 'err' });
+      return show(h('h2', {}, 'Cancel ' + s.name), h('p', {}, 'Where should the agent start? Paste the link of the service\'s account or cancel page.'), s.note ? h('p', { class: 'note' }, s.note) : false, link, err,
+        h('div', { class: 'btns' },
+          h('button', { onclick: () => { const u = link.value.trim(); if (!isHttps(u)) { err.textContent = 'The link must start with https://'; return; } s.cancelUrl = u; openGeneric(s, u); } }, 'Continue'),
+          h('button', { class: 'ghost', onclick: close }, 'Back')));
+    }
+    show(h('h2', {}, 'Cancel ' + s.name), h('p', {}, "Subzero can't walk this cancellation for you in this setup."), s.note ? h('p', { class: 'note' }, s.note) : false,
       h('div', { class: 'btns' },
-        s.cancelUrl ? h('a', { class: 'btnlink', href: s.cancelUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open cancel page') : false,
+        url ? h('a', { class: 'btnlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open cancel page') : false,
         h('button', { class: 'ghost', onclick: () => { s.cancelled = true; close(); render(); } }, 'I cancelled it'),
         h('button', { class: 'ghost', onclick: close }, 'Close')));
+  }
+
+  function openGeneric(s, url) {
+    const ok = h('input', { type: 'checkbox', id: 'f-ok' });
+    const err = h('div', { class: 'err' });
+    let host = url; try { host = new URL(url).hostname; } catch { /* keep the raw text */ }
+    show(h('h2', {}, 'Cancel ' + s.name),
+      h('p', {}, 'Subzero opens ' + host + ' in a browser window and an AI agent clicks through the cancellation. You log in yourself if asked, and you approve every click that could change your subscription.'),
+      h('label', { class: 'check', for: 'f-ok' }, ok, h('span', {}, 'I own this account and authorize Subzero to walk its cancellation pages.')), err,
+      h('div', { class: 'btns' },
+        h('button', { onclick: async () => {
+          err.textContent = '';
+          if (!ok.checked) { err.textContent = 'Please tick the box.'; return; }
+          const r = await post('/api/generic', { name: s.name, url, note: s.note || '', consent: true });
+          if (!r.ok) { err.textContent = r.data.error || 'Could not start.'; return; }
+          sid = r.data.sid; ad(s, r.data.adSeconds);
+        } }, 'Continue'),
+        h('button', { class: 'ghost', onclick: close }, 'Back')));
   }
 
   // ---- dialog ----
@@ -222,24 +256,36 @@
       h('div', { class: 'btns' },
         h('button', { onclick: () => post('/api/runs/' + sid + '/decision', { approve: true }) }, 'Yes, cancel it'),
         h('button', { class: 'ghost', onclick: () => post('/api/runs/' + sid + '/decision', { approve: false }) }, 'No, stop')));
+    const askText = h('p', { class: 'ask' });
+    const askBox = h('div', { hidden: true },
+      askText,
+      h('div', { class: 'btns' },
+        h('button', { onclick: () => post('/api/runs/' + sid + '/allow', { allow: true }) }, 'Allow this click'),
+        h('button', { class: 'ghost', onclick: () => post('/api/runs/' + sid + '/allow', { allow: false }) }, 'Don\'t allow')));
+    const stopBtn = h('div', { class: 'btns', hidden: true }, h('button', { class: 'ghost', onclick: () => post('/api/runs/' + sid + '/stop') }, 'Stop'));
     const statsEl = h('p', { class: 'note' });
-    const closeBtn = h('div', { class: 'btns', hidden: true }, h('button', { class: 'ghost', onclick: close }, 'Close'));
-    show(title, msg, steps, code, approve, statsEl, err, closeBtn);
+    const markBtn = h('button', { hidden: true, onclick: () => { s.cancelled = true; close(); render(); } }, 'Mark as cancelled');
+    const closeBtn = h('div', { class: 'btns', hidden: true }, markBtn, h('button', { class: 'ghost', onclick: close }, 'Close'));
+    show(title, msg, steps, code, approve, askBox, stopBtn, statsEl, err, closeBtn);
     poll = setInterval(async () => {
       const r = await fetch('/api/runs/' + sid); if (!r.ok) return;
       const d = await r.json();
       msg.textContent = d.status === 'awaiting_approval' ? 'Stopped one click before cancelling.' : d.message;
       steps.replaceChildren(...(d.steps || []).filter((x) => !/^AI agent looked/.test(x.name)).map((x) =>
-        h('li', { class: x.ok ? '' : 'bad' }, x.name.replace(/^AI agent clicked /, 'Clicked ').replace(/^AI agent finished.*/, 'Reached the last page'))));
+        h('li', { class: x.ok ? '' : 'bad' }, x.name.replace(/^AI agent clicked /, 'Clicked ').replace(/^AI agent waited.*/, 'Waiting for you to log in').replace(/^AI agent finished.*/, d.mode === 'generic' ? 'Agent finished' : 'Reached the last page'))));
       code.hidden = d.status !== 'needs_code';
       approve.hidden = d.status !== 'awaiting_approval';
       if (d.status === 'awaiting_approval') summary.textContent = d.summary || '(no text found)';
+      askBox.hidden = d.status !== 'awaiting_click';
+      if (d.ask) askText.replaceChildren(h('b', {}, 'The agent wants to click “' + d.ask.name + '”.'), d.ask.why ? ' Reason: ' + d.ask.why + '. ' : ' ', h('span', { class: 'warn' }, 'This could change or end your subscription.'));
       const final = ['done', 'stopped', 'failed'].includes(d.status);
-      if (!final) title.textContent = { awaiting_approval: 'Your decision', needs_code: 'Login code needed', cancelling: 'Cancelling…' }[d.status] || 'Working…';
+      stopBtn.hidden = final || d.mode !== 'generic';
+      if (!final) title.textContent = { awaiting_approval: 'Your decision', awaiting_click: 'Allow this click?', needs_code: 'Login code needed', cancelling: 'Cancelling…' }[d.status] || 'Working…';
       if (final) {
         clearInterval(poll); running = false; closeBtn.hidden = false;
         if (d.stats) statsEl.textContent = [d.stats.turns != null ? d.stats.turns + ' agent turns' : null, d.stats.tokens.toLocaleString('en-GB') + ' tokens', d.stats.costUsd != null ? 'about US$' + d.stats.costUsd.toFixed(2) : null, d.stats.seconds + ' s'].filter(Boolean).join(' · ');
-        title.textContent = { done: 'Cancelled', stopped: 'Nothing cancelled', failed: 'Could not finish' }[d.status];
+        title.textContent = { done: 'Cancelled', stopped: d.mode === 'generic' ? 'Agent finished' : 'Nothing cancelled', failed: 'Could not finish' }[d.status];
+        markBtn.hidden = !(d.mode === 'generic' && d.status === 'stopped');   // only the owner can tell whether the service really cancelled
         title.className = d.status === 'done' ? 'good' : d.status === 'failed' ? 'badtxt' : '';
         if (d.status === 'done') { s.cancelled = true; render(); }
       }

@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { auditStatement, MAX_CSV_BYTES, type AuditResult } from './audit.js';
+import { GenericRun } from './generic.js';
 import { ProductRun, type Deps } from './product.js';
 import type { Service } from './types.js';
 
@@ -34,7 +35,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest();
 
 export function createApp({ deps, passcode, webDir }: AppOptions): Server {
   const dir = webDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
-  const runs = new Map<string, ProductRun>();
+  const runs = new Map<string, ProductRun | GenericRun>();
   const hits = new Map<string, number[]>();
   let auditLog: { ip: string; at: number }[] = [];
   const audits = new Map<string, { status: 'running' | 'done' | 'failed'; result?: AuditResult; error?: string; at: number }>();
@@ -80,7 +81,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
       }
       const agentOn = !!deps.demoOwner && (!!deps.aiAgent || deps.agentMode === 'session');
       if (req.method === 'GET' && path === '/api/config') {
-        return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, audit: !!deps.audit, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
+        return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, audit: !!deps.audit, generic: !!deps.generic, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
       }
       // Session mode: the Claude session driving the demo polls this to learn that the owner clicked Cancel.
       // Same-computer only, and it carries no secrets (a port, a path, instructions).
@@ -117,6 +118,21 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         return a ? json(res, 200, { status: a.status, result: a.result ?? null, error: a.error ?? null }) : json(res, 404, { error: 'Unknown audit.' });
       }
 
+      // "Any service" run (local demo only): the owner opens a service's cancel page, an agent clicks through it, risky clicks need approval.
+      if (req.method === 'POST' && path === '/api/generic') {
+        if (!local) return json(res, 403, { error: 'Local only.' });
+        if (!deps.generic) return json(res, 404, { error: 'This mode is not enabled.' });
+        const b = await readBody(req);
+        if (b.consent !== true) return json(res, 400, { error: 'Consent is required.' });
+        const label = str(b.name, 60).trim(), url = str(b.url, 500).trim(), note = str(b.note, 300).trim();
+        if (!label) return json(res, 400, { error: 'A name is required.' });
+        if (!/^https:\/\/[^\s]+$/.test(url)) return json(res, 400, { error: 'A cancel page link starting with https:// is required.' });
+        if ([...runs.values()].some((r) => r.active)) return json(res, 429, { error: 'Another run is active. Try again in a few minutes.' });
+        const run = new GenericRun(deps, label, url, note || null);
+        runs.set(run.sid, run);
+        return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
+      }
+
       if (req.method === 'POST' && path === '/api/runs') {
         const ip = req.socket.remoteAddress ?? '?';
         if (tooMany(ip)) return json(res, 429, { error: 'Too many attempts. Try again later.' });
@@ -139,13 +155,13 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         return json(res, 201, { sid: run.sid, adSeconds: deps.adSeconds });
       }
 
-      const m = path.match(/^\/api\/runs\/([0-9a-f-]{36})(?:\/(start|code|decision|stop|stats))?$/);
+      const m = path.match(/^\/api\/runs\/([0-9a-f-]{36})(?:\/(start|code|decision|stop|stats|ask|allow))?$/);
       if (m) {
         const run = runs.get(m[1]!);
         if (!run) return json(res, 404, { error: 'Unknown run.' });
         const action = m[2];
         if (req.method === 'GET' && !action) {
-          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary, steps: run.stepsDone, mode: run.mode, stats: run.stats ?? null });
+          return json(res, 200, { status: run.status, message: run.message, service: run.service, summary: run.summary, steps: run.stepsDone, mode: run.mode, stats: run.stats ?? null, ask: run instanceof GenericRun ? run.askInfo ?? null : null });
         }
         if (req.method === 'POST' && action === 'start') {
           const why = run.canStart();
@@ -162,6 +178,17 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
           return run.decide(b.approve === true) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'Nothing to approve right now.' });
         }
         if (req.method === 'POST' && action === 'stop') { run.stop(); return json(res, 200, { ok: true }); }
+        // Generic runs: the agent tool asks here before a risky click (waits for the owner), the dashboard answers through /allow.
+        if (req.method === 'POST' && action === 'ask') {
+          if (!local || !(run instanceof GenericRun)) return json(res, 403, { error: 'Not available.' });
+          const b = await readBody(req);
+          const allow = await run.ask({ name: str(b.name, 120), why: str(b.why, 240), page: str(b.page, 200) });
+          return json(res, 200, { allow });
+        }
+        if (req.method === 'POST' && action === 'allow') {
+          if (!(run instanceof GenericRun)) return json(res, 404, { error: 'Not available.' });
+          return run.decideClick((await readBody(req)).allow === true) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'Nothing to decide right now.' });
+        }
         // Session mode: the launching Claude session reports what the agent used (tokens, seconds) once it is done.
         if (req.method === 'POST' && action === 'stats') {
           if (!local) return json(res, 403, { error: 'Local only.' });
