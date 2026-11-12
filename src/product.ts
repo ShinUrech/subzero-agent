@@ -4,11 +4,12 @@
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
+import { guardedSystem, runApiAgent } from './agent/api-agent.js';
 import type { AiFallback } from './ai/fallback.js';
 import type { Db } from './db.js';
 import { confirmCancellation, issueApproval } from './guard.js';
@@ -42,7 +43,9 @@ export interface Deps {
   /** Enables the AI-agent mode: a Claude agent (Claude Code, headless) decides each click through a locked-down tool. */
   aiAgent?: AiAgentConfig;
   /** 'session': the server does NOT start the agent; another Claude session picks the request up (GET /api/pending) and launches it. */
-  agentMode?: 'spawn' | 'session';
+  agentMode?: 'spawn' | 'session' | 'api';
+  /** agentMode 'api': a plain Claude API tool loop runs the agent in this process (no Claude Code needed, needs ANTHROPIC_API_KEY). */
+  apiAgent?: import('./agent/api-agent.js').ApiAgentConfig;
   sessionAgentTimeoutMs?: number;
   /** Demo on this computer only: no tester passcode needed. */
   openDemo?: boolean;
@@ -227,7 +230,7 @@ export class ProductRun {
     let armed = false;
     let reached = false, confirmed = false, blocked = 0;
     try {
-      if ((!aiAgent && this.deps.agentMode !== 'session') || !this.deps.demoOwner || !flow.startUrl || !flow.stopPath || !flow.finalLocator) throw new Error('AI mode is not available for this service');
+      if ((!aiAgent && this.deps.agentMode !== 'session' && !(this.deps.agentMode === 'api' && this.deps.apiAgent)) || !this.deps.demoOwner || !flow.startUrl || !flow.stopPath || !flow.finalLocator) throw new Error('AI mode is not available for this service');
       const port = 9444;
       browser = await chromium.launch({
         channel: process.env.BROWSER_CHANNEL ?? 'chrome', headless: this.deps.headless ?? true,
@@ -287,6 +290,14 @@ How to work: run look first. Choose the single button or link that moves toward 
           const iv = setInterval(() => { if (finishSeenAt || this.aborted || Date.now() - t0 > (this.deps.sessionAgentTimeoutMs ?? 600_000)) { clearInterval(iv); res(); } }, 500);
         });
         this.pending = undefined;
+      } else if (this.deps.agentMode === 'api' && this.deps.apiAgent) {
+        // No Claude Code: a Claude API tool loop in this process, through the same guarded actions (no click on the stop page).
+        const r = await runApiAgent({
+          page, system: guardedSystem(label), config: this.deps.apiAgent, aborted: () => this.aborted,
+          ctx: { stop: flow.stopPath, log: (e) => appendFileSync(eventsFile, JSON.stringify({ t: Date.now(), ...e }) + '\n') },
+        });
+        this.stats = r.stats;
+        if (!r.finished && r.error && r.error !== 'stopped') throw new Error(r.error);
       } else if (aiAgent) out = await new Promise<string>((resolve) => {
         let buf = '';
         const child = spawn(aiAgent.bin, [

@@ -7,8 +7,8 @@ import { createApp } from './server.js';
 import type { Host } from './types.js';
 
 const passcode = process.env.TESTER_PASSCODE ?? '';
-if (process.env.AUDIT_BACKEND === 'api' && !process.env.ANTHROPIC_API_KEY) {
-  console.error('AUDIT_BACKEND=api needs ANTHROPIC_API_KEY.');
+if ((process.env.AUDIT_BACKEND === 'api' || process.env.AGENT_MODE === 'api') && !process.env.ANTHROPIC_API_KEY) {
+  console.error('AUDIT_BACKEND=api and AGENT_MODE=api need ANTHROPIC_API_KEY.');
   process.exit(1);
 }
 if (passcode.length < 8) {
@@ -36,10 +36,12 @@ createApp({
     // AUDIT_PUBLIC=1: let other computers upload statements (hosted site), limited per IP and per day.
     ...(process.env.AUDIT_PUBLIC === '1' ? { auditPublic: { perIpPerHour: Number(process.env.AUDIT_PER_IP_HOUR ?? 5), perDay: Number(process.env.AUDIT_PER_DAY ?? 200) } } : {}),
     ...(process.env.AGENT_MODE === 'session' ? { agentMode: 'session' as const } : {}),
+    // AGENT_MODE=api: no Claude Code at all, a Claude API tool loop runs the agent here (needs ANTHROPIC_API_KEY). AGENT_API_MODEL picks the model.
+    ...(process.env.AGENT_MODE === 'api' ? { agentMode: 'api' as const, apiAgent: { model: process.env.AGENT_API_MODEL ?? 'claude-sonnet-5-5' } } : {}),
     // DEMO_OPEN=1: no tester passcode for demo runs from this computer (the server only listens on 127.0.0.1 by default).
     ...(process.env.DEMO_OPEN === '1' ? { openDemo: true } : {}),
     // Generic ("any service") runs need the visible browser, session mode and a demo owner; the agent tool calls back on serverUrl.
-    ...(process.env.DEMO_OWNER && process.env.AGENT_MODE === 'session' && process.env.HEADED === '1' ? { generic: true, serverUrl: `http://127.0.0.1:${port}` } : {}),
+    ...(process.env.DEMO_OWNER && ['session', 'api'].includes(process.env.AGENT_MODE ?? '') && process.env.HEADED === '1' ? { generic: true, serverUrl: `http://127.0.0.1:${port}` } : {}),
     ...(process.env.DEMO_PACE_MS ? { demoPaceMs: Number(process.env.DEMO_PACE_MS) } : {}),
   },
 }).listen(port, host, () => console.log(`Subzero product mode on http://${host}:${port} (put HTTPS in front of it)`));

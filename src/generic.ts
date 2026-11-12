@@ -7,13 +7,14 @@
  *     dashboard. "Cancel subscription", "Confirm", "Finish"... are never clicked without it.
  * Nothing is verified automatically: at the end the owner checks the service and marks the subscription cancelled themselves.
  */
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { genericSystem, runApiAgent } from './agent/api-agent.js';
 import type { AiStats, Deps, PendingAgent, Status } from './product.js';
 
 export interface ClickRequest { name: string; why: string; page: string }
@@ -96,7 +97,8 @@ export class GenericRun {
     this.status = 'running';
     this.message = 'Opening the browser…';
     try {
-      if (!deps.generic || !deps.serverUrl || deps.agentMode !== 'session' || deps.headless !== false) throw new Error('This mode needs the demo server in session mode with a visible browser.');
+      const api = deps.agentMode === 'api' && !!deps.apiAgent;
+      if (!deps.generic || (!api && (!deps.serverUrl || deps.agentMode !== 'session')) || deps.headless !== false) throw new Error('This mode needs the demo server with a visible browser, in session or api agent mode.');
       const port = await freePort();
       browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', headless: false, args: [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'] });
       const ctx = await browser.newContext({ viewport: null });   // a fresh window: nothing is logged in, the owner logs in themselves
@@ -121,7 +123,7 @@ export class GenericRun {
 
       const here = dirname(fileURLToPath(import.meta.url));
       const tool = join(here, 'agent', 'browser-tool.ts');
-      const env = `AGENT_CDP_PORT=${port} AGENT_SERVICE=other AGENT_EVENTS_FILE=${eventsFile} AGENT_ASK_URL=${deps.serverUrl}/api/runs/${this.sid}/ask `;
+      const env = `AGENT_CDP_PORT=${port} AGENT_SERVICE=other AGENT_EVENTS_FILE=${eventsFile} AGENT_ASK_URL=${deps.serverUrl ?? ''}/api/runs/${this.sid}/ask `;
       const prompt = `You are Subzero's cancellation agent. The account owner has authorised you to walk the cancellation pages of THEIR OWN ${this.label} subscription in the browser window that is already open.
 
 Your only tool is this command, run through Bash (keep the settings in front of the command exactly as written):
@@ -132,10 +134,20 @@ Your only tool is this command, run through Bash (keep the settings in front of 
 
 How to work: run look first. If the page asks for a login, a code, a password or payment details, run wait: the owner logs in themselves in the window (you cannot type and must never ask for credentials). Repeat look and wait until logged in, at most 10 times, then finish. Then choose the single button or link that moves toward cancelling the subscription (not keep, not pause, not plan changes, not discounts: decline retention offers by choosing the option that continues to cancel). Click it with a short --why. Every click that is not plainly navigation is sent to the account owner for approval first; if the tool says the owner did not allow a click, do not look for another way: call finish. When the page shows the subscription is cancelled or ends on a date, or there is no further useful click, call finish. Use only exact names the tool listed. Do not run any other command and do not read any file. Be brief.${this.note ? `\nHint from the service guide: ${this.note}` : ''}`;
 
-      this.pending = { sid: this.sid, service: 'other', port, eventsFile, tool, prompt, since: Date.now() };
-      await new Promise<void>((res) => {
-        const iv = setInterval(() => { if (finishSeenAt || this.aborted || Date.now() - t0 > (deps.sessionAgentTimeoutMs ?? 900_000)) { clearInterval(iv); res(); } }, 500);
-      });
+      if (api) {
+        // No Claude Code: the agent runs in this process on the Claude API; risky clicks come straight back to this run's owner gate.
+        const r = await runApiAgent({
+          page, system: genericSystem(this.label, this.note), config: deps.apiAgent!, aborted: () => this.aborted,
+          ctx: { askOwner: (req) => this.ask(req), log: (e) => appendFileSync(eventsFile, JSON.stringify({ t: Date.now(), ...e }) + '\n') },
+        });
+        this.stats = r.stats;
+        if (!r.finished && r.error && r.error !== 'stopped') throw new Error(r.error);
+      } else {
+        this.pending = { sid: this.sid, service: 'other', port, eventsFile, tool, prompt, since: Date.now() };
+        await new Promise<void>((res) => {
+          const iv = setInterval(() => { if (finishSeenAt || this.aborted || Date.now() - t0 > (deps.sessionAgentTimeoutMs ?? 900_000)) { clearInterval(iv); res(); } }, 500);
+        });
+      }
       this.pending = undefined;
       clearInterval(timer);
       pump();

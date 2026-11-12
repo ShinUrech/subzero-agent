@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { usageCost } from './pricing.js';
 import type { Service } from './types.js';
 
 export interface FoundSub {
@@ -188,8 +189,6 @@ const SCHEMA = {
 } as const;
 
 export interface ApiAuditConfig { model?: string; skillDir?: string; maxTokens?: number }
-/** $/MTok: input, output, cache read. Only models we have measured; anything else reports no cost. */
-const PRICES: Record<string, [number, number, number]> = { 'claude-sonnet-5-5': [2, 10, 0.1], 'claude-haiku-5-5': [0.1, 0.5, 0.01] };
 
 /** The skill's own files stay the source of truth: SKILL.md (steps) + references/common-services.md (cancel pages, warnings). */
 export async function loadSkill(dir = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'subscription-audit')) {
@@ -215,8 +214,7 @@ export const apiRunner = (cfg: ApiAuditConfig = {}, client?: Pick<Anthropic, 'me
       messages: [{ role: 'user', content: `Here is the bank statement (CSV):\n\n${csv}` }],
     });
     if (res.stop_reason === 'refusal' || res.stop_reason === 'max_tokens') return JSON.stringify({ is_error: true, result: res.stop_reason });
-    const u = res.usage, p = PRICES[model];
-    const cost = p ? ((u.input_tokens * p[0] + u.output_tokens * p[1] + (u.cache_read_input_tokens ?? 0) * p[2] + (u.cache_creation_input_tokens ?? 0) * p[0] * 1.25) / 1e6) : null;
+    const cost = usageCost(model, res.usage);
     const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
     return JSON.stringify({ result: text, total_cost_usd: cost });
   };

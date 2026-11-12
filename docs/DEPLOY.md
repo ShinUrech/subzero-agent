@@ -35,3 +35,27 @@ it refuses and sends nothing. Limits: a monthly payment to a named person (rent)
 that appears only once in the file is dropped (a 12+ month export with two yearly charges is fine). The temp file is deleted
 right after. The UI says what is removed.
 Not yet run against the live API (no key on the dev machine): do the sample-statement comparison from the plan first.
+
+## Agent without Claude Code (`AGENT_MODE=api`) and what a user costs
+
+Three ways to run the cancellation agent (`AGENT_MODE`):
+| Mode | Who drives the browser | Needs |
+|---|---|---|
+| `session` (the class demo) | the Claude Code session that watches `npm run wait` and launches the agent | a Claude Code session |
+| `spawn` (default when `claude` exists) | the server starts `claude -p` | Claude Code installed and logged in on the server |
+| `api` | the server itself, a Claude API tool loop (`src/agent/api-agent.ts`) | `ANTHROPIC_API_KEY` only (`AGENT_API_MODEL`, default `claude-sonnet-5-5`; try `claude-haiku-5-5`) |
+
+All three use the same guarded actions (`src/agent/actions.ts`): no click on a stop page; for any-service runs, no risky click without the owner's yes.
+Status of `api`: unit-tested with a scripted stand-in for the API, plus one integration test in a real browser; **never run against the live API** (no key yet).
+
+### Cost per user (estimates unless marked measured)
+Measured sizes: audit prompt (skill + instructions) about 2.3k tokens; a 10-month real statement after stripping about 3.6k tokens; agent tools + prompt about 0.5k tokens.
+
+| Step | Measured with Claude Code (`claude -p`) | Estimated on the API, Sonnet 5.5 ($2 / $10 per MTok) | Haiku 5.5 ($0.10 / $0.50) |
+|---|---|---|---|
+| Read the statement (once) | US$0.12 (sample), US$0.18 (real statement) | about US$0.03 to 0.06 | about US$0.002 |
+| One guarded cancellation walk (about 5 turns) | US$0.06 to 0.08, 41k to 76k tokens | about US$0.03 | about US$0.002 |
+| One supervised any-service run (about 8 to 12 turns, login waits) | not measured | about US$0.08 to 0.12 | about US$0.006 |
+| Scripted flow (no AI) | US$0 | US$0 | US$0 |
+
+A user who reads one statement and cancels three subscriptions: about US$0.13 (Sonnet, guarded walks), about US$0.01 (Haiku), about US$0.04 or less with scripted flows. The API figures assume about 500 tokens per page listing, about 300 output tokens per turn (low effort) and no prompt caching: they need one live run to confirm. The "free with ads" model only works if an ad (order of magnitude US$0.01, an assumption, not measured) covers this: scripted flows or Haiku first, the Sonnet agent as fallback.

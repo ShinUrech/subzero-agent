@@ -79,7 +79,7 @@ export function createApp({ deps, passcode, webDir }: AppOptions): Server {
         res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
         return res.end(await readFile(join(dir, file)));
       }
-      const agentOn = !!deps.demoOwner && (!!deps.aiAgent || deps.agentMode === 'session');
+      const agentOn = !!deps.demoOwner && (!!deps.aiAgent || deps.agentMode === 'session' || (deps.agentMode === 'api' && !!deps.apiAgent));
       if (req.method === 'GET' && path === '/api/config') {
         return json(res, 200, { adSeconds: deps.adSeconds, services: SERVICES, demo: !!deps.demoOwner, ai: agentOn, audit: !!deps.audit, generic: !!deps.generic, agent: deps.agentMode ?? (deps.aiAgent ? 'spawn' : 'none'), open: !!deps.openDemo });
       }
