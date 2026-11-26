@@ -1,37 +1,35 @@
-# Hosted Subzero (Vercel): statement reader + "do you really want to cancel?" + checklist
+# Hosted Subzero on Vercel: accounts, simulated ads, price test, "do you really want to cancel?"
 
-No browser, no agent, no server of ours: this version runs entirely on Vercel and does not depend on any laptop.
-The local demo (`src/server.ts`, `web/`) is separate and unchanged.
+Runs entirely on Vercel + Firebase + Stripe test mode. No browser, no agent, no server of ours, no laptop. The local demo (`src/server.ts`, `web/`) is separate.
+Rules of the pricing experiment: `docs/EXPERIMENT.md`.
 
-## What it does
-1. The user drops a bank CSV, or types subscriptions by hand.
-2. `POST /api/audit` (`api/audit.ts`) strips the statement (only date, description and amount of repeating spending, `minimizeCsv`), asks a model
-   for the subscriptions and returns them. Links come from `public/cancel-pages.json`, never from the model.
-3. Cancel -> pop-up "Do you really want to cancel X?" -> checklist with the service's account/cancel page, or the right advice for phone,
-   in-person and mail services -> "I cancelled it". Subzero does not cancel anything itself.
+## What a participant does
+1. Creates an account (email + password, consent box). Gets one of three prices, for life.
+2. Drops a bank CSV (or enters subscriptions by hand). A 15 s simulated ad plays while the statement is read; only subscription names and prices are stored.
+3. Cancel -> "Do you really want to cancel X?" -> ad -> checklist with the service's account page. "I cancelled it" is self-reported.
+4. Every ad shows "Remove ads for CHF X a month" -> two optional price questions -> Stripe Checkout (TEST card 4242 4242 4242 4242) -> ads off.
 
-## Deploy (not done yet: needs your Vercel login)
-Project root = this repo root (`vercel.json` serves `public/` and the function `api/audit.ts`; `.vercelignore` keeps `.env`, `sessions/` and local files out).
-```
-npm i -g vercel@latest        # the CLI here is old
-vercel login && vercel        # first deploy, accept the defaults
-vercel env add ACCESS_CODE    # a code you give to classmates (recommended, see below)
-vercel env add ANTHROPIC_API_KEY   # option 1: Claude API
-# or option 2, EPFL RCP AIaaS (OpenAI-compatible, no tool calling needed for this version):
-#   AI_BASE_URL=https://inference-rcp.epfl.ch/v1   AI_MODEL=<a model id from the RCP Model Hub>   AI_API_KEY=<your RCP key>
-vercel --prod
-```
-Optional: `AUDIT_MODEL` (default `claude-sonnet-5-5`; `claude-haiku-5-5` is about 15x cheaper).
+## Setup checklist (what only you can do)
+1. **Firebase**: create a project; Authentication -> Email/Password on; Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).
+   Project settings -> Web API key = `FIREBASE_WEB_API_KEY`. Service accounts -> generate a key; paste the JSON as one line into `FIREBASE_SERVICE_ACCOUNT` (never commit it).
+2. **Stripe (test mode)**: `STRIPE_SECRET_KEY=sk_test_... npm run stripe:setup` creates the product and three CHF monthly prices and prints `STRIPE_PRICE_P290`, `_P390`, `_P590`.
+   Add a webhook endpoint `https://<your-site>/api/stripe-webhook` for the event `checkout.session.completed`; its signing secret is `STRIPE_WEBHOOK_SECRET`.
+   Live keys are refused unless `ALLOW_LIVE_PAYMENTS=yes`.
+3. **Model** (one of): `ANTHROPIC_API_KEY` (optional `AUDIT_MODEL`), or EPFL RCP: `AI_BASE_URL=https://inference-rcp.epfl.ch/v1`, `AI_MODEL=<id from the Model Hub>`, `AI_API_KEY`.
+4. **Vercel**: `npm i -g vercel@latest && vercel login && vercel` (project root = this repo root), then add the variables above plus `ADMIN_CODE` (opens `/results`) and optionally `SITE_URL`; `vercel --prod`.
+5. Edit `public/ads.json` to change the ad clips (YouTube id and start second). Check each clip allows embedding.
 
-## Safety of a public endpoint that spends money
-- `ACCESS_CODE`: without it anyone with the link can use up the key. With it, the page asks for the code.
-- Set a monthly spend cap on the Claude key (Console) or use the free RCP key.
-- There is no per-IP rate limit in the function (serverless instances do not share memory). Add a Vercel Firewall rate-limit rule on `/api/audit`,
-  or a small database counter, before sharing the link widely.
-- The CSV is never stored or logged by us; it goes to the model provider you configure.
+| Variable | Used for |
+|---|---|
+| FIREBASE_WEB_API_KEY, FIREBASE_SERVICE_ACCOUNT | login and the database |
+| STRIPE_SECRET_KEY, STRIPE_PRICE_P290/P390/P590, STRIPE_WEBHOOK_SECRET | test checkout and "ads off" |
+| ANTHROPIC_API_KEY or AI_BASE_URL + AI_MODEL + AI_API_KEY | reading the statement |
+| ADMIN_CODE | the team results page |
+
+## Safety of the public endpoints
+- Every API call needs a valid Firebase login token. Statement reading is capped at 10 per account per day. Events are limited to a list of known types with small flat values; the stored list keeps names, prices and cycle only (`cleanSubs`).
+- Still to do before sharing widely: a spend cap on the model key, and optionally a Vercel Firewall rule on `/api/audit`.
 
 ## Status
-Tested: the function (stripping, access code, bad input, links from our data, model errors hidden) with a stand-in model, and the page in a real
-browser with a mocked reader. **Not tested:** a deploy on Vercel, and a live call to either model backend (no keys yet). The cancel-page addresses
-were checked for a response, not for being the right page; `HBO Max` and `The Washington Post` have none (the page offers a search link).
-`public/cancel-pages.json` is our own list of addresses and one-line hints; nothing is copied from the skill's guide.
+Tested with stand-ins: all endpoint logic (balanced groups, login checks, events, saved list, daily cap, checkout request, webhook signature, results and intervals) and the page in a real browser with mocked Firebase, Stripe and YouTube.
+**Not tested:** a deploy on Vercel; real Firebase (login, Firestore, `src/experiment/firestore-store.ts`, `deps.ts`); real Stripe Checkout and the webhook; a live model call. The first end-to-end check with real keys is the next step.

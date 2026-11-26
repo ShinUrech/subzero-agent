@@ -1,0 +1,168 @@
+import { createReadStream, existsSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join } from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+let server: Server, base: string, browser: Browser;
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
+beforeAll(async () => {
+  server = createServer((rq, rs) => {
+    const raw = (rq.url ?? '/').split('?')[0]!, path = raw === '/' ? '/index.html' : raw;
+    const file = join(process.cwd(), 'public', path);
+    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+});
+afterAll(async () => { await browser.close(); server.close(); });
+
+const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+interface Mock { events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number }; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
+
+/** A page with every network call answered by us: config, Firebase login, our API, YouTube. */
+async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean } = {}): Promise<{ p: Page; m: Mock }> {
+  const m: Mock = { events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9 }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  await p.clock.install();
+  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
+  await p.route('https://identitytoolkit.googleapis.com/**', async (r) => { m.signups.push(JSON.parse(r.request().postData() ?? '{}')); await r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })); });
+  await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
+  await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
+  await p.route('**/api/session', (r) => { m.sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...m.session })); });
+  await p.route('**/api/event', (r) => { m.events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
+  await p.route('**/api/subs', (r) => { if (r.request().method() === 'PUT') { m.puts.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); } return r.fulfill(ok({ subs: [] })); });
+  await p.route('**/api/audit', (r) => m.auditStatus !== 200
+    ? r.fulfill(ok({ error: 'Please log in.' }, m.auditStatus))
+    : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })));
+  await p.route('**/api/checkout', (r) => { m.session.adFree = false; return r.fulfill(ok({ url: `${base}/?checkout=success` })); });
+  await p.goto(base);
+  if (opts.loggedIn) await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')), await p.reload();
+  return { p, m };
+}
+const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = {}) => {
+  await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');
+  if (opts.consent !== false) await p.locator('#a-consent').check();
+  if (opts.contact) await p.locator('#a-contact').check();
+  await p.getByRole('button', { name: 'Create account' }).click();
+};
+const types = (m: Mock) => m.events.map((e) => e.type);
+
+describe('experiment page: account, ads, offer, cancel', () => {
+  it('needs an account first: consent is required, contact is optional and passed on', async () => {
+    const { p, m } = await openApp();
+    await p.locator('#a-email').waitFor();
+    expect(await p.locator('h2').first().innerText()).toBe('Create your account');
+    await signUp(p, { consent: false });
+    expect(await p.locator('.err').innerText()).toContain('tick the box');
+    expect(m.signups).toHaveLength(0);                       // nothing is sent before consent
+    await p.locator('#a-pw').fill('short'); await p.getByRole('button', { name: 'Create account' }).click();
+    expect(await p.locator('.err').innerText()).toContain('8 characters');
+    await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
+    await p.getByRole('button', { name: 'Create account' }).click();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    expect(m.signups[0]).toMatchObject({ email: 'ada@example.org', returnSecureToken: true });
+    expect(m.sessionBodies[0]).toEqual({ contactOk: true });
+    expect(await p.locator('#acct').innerText()).toContain('ada@example.org');
+    expect(await p.locator('#acct').innerText()).not.toMatch(/ad-free|false/i);   // no badge, and no stray text
+    await p.context().close();
+  });
+
+  it('a statement is read behind an ad that carries the offer, and the ad cannot be closed early', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('.adframe').waitFor();
+    expect(await p.locator('a.offer').innerText()).toBe('Remove ads for CHF 3.90 a month');
+    await p.keyboard.press('Escape'); await p.mouse.click(5, 5);
+    expect(await p.locator('.adframe').count()).toBe(1);   // locked while the ad plays
+    expect(await p.getByRole('button', { name: 'Continue' }).isHidden()).toBe(true);
+    await p.clock.runFor(16_000);
+    await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    expect(await p.locator('#total').innerText()).toContain('2 subscriptions found');
+    expect(types(m)).toEqual(expect.arrayContaining(['ad_started', 'offer_shown', 'ad_finished']));
+    expect(m.events.find((e) => e.type === 'ad_started')!.props).toMatchObject({ reason: 'statement' });
+    await p.clock.runFor(1000);
+    await expect.poll(() => m.puts.at(-1)?.subs.map((s) => s.name)).toEqual(['Netflix', 'Equinox']);   // names and prices are saved
+    await p.context().close();
+  });
+
+  it('the offer: price questions, checkout in test mode, then no more ads', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('a.offer').click();
+    expect(await p.locator('#modal h2').innerText()).toBe('Remove ads for CHF 3.90 a month');
+    expect(await p.locator('#modal').innerText()).toContain('4242 4242 4242 4242');
+    await p.locator('input[name=too_expensive][value=no]').check(); await p.locator('input[name=too_cheap][value=unsure]').check();
+    // Stripe is mocked: after "paying", the session says ad-free
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
+    await p.getByRole('button', { name: 'Continue to checkout' }).click();
+    await p.waitForURL(/checkout=success/);
+    await p.clock.install();
+    await p.locator('#modal h2', { hasText: 'Ads are off' }).waitFor({ timeout: 15_000 });
+    expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
+    expect(types(m)).toEqual(expect.arrayContaining(['offer_clicked', 'survey', 'checkout_started']));
+    expect(m.events.find((e) => e.type === 'survey')!.props).toEqual({ too_expensive: 'no', too_cheap: 'unsure' });
+    expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_video' });
+    await p.context().close();
+  });
+
+  it('cancel: the question first, then an ad, then the checklist; "I cancelled it" is saved; ad-free accounts skip the ad', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.getByRole('button', { name: 'Cancel' }).first().click();
+    expect(await p.locator('#modal').innerText()).toContain('Do you really want to cancel your Netflix subscription (CHF 18.90 per month)?');
+    await p.getByRole('button', { name: 'Yes, show me how' }).click();
+    await p.locator('.adframe').waitFor();                       // an ad stands between the question and the checklist
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    expect(await p.getByRole('link', { name: 'Open the account page' }).getAttribute('href')).toBe('https://www.netflix.com/cancelplan');
+    await p.getByRole('button', { name: 'I cancelled it' }).click();
+    await p.clock.runFor(1000);
+    await expect.poll(() => m.puts.at(-1)?.subs.find((s) => s.name === 'Netflix')?.cancelled).toBe(true);
+    expect(types(m)).toEqual(expect.arrayContaining(['cancel_confirm_opened', 'checklist_opened', 'marked_cancelled']));
+    await p.context().close();
+
+    const free = await openApp({ loggedIn: true, adFree: true });
+    await free.p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await free.p.locator('.row').first().waitFor();              // no ad at all
+    expect(await free.p.locator('.adframe').count()).toBe(0);
+    expect(await free.p.locator('#acct').innerText()).toMatch(/ad-free/i);
+    await free.p.getByRole('button', { name: 'Cancel' }).first().click();
+    await free.p.getByRole('button', { name: 'Yes, show me how' }).click();
+    await free.p.getByRole('button', { name: 'I cancelled it' }).waitFor();
+    expect(await free.p.locator('.adframe').count()).toBe(0);
+    await free.p.context().close();
+  });
+
+  it('an expired login sends the user back to log in; log out clears the saved login', async () => {
+    const { p } = await openApp({ loggedIn: true, auditStatus: 401 });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('#a-email').waitFor();
+    expect(await p.locator('.err').innerText()).toContain('session ended');
+    await p.context().close();
+
+    const b = await openApp({ loggedIn: true });
+    await b.p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    await b.p.getByRole('link', { name: 'Log out' }).click();
+    await b.p.locator('#a-email').waitFor();
+    expect(await b.p.evaluate(() => localStorage.getItem('sz-rt'))).toBeNull();
+    await b.p.context().close();
+  });
+
+  it('manual entry still works and is saved', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Enter manually' }).click();
+    await p.locator('#m-name').fill('Spotify'); await p.locator('#m-amount').fill('12,95');
+    await p.getByRole('button', { name: 'Add', exact: true }).click();
+    expect(await p.locator('.row').first().innerText()).toContain('Spotify');
+    await p.clock.runFor(1000);
+    await expect.poll(() => m.puts.at(-1)?.subs[0]?.name).toBe('Spotify');
+    expect(types(m)).toContain('subs_added_manual');
+    await p.context().close();
+  });
+});

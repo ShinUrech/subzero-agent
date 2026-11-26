@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subzero – experiment results</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/style.css">
+<style>.wrap{max-width:980px} table{width:100%;border-collapse:collapse;font-size:15px} th,td{padding:10px 8px;border-top:1px solid var(--line);text-align:left} th{color:var(--ink3);font-weight:600} .num{text-align:right;font-variant-numeric:tabular-nums} h3{margin:22px 0 6px;font:700 20px "Space Grotesk",Inter,sans-serif;color:var(--ink)} .panel{padding:20px 28px}</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top"><span class="logo"><span>sub<b>zero</b></span></span><span class="pill">Team only</span></header>
+  <h1>Experiment results</h1>
+  <p class="total" id="sub">Enter the team code.</p>
+  <section class="panel" id="out">
+    <form id="f"><input type="password" id="code" placeholder="Team code" autocomplete="off" aria-label="Team code" style="font:inherit;padding:12px 14px;border:1px solid #cbd5e1;border-radius:10px;margin-right:10px"><button class="act" type="submit">Show</button></form>
+    <div class="err" id="err"></div>
+  </section>
+</main>
+<script src="/results.js"></script>
+</body>
+</html>

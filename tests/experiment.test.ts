@@ -1,0 +1,182 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { ARMS, PRICE_CHF } from '../src/experiment/plans.js';
+import { cleanSubs, handleAuditAuthed, handleCheckout, handleEvent, handleResults, handleSession, handleSubs, handleWebhook, type Deps } from '../src/experiment/handlers.js';
+import { MemoryStore } from '../src/experiment/store.js';
+import { wilson } from '../src/experiment/stats.js';
+import { verifyStripeSignature } from '../src/experiment/stripe.js';
+
+const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+function mk(env: Deps['env'] = {}, fetchImpl?: typeof fetch) {
+  const store = new MemoryStore(() => 0.5);
+  const deps: Deps = { store, now: () => NOW, env, fetch: fetchImpl ?? (async () => new Response('{}', { status: 500 })),
+    verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: `${t.slice(4)}@example.org` } : null) };
+  return { store, deps };
+}
+const post = (body: unknown, token: string | null = 'tok-u1', method = 'POST', extra: Record<string, string> = {}) => new Request('http://x/api', { method, body: method === 'GET' ? undefined : JSON.stringify(body), headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra } });
+
+describe('price groups', () => {
+  it('stay balanced: 31 accounts end up within one of each other, and an account keeps its group', async () => {
+    const { store } = mk();
+    for (let i = 0; i < 31; i++) await store.getOrCreateUser({ uid: `u${i}`, email: `u${i}@x.org`, contactOk: false, now: NOW });
+    const counts = ARMS.map((a) => [...store.users.values()].filter((u) => u.arm === a).length);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    const again = await store.getOrCreateUser({ uid: 'u0', email: 'changed@x.org', contactOk: true, now: NOW + 1 });
+    expect(again.arm).toBe(store.users.get('u0')!.arm);
+    expect(again.email).toBe('u0@x.org');   // nothing is overwritten after sign-up
+  });
+});
+
+describe('POST /api/session', () => {
+  it('needs a valid login, creates the account on the first call and shows the same price on the next', async () => {
+    const { deps, store } = mk();
+    expect((await handleSession(post({}, null), deps)).status).toBe(401);
+    expect((await handleSession(post({}, 'nope'), deps)).status).toBe(401);
+    const a = await (await handleSession(post({ contactOk: true }), deps)).json() as { arm: string; priceChf: number; adFree: boolean };
+    expect(a.priceChf).toBe(PRICE_CHF[a.arm as keyof typeof PRICE_CHF]);
+    expect(a.adFree).toBe(false);
+    const b = await (await handleSession(post({ contactOk: false }), deps)).json() as { arm: string };
+    expect(b.arm).toBe(a.arm);
+    expect(store.users.get('u1')!.contactOk).toBe(true);   // the contact choice was made at sign-up and is not flipped later
+  });
+});
+
+describe('POST /api/event', () => {
+  it('stores known events with the account\'s group, and refuses anything else', async () => {
+    const { deps, store } = mk();
+    await handleSession(post({}), deps);
+    expect((await handleEvent(post({ type: 'offer_shown', props: { where: 'ad_video' } }), deps)).status).toBe(200);
+    expect(store.events[0]).toMatchObject({ uid: 'u1', type: 'offer_shown', props: { where: 'ad_video' }, ts: NOW });
+    expect(store.events[0]!.arm).toBe(store.users.get('u1')!.arm);
+    for (const bad of [{ type: 'delete_everything' }, { type: 'survey', props: { 'Bad Key': 1 } }, { type: 'survey', props: { a: { nested: 1 } } }, { type: 'survey', props: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`k${'a'.repeat(i)}`, 1])) }]) {
+      expect((await handleEvent(post(bad), deps)).status).toBe(400);
+    }
+    expect((await handleEvent(post({ type: 'logout' }, 'tok-stranger'), deps)).status).toBe(409);   // no account yet
+    expect((await handleEvent(post({ type: 'logout' }, null), deps)).status).toBe(401);
+    expect(store.events).toHaveLength(1);
+  });
+});
+
+describe('/api/subs keeps names and prices only', () => {
+  it('round-trips a clean list and cleans a dirty one', async () => {
+    const { deps } = mk();
+    await handleSession(post({}), deps);
+    const rows = [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', manual: false, cancelled: false, how: 'online', hint: null, cancelUrl: 'https://www.netflix.com/cancelplan' }];
+    expect((await handleSubs(post({ subs: rows }, 'tok-u1', 'PUT'), deps)).status).toBe(200);
+    expect((await (await handleSubs(post(null, 'tok-u1', 'GET'), deps)).json() as { subs: unknown[] }).subs).toEqual(rows);
+    const dirty = cleanSubs([{ name: ' '.repeat(2) + 'X'.repeat(100), amount: '12.345', cycle: 'weird', lastCharge: 'yesterday', cancelUrl: 'javascript:alert(1)', how: 'teleport', iban: 'CH93', description: 'raw bank text' }])!;
+    expect(dirty[0]).toMatchObject({ amount: 12.35, cycle: 'month', lastCharge: null, cancelUrl: null, how: null });
+    expect(dirty[0]!.name).toHaveLength(60);
+    expect(JSON.stringify(dirty)).not.toMatch(/CH93|raw bank text/);   // fields we did not agree to keep are dropped
+    expect(cleanSubs([{ name: 'A', amount: -1 }])).toBeNull();
+    expect(cleanSubs(Array.from({ length: 101 }, () => ({ name: 'A', amount: 1 })))).toBeNull();
+    expect((await handleSubs(post(null, null, 'GET'), deps)).status).toBe(401);
+  });
+});
+
+describe('POST /api/audit (logged in)', () => {
+  const CSV = ['Date,Description,Amount', '2026-09-03,NETFLIX.COM,-18.90', '2026-10-03,NETFLIX.COM,-18.90'].join('\n');
+  const model = async () => ({ text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-03' }] }), costUsd: 0 });
+  it('needs a login, ignores the old access code, caps at 10 a day and records the read', async () => {
+    const { deps, store } = mk({ ACCESS_CODE: 'old-code' });
+    expect((await handleAuditAuthed(post({ csv: CSV }, null), deps, model)).status).toBe(401);
+    await handleSession(post({}), deps);
+    for (let i = 0; i < 10; i++) expect((await handleAuditAuthed(post({ csv: CSV }), deps, model)).status).toBe(200);
+    const eleventh = await handleAuditAuthed(post({ csv: CSV }), deps, model);
+    expect(eleventh.status).toBe(429);
+    expect(store.events.filter((e) => e.type === 'statement_read')).toHaveLength(10);
+    expect(store.events[0]!.props).toMatchObject({ subs: 1 });
+  });
+});
+
+describe('POST /api/checkout', () => {
+  const env = { STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_PRICE_P290: 'price_a', STRIPE_PRICE_P390: 'price_b', STRIPE_PRICE_P590: 'price_c', SITE_URL: 'https://subzero.example' };
+  it('asks Stripe for a subscription checkout at the account\'s own price, tagged with the account', async () => {
+    let sent: { url: string; body: URLSearchParams; auth: string } | undefined;
+    const f = (async (url: string, init: RequestInit) => { sent = { url, body: init.body as URLSearchParams, auth: (init.headers as Record<string, string>).authorization! }; return new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' })); }) as unknown as typeof fetch;
+    const { deps, store } = mk(env, f);
+    await handleSession(post({}), deps);
+    const res = await handleCheckout(post({}), deps);
+    expect(await res.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
+    const arm = store.users.get('u1')!.arm;
+    expect(sent!.url).toBe('https://api.stripe.com/v1/checkout/sessions');
+    expect(sent!.auth).toBe('Bearer sk_test_123');
+    expect(sent!.body.get('line_items[0][price]')).toBe({ p290: 'price_a', p390: 'price_b', p590: 'price_c' }[arm]);
+    expect(sent!.body.get('client_reference_id')).toBe('u1');
+    expect(sent!.body.get('mode')).toBe('subscription');
+    expect(sent!.body.get('success_url')).toBe('https://subzero.example/?checkout=success');
+  });
+  it('is off without keys, refuses live keys unless allowed, and hides Stripe errors', async () => {
+    let { deps } = mk({}); await handleSession(post({}), deps);
+    expect((await handleCheckout(post({}), deps)).status).toBe(503);
+    ({ deps } = mk({ ...env, STRIPE_SECRET_KEY: 'sk_live_999' })); await handleSession(post({}), deps);
+    expect((await handleCheckout(post({}), deps)).status).toBe(503);
+    ({ deps } = mk(env, (async () => new Response('{"error":{"message":"secret detail"}}', { status: 400 })) as unknown as typeof fetch)); await handleSession(post({}), deps);
+    const r = await handleCheckout(post({}), deps);
+    expect(r.status).toBe(502);
+    expect(await r.text()).not.toContain('secret detail');
+  });
+});
+
+describe('POST /api/stripe-webhook', () => {
+  const secret = 'whsec_test';
+  const sign = (raw: string, t: number) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex')}`;
+  const event = (over: object = {}) => JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference_id: 'u1', payment_status: 'paid', ...over } } });
+  const hook = (raw: string, sig: string) => new Request('http://x/api/stripe-webhook', { method: 'POST', body: raw, headers: { 'stripe-signature': sig } });
+
+  it('a correctly signed paid checkout turns the account ad-free; anything else changes nothing', async () => {
+    const { deps, store } = mk({ STRIPE_WEBHOOK_SECRET: secret });
+    await handleSession(post({}), deps);
+    const t = Math.floor(NOW / 1000), raw = event();
+    expect((await handleWebhook(hook(raw, `t=${t},v1=${'0'.repeat(64)}`), deps)).status).toBe(400);          // wrong signature
+    expect((await handleWebhook(hook(raw, sign(raw, t - 1000)), deps)).status).toBe(400);                    // too old
+    expect((await handleWebhook(hook(raw, ''), deps)).status).toBe(400);
+    expect(store.users.get('u1')!.adFree).toBe(false);
+    const unpaid = event({ payment_status: 'unpaid' });
+    expect((await handleWebhook(hook(unpaid, sign(unpaid, t)), deps)).status).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(false);
+    expect((await handleWebhook(hook(raw, sign(raw, t)), deps)).status).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(true);
+    expect(store.events.at(-1)).toMatchObject({ type: 'checkout_completed', uid: 'u1' });
+  });
+  it('is off without a secret, and verifies signatures exactly', async () => {
+    expect((await handleWebhook(hook('{}', 'x'), mk({}).deps)).status).toBe(503);
+    const raw = '{"a":1}';
+    expect(verifyStripeSignature(raw, sign(raw, 1000), secret, 1000)).toBe(true);
+    expect(verifyStripeSignature(raw + ' ', sign(raw, 1000), secret, 1000)).toBe(false);   // a changed body fails
+    expect(verifyStripeSignature(raw, sign(raw, 1000), 'other', 1000)).toBe(false);
+  });
+});
+
+describe('GET /api/results', () => {
+  it('needs the team code and reports shares with honest intervals per price group', async () => {
+    const { deps, store } = mk({ ADMIN_CODE: 'team-code' });
+    for (let i = 0; i < 6; i++) await handleSession(post({}, `tok-u${i}`), deps);
+    const armOf = (i: number) => store.users.get(`u${i}`)!.arm;
+    const ev = async (i: number, type: string, props = {}) => { await handleEvent(post({ type, props }, `tok-u${i}`), deps); };
+    for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
+    await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(1, 'checkout_started');
+    await store.setAdFree('u1', true);
+    const get = (code: string | null) => new Request('http://x/api/results', { headers: code ? { 'x-admin-code': code } : {} });
+    expect((await handleResults(get(null), deps)).status).toBe(401);
+    expect((await handleResults(get('nope'), deps)).status).toBe(401);
+    expect((await handleResults(get('team-code'), mk({}).deps)).status).toBe(503);
+    const out = await (await handleResults(get('team-code'), deps)).json() as { accounts: number; balanced: boolean; arms: { arm: string; accounts: number; sawOffer: number; clickedOffer: { k: number; n: number; lo: number; hi: number }; paidTest: { k: number } }[] };
+    expect(out.accounts).toBe(6);
+    expect(out.balanced).toBe(true);
+    expect(out.arms.reduce((s, a) => s + a.accounts, 0)).toBe(6);
+    expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(2);
+    expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
+    const a0 = out.arms.find((a) => a.arm === armOf(0))!;
+    expect(a0.clickedOffer.n).toBe(a0.sawOffer);
+    expect(a0.clickedOffer.lo).toBeLessThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);
+    expect(a0.clickedOffer.hi).toBeGreaterThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);
+  });
+  it('wilson intervals behave: wide for small groups, centred for large ones', () => {
+    const small = wilson(2, 20), large = wilson(200, 2000);
+    expect(small.hi - small.lo).toBeGreaterThan(large.hi - large.lo);
+    expect(wilson(0, 0)).toEqual({ p: 0, lo: 0, hi: 0 });
+    expect(wilson(0, 40).lo).toBe(0);
+    expect(wilson(40, 40).hi).toBe(1);
+  });
+});

@@ -1,11 +1,5 @@
-import { handleAudit } from '../src/hosted/audit-handler.js';
+import { withDeps } from '../src/experiment/deps.js';
+import { handleAuditAuthed } from '../src/experiment/handlers.js';
 
-/** Statement reader (Vercel Function). */
-export async function POST(request: Request): Promise<Response> {
-  return handleAudit(request, process.env);
-}
-
-/** Lets the page know whether an access code is needed (it never says what the code is). */
-export function GET(): Response {
-  return Response.json({ needsCode: !!process.env.ACCESS_CODE }, { headers: { 'cache-control': 'no-store' } });
-}
+/** Statement reader (Vercel Function): logged-in users only, 10 statements a day each. */
+export const POST = withDeps((request, d) => handleAuditAuthed(request, d));

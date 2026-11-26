@@ -6,9 +6,10 @@
     for (const c of kids.flat()) { if (c === false || c == null || c === true) continue; e.append(c instanceof Node ? c : document.createTextNode(String(c))); }
     return e;
   };
-  const store = { get: () => { try { return sessionStorage.getItem('sz-code') || ''; } catch { return ''; } }, set: (v) => { try { sessionStorage.setItem('sz-code', v); } catch { /* private mode */ } } };
 
-  let subs = [], currency = 'CHF', seconds = null, stage = 'empty', auditErr = '', picked = null, needsCode = false, pages = [];
+  // ---- state ----
+  let me = null;                       // { email, arm, priceChf, adFree } once logged in
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = null, pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false;
   const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
   const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
@@ -16,15 +17,142 @@
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
   const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
   const isHttps = (u) => /^https:\/\/\S+$/.test(u);
-  // Where to cancel: the statement reader sends it with each row; rows typed in by hand are looked up here, in the same list.
   const lookup = (name) => { const p = pages.find((x) => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); return p ? { cancelUrl: p.url || null, how: p.how, hint: p.hint || null } : { cancelUrl: null, how: null, hint: null }; };
 
+  // ---- talking to our API (always with the login token) ----
+  const api = async (path, method = 'GET', body) => {
+    const t = await SZAuth.token();
+    if (!t) return { ok: false, status: 401, data: {} };
+    try {
+      const r = await fetch(path, { method, keepalive: true, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: body == null ? undefined : JSON.stringify(body) });
+      return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
+    } catch { return { ok: false, status: 0, data: {} }; }
+  };
+  const track = (type, props) => { api('/api/event', 'POST', { type, props: props || {} }); };
+  let saveTimer = 0;
+  const saveSubs = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => api('/api/subs', 'PUT', { subs: subs.map((s) => ({ name: s.name, amount: s.amount, cycle: s.cycle, lastCharge: s.lastCharge || null, manual: !!s.manual, cancelled: !!s.cancelled, how: s.how || null, hint: s.hint || null, cancelUrl: s.cancelUrl || null })) }), 500);
+  };
+
+  // ---- dialog ----
   const veil = $('veil'), modal = $('modal');
   const show = (...kids) => { modal.classList.remove('wide'); modal.replaceChildren(...kids.filter((k) => k !== false && k != null)); veil.hidden = false; };
-  const close = () => { veil.hidden = true; };
-  veil.addEventListener('click', (e) => { if (e.target === veil) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  const close = () => { veil.hidden = true; locked = false; };
+  veil.addEventListener('click', (e) => { if (e.target === veil && !locked) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !locked) close(); });
 
+  function updateAcct() {
+    const a = $('acct');
+    if (!me) { a.replaceChildren(); return; }
+    a.replaceChildren(...[me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : null, h('span', { class: 'who' }, me.email), h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')].filter(Boolean));
+  }
+  function logout() { track('logout'); SZAuth.signOut(); me = null; subs = []; picked = null; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+
+  // ---- account ----
+  async function startSession(contactOk) {
+    const r = await api('/api/session', 'POST', { contactOk: !!contactOk });
+    if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; SZAuth.signOut(); stage = 'auth'; return render(); }
+    me = r.data; updateAcct();
+    const s = await api('/api/subs');
+    subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, id: 'r' + Math.random() })) : [];
+    stage = subs.length ? 'list' : 'empty';
+    render(); foot();
+    const q = new URLSearchParams(location.search).get('checkout');
+    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); }
+  }
+  async function afterCheckout() {
+    show(h('h2', {}, 'Thank you'), h('p', {}, 'Checking your payment…'));
+    for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) me = r.data; }
+    updateAcct();
+    show(h('h2', {}, me.adFree ? 'Ads are off' : 'Almost there'), h('p', {}, me.adFree ? 'Thanks! This was a test payment, so nothing was charged. You will not see ads any more.' : 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
+  }
+
+  function renderAuth(panel) {
+    $('total').textContent = authMode === 'up' ? 'Create a free account to start.' : 'Welcome back.';
+    const email = h('input', { type: 'email', id: 'a-email', placeholder: 'Email', autocomplete: 'email', 'aria-label': 'Email' });
+    const pw = h('input', { type: 'password', id: 'a-pw', placeholder: 'Password (8 characters or more)', autocomplete: authMode === 'up' ? 'new-password' : 'current-password', 'aria-label': 'Password' });
+    const consent = h('input', { type: 'checkbox', id: 'a-consent' }), contact = h('input', { type: 'checkbox', id: 'a-contact' });
+    const err = h('div', { class: 'err' }, authErr);
+    const submit = async () => {
+      authErr = ''; err.textContent = '';
+      const e = email.value.trim(), p = pw.value;
+      if (!e || !p) { err.textContent = 'Enter your email and password.'; return; }
+      if (authMode === 'up' && p.length < 8) { err.textContent = 'Choose a password of at least 8 characters.'; return; }
+      if (authMode === 'up' && !consent.checked) { err.textContent = 'Please tick the box to continue.'; return; }
+      try { if (authMode === 'up') await SZAuth.signUp(e, p); else await SZAuth.signIn(e, p); } catch (x) { err.textContent = x.message; return; }
+      startSession(contact.checked);
+    };
+    panel.replaceChildren(h('form', { class: 'empty authform', onsubmit: (ev) => { ev.preventDefault(); submit(); } },
+      h('h2', {}, authMode === 'up' ? 'Create your account' : 'Log in'),
+      h('p', {}, authMode === 'up' ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
+      email, pw,
+      authMode === 'up' ? h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. My subscription names and prices are stored, never my bank statement.')) : false,
+      authMode === 'up' ? h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.')) : false,
+      err,
+      h('div', { class: 'btns' }, h('button', { type: 'submit' }, authMode === 'up' ? 'Create account' : 'Log in')),
+      h('p', { class: 'alt' }, authMode === 'up' ? 'Already have an account? ' : 'New here? ', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); authMode = authMode === 'up' ? 'in' : 'up'; authErr = ''; render(); } }, authMode === 'up' ? 'Log in' : 'Create an account'),
+        authMode === 'in' ? [' · ', h('a', { href: '#', onclick: async (ev) => { ev.preventDefault(); const e = email.value.trim(); if (!e) { err.textContent = 'Enter your email first.'; return; } try { await SZAuth.reset(e); err.textContent = ''; err.style.color = 'var(--ok)'; err.textContent = 'If that account exists, a reset email is on its way.'; } catch (x) { err.textContent = x.message; } } }, 'Forgot password?')] : false)));
+  }
+
+  // ---- ads: simulated, YouTube clips from /ads.json. Every ad carries the offer. ----
+  const AD_SECONDS = 15;
+  function playAd(reason) {
+    if (!me || me.adFree) return Promise.resolve();
+    return new Promise((resolve) => {
+      const ad = ads.length ? ads[adIx++ % ads.length] : null;
+      let elapsed = 0, timer = 0;
+      const render1 = () => {
+        elapsed = 0; clearInterval(timer); locked = true;
+        const left = h('div', { class: 'adleft' }, String(AD_SECONDS));
+        const bar = h('i', {});
+        const row = h('div', { class: 'btns', hidden: true },
+          h('button', { onclick: () => { close(); resolve(); } }, 'Continue'),
+          h('button', { class: 'ghost', onclick: () => openOffer('ad_end', () => { close(); resolve(); }) }, 'Remove ads, CHF ' + me.priceChf.toFixed(2) + ' / month'));
+        show(h('h2', {}, 'One moment'), h('p', {}, 'Subzero is free. Watch a short ad, then continue.'),
+          h('div', { class: 'ad' }, h('small', {}, 'Ad · simulated for a class experiment'),
+            ad ? h('iframe', { class: 'adframe', title: 'Ad', allow: 'autoplay; encrypted-media', referrerpolicy: 'strict-origin-when-cross-origin', src: 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(ad.id) + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&start=' + (ad.start || 0) + '&end=' + ((ad.start || 0) + AD_SECONDS) }) : false,
+            left, h('div', { class: 'prog' }, bar)),
+          h('a', { href: '#', class: 'offer', onclick: (e) => { e.preventDefault(); clearInterval(timer); openOffer('ad_video', render1); } }, 'Remove ads for CHF ' + me.priceChf.toFixed(2) + ' a month'),
+          row);
+        requestAnimationFrame(() => { bar.style.transitionDuration = AD_SECONDS + 's'; bar.style.width = '100%'; });
+        timer = setInterval(() => {
+          elapsed += 1; left.textContent = String(Math.max(AD_SECONDS - elapsed, 0));
+          if (elapsed < AD_SECONDS) return;
+          clearInterval(timer); locked = false; row.hidden = false; left.textContent = 'Done';
+          track('ad_finished', { reason, ad: ad ? ad.id : 'none', completed: true });
+        }, 1000);
+      };
+      track('ad_started', { reason, ad: ad ? ad.id : 'none' });
+      track('offer_shown', { where: 'ad' });
+      render1();
+    });
+  }
+
+  // ---- the offer: Stripe Checkout in TEST mode, after two optional price-reaction questions ----
+  function openOffer(from, back) {
+    track('offer_clicked', { where: from });
+    const ask = (name, text) => h('fieldset', { class: 'fs' }, h('legend', {}, text),
+      h('div', { class: 'opts' }, ...[['yes', 'Yes'], ['no', 'No'], ['unsure', 'Not sure']].map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l)))));
+    const err = h('div', { class: 'err' });
+    const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : 'skipped'; };
+    show(h('h2', {}, 'Remove ads for CHF ' + me.priceChf.toFixed(2) + ' a month'),
+      h('p', {}, 'No more ads, anywhere. This is a test: nothing is charged. At checkout use the test card 4242 4242 4242 4242, any future date and any 3 digits.'),
+      ask('too_expensive', 'At this price, would it be too expensive for you?'),
+      ask('too_cheap', 'Would it be so cheap that you would doubt it is any good?'),
+      err,
+      h('div', { class: 'btns' },
+        h('button', { onclick: async () => {
+          track('survey', { too_expensive: val('too_expensive'), too_cheap: val('too_cheap') });
+          const r = await api('/api/checkout', 'POST', {});
+          if (!r.ok || !r.data.url) { err.textContent = r.data.error || 'Could not open the checkout. Try again.'; return; }
+          await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
+          location.href = r.data.url;
+        } }, 'Continue to checkout'),
+        h('button', { class: 'ghost', onclick: () => { if (back) back(); else close(); } }, 'Not now')));
+  }
+
+  // ---- uploading ----
   function pick(f) {
     auditErr = '';
     if (!f) return;
@@ -35,6 +163,8 @@
 
   function render() {
     const panel = $('list');
+    if (stage === 'boot') { $('total').textContent = ''; panel.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Loading…'))); return; }
+    if (stage === 'auth') return renderAuth(panel);
     if (stage === 'reading') {
       $('total').textContent = 'Reading your statement…';
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Looking for recurring charges'), h('p', {}, 'Subzero is going through your statement. This takes up to 30 seconds.'), h('div', { class: 'prog' }, h('i', { id: 'readbar' }))));
@@ -53,10 +183,9 @@
         picked
           ? [h('b', {}, picked.name), h('small', {}, (picked.size / 1024).toFixed(1) + ' KB · click to choose another file')]
           : [h('b', {}, 'Drop your CSV here'), h('small', {}, 'or click to choose a file · .csv, 1 MB max')]);
-      const codeIn = needsCode ? h('input', { type: 'password', id: 'f-code', class: 'codein', placeholder: 'Access code', value: store.get(), autocomplete: 'off', 'aria-label': 'Access code', oninput: (e) => store.set(e.target.value) }) : false;
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
         h('p', {}, 'Upload a CSV from your bank and Subzero finds every recurring charge, or enter your subscriptions by hand. Only the date, description and amount of repeating spending are sent to an AI model, and the file is not kept.'),
-        zone, input, codeIn,
+        zone, input,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
           h('button', { disabled: !picked, onclick: () => readStatement(picked.text) }, 'Find my subscriptions'),
@@ -69,43 +198,42 @@
     $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
     panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
       h('div', { class: 'logo-c', style: 'background:' + colorOf(s.name) }, initials(s.name)),
-      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
+      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
       h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
       h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
     ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription')));
   }
   function foot() {
-    $('foot').textContent = stage === 'list' ? (seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you.' : '';
+    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : '';
   }
 
   async function readStatement(csv) {
     auditErr = ''; stage = 'reading'; render();
-    let r;
-    try {
-      r = await fetch('/api/audit', { method: 'POST', headers: { 'content-type': 'application/json', ...(store.get() ? { 'x-access-code': store.get() } : {}) }, body: JSON.stringify({ csv }) });
-    } catch { stage = 'empty'; auditErr = 'Could not reach the server. Check your connection.'; return render(); }
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      stage = 'empty'; auditErr = d.error || 'Could not read the statement.';
-      if (r.status === 401) { needsCode = true; store.set(''); }
-      return render();
-    }
+    const adDone = playAd('statement');   // the ad plays while the statement is read
+    const res = api('/api/audit', 'POST', { csv });
+    await adDone;
+    const r = await res;
+    if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
+    if (!r.ok) { stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.'; return render(); }
+    const d = r.data;
     if (!d.subs || !d.subs.length) { stage = 'empty'; auditErr = 'No recurring charges found in that file.'; return render(); }
-    subs = d.subs; currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list';
-    render(); foot();
+    subs = d.subs.map((s) => ({ ...s, id: 'r' + Math.random() })); currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list';
+    saveSubs(); render(); foot();
   }
 
   // ---- cancelling: Subzero does not click for you here. It asks, then shows where to cancel and what to watch for. ----
   function confirmCancel(s) {
+    track('cancel_confirm_opened', { service: s.name });
     show(h('h2', {}, 'Cancel ' + s.name + '?'),
       h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount) + ' per ' + s.cycle + ')?'),
       h('p', { class: 'note' }, 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'),
       h('div', { class: 'btns' },
-        h('button', { onclick: () => openChecklist(s) }, 'Yes, show me how'),
+        h('button', { onclick: async () => { await playAd('checklist'); openChecklist(s); } }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
   }
   function openChecklist(s) {
+    track('checklist_opened', { service: s.name, how: s.how || 'unknown' });
     const link = s.cancelUrl && isHttps(s.cancelUrl) ? s.cancelUrl : null;
     const offline = s.how === 'phone' || s.how === 'in-person' || s.how === 'varies';
     const search = 'https://www.google.com/search?q=' + encodeURIComponent('how to cancel ' + s.name + ' subscription');
@@ -119,7 +247,7 @@
       h('ol', { class: 'how' }, steps),
       h('div', { class: 'btns' },
         !offline && link ? h('a', { class: 'btnlink', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the account page') : h('a', { class: 'btnlink', href: search, target: '_blank', rel: 'noopener noreferrer' }, 'Search how to cancel'),
-        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; close(); render(); } }, 'I cancelled it'),
+        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name }); saveSubs(); close(); render(); } }, 'I cancelled it'),
         h('button', { class: 'ghost', onclick: close }, 'Not yet')));
   }
 
@@ -141,7 +269,8 @@
       if (u && !isHttps(u)) { err.textContent = 'The cancel page link must start with https://'; return; }
       const found = lookup(n);
       subs.push({ id: 'm' + Date.now(), name: n, amount: Math.round(a * 100) / 100, cycle, lastCharge: null, manual: true, ...found, cancelUrl: u || found.cancelUrl });
-      stage = 'list'; close(); render();
+      track('subs_added_manual', { service: n });
+      stage = 'list'; saveSubs(); close(); render();
     };
     show(h('h2', {}, 'Add a subscription'), h('p', {}, 'Add something you pay for every month or year.'),
       h('form', { class: 'mform', onsubmit: (e) => { e.preventDefault(); save(); } },
@@ -174,7 +303,15 @@
   }
 
 
-  fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
-  fetch('/api/audit').then((r) => r.json()).then((c) => { needsCode = !!c.needsCode; if (stage === 'empty') render(); }).catch(() => {});
-  render();
+  // ---- start ----
+  (async () => {
+    render();
+    fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
+    fetch('/ads.json').then((r) => r.json()).then((a) => { ads = a; }).catch(() => {});
+    const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+    if (!cfg.firebaseApiKey) { stage = 'auth'; authErr = 'The site is not set up yet. Please try again later.'; return render(); }
+    SZAuth.init(cfg.firebaseApiKey);
+    if (await SZAuth.restore()) return startSession(false);
+    stage = 'auth'; authMode = 'up'; render();
+  })();
 })();

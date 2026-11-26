@@ -12,10 +12,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "serve": "node --env-file-if-exists=.env --import tsx src/serve.ts",
-    "wait": "node --import tsx scripts/wait-for-click.mts"
+    "wait": "node --import tsx scripts/wait-for-click.mts",
+    "stripe:setup": "node --import tsx scripts/stripe-setup.mts",
+    "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "firebase-admin": "^14.5.1",
     "playwright": "^1.64.1"
   },
   "devDependencies": {
