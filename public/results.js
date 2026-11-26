@@ -16,7 +16,9 @@
       h('p', { class: 'note' }, 'A click is interest, not a payment. With about 40 people per price, ranges are wide: only big differences mean something.'),
       h('h3', {}, 'Usage'),
       table(['Price group', 'Read a statement', 'Avg subscriptions found', 'Added by hand', 'Opened a checklist', 'Marked cancelled', 'Ads started / finished'], d.arms.map((a) => [a.priceChf.toFixed(2), a.usage.readStatement, a.usage.avgSubsFound.toFixed(1), a.usage.addedManually, a.usage.openedChecklist, a.usage.markedCancelled, a.usage.adsStarted + ' / ' + a.usage.adsFinished])),
-      h('h3', {}, 'Price reaction (optional questions)'),
-      table(['Price group', 'Too expensive?', 'So cheap you would doubt it?'], d.arms.map((a) => [a.priceChf.toFixed(2), tally(a.survey.tooExpensive), tally(a.survey.tooCheap)])));
+      h('h3', {}, 'After paying (optional questions, so only people who paid)'),
+      table(['Price group', 'How the price felt', 'What made them pay'], d.arms.map((a) => [a.priceChf.toFixed(2), tally(a.survey.priceFeel), tally(a.survey.reason)])),
+      h('h3', {}, 'Comments'),
+      h('ul', {}, d.arms.flatMap((a) => a.survey.comments.map((c) => h('li', {}, a.priceChf.toFixed(2) + ' CHF group: ' + c)))));
   });
 })();

@@ -65,7 +65,8 @@
     show(h('h2', {}, 'Thank you'), h('p', {}, 'Checking your payment…'));
     for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) me = r.data; }
     updateAcct();
-    show(h('h2', {}, me.adFree ? 'Ads are off' : 'Almost there'), h('p', {}, me.adFree ? 'Thanks! This was a test payment, so nothing was charged. You will not see ads any more.' : 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
+    if (me.adFree) return openSurvey();
+    show(h('h2', {}, 'Almost there'), h('p', {}, 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
   }
 
   function renderAuth(panel) {
@@ -129,27 +130,33 @@
     });
   }
 
-  // ---- the offer: Stripe Checkout in TEST mode, after two optional price-reaction questions ----
-  function openOffer(from, back) {
+  // ---- the offer: straight to Stripe Checkout (TEST mode), as in the real product. Questions come after the payment. ----
+  async function openOffer(from, back) {
     track('offer_clicked', { where: from });
-    const ask = (name, text) => h('fieldset', { class: 'fs' }, h('legend', {}, text),
-      h('div', { class: 'opts' }, ...[['yes', 'Yes'], ['no', 'No'], ['unsure', 'Not sure']].map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l)))));
-    const err = h('div', { class: 'err' });
+    show(h('h2', {}, 'Opening checkout…'), h('p', {}, 'One moment.'));
+    const r = await api('/api/checkout', 'POST', {});
+    if (!r.ok || !r.data.url) {
+      show(h('h2', {}, 'Checkout is not available'), h('p', {}, r.data.error || 'Could not open the checkout. Try again in a moment.'), h('div', { class: 'btns' }, h('button', { onclick: () => { if (back) back(); else close(); } }, 'OK')));
+      return;
+    }
+    await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
+    location.href = r.data.url;
+  }
+
+  // After a paid (test) checkout: ads are off, then a few optional questions.
+  function openSurvey() {
+    const ask = (name, text, options) => h('fieldset', { class: 'fs' }, h('legend', {}, text),
+      h('div', { class: 'opts' }, ...options.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l)))));
     const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : 'skipped'; };
-    show(h('h2', {}, 'Remove ads for CHF ' + me.priceChf.toFixed(2) + ' a month'),
-      h('p', {}, 'No more ads, anywhere. This is a test: nothing is charged. At checkout use the test card 4242 4242 4242 4242, any future date and any 3 digits.'),
-      ask('too_expensive', 'At this price, would it be too expensive for you?'),
-      ask('too_cheap', 'Would it be so cheap that you would doubt it is any good?'),
-      err,
+    const note = h('input', { type: 'text', id: 's-comment', maxlength: '280', placeholder: 'Optional: what would make Subzero worth more to you?', autocomplete: 'off', 'aria-label': 'Comment' });
+    show(h('h2', {}, 'Thank you, ads are off'),
+      h('p', {}, 'This was a test payment, so nothing was charged. Three quick optional questions:'),
+      ask('price_feel', 'How did the price feel?', [['cheap', 'A bargain'], ['fair', 'Fair'], ['high', 'A bit high'], ['too_high', 'Too high']]),
+      ask('reason', 'What made you pay?', [['ads', 'The ads annoyed me'], ['use', 'I use Subzero a lot'], ['support', 'To support the project'], ['curious', 'To see the checkout']]),
+      h('div', { style: 'margin-top:12px' }, note),
       h('div', { class: 'btns' },
-        h('button', { onclick: async () => {
-          track('survey', { too_expensive: val('too_expensive'), too_cheap: val('too_cheap') });
-          const r = await api('/api/checkout', 'POST', {});
-          if (!r.ok || !r.data.url) { err.textContent = r.data.error || 'Could not open the checkout. Try again.'; return; }
-          await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
-          location.href = r.data.url;
-        } }, 'Continue to checkout'),
-        h('button', { class: 'ghost', onclick: () => { if (back) back(); else close(); } }, 'Not now')));
+        h('button', { onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { price_feel: val('price_feel'), reason: val('reason'), comment: note.value.trim().slice(0, 280) } }); close(); } }, 'Send'),
+        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { skipped: true } }); close(); } }, 'Skip')));
   }
 
   // ---- uploading ----

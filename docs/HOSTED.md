@@ -7,7 +7,7 @@ Rules of the pricing experiment: `docs/EXPERIMENT.md`.
 1. Creates an account (email + password, consent box). Gets one of three prices, for life.
 2. Drops a bank CSV (or enters subscriptions by hand). A 15 s simulated ad plays while the statement is read; only subscription names and prices are stored.
 3. Cancel -> "Do you really want to cancel X?" -> ad -> checklist with the service's account page. "I cancelled it" is self-reported.
-4. Every ad shows "Remove ads for CHF X a month" -> two optional price questions -> Stripe Checkout (TEST card 4242 4242 4242 4242) -> ads off.
+4. Every ad shows "Remove ads for CHF X a month" -> straight to Stripe Checkout (TEST card 4242 4242 4242 4242, hinted on Stripe's page) -> ads off -> three optional questions after paying.
 
 ## Setup checklist (what only you can do)
 1. **Firebase**: create a project; Authentication -> Email/Password on; Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).

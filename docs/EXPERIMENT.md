@@ -6,7 +6,7 @@ How many people would pay to remove ads, at three monthly prices? (Interest, mea
 ## Design
 - Everyone uses Subzero free, with simulated ads (15 s YouTube clips from `public/ads.json`) before each statement result and each cancel checklist.
 - Every ad carries "Remove ads for CHF X a month". The price X is fixed per account: **CHF 2.90, 3.90 or 5.90**, assigned at sign-up to the smallest group so the three stay equal in size (`src/experiment/store.ts`).
-- The offer leads to two optional price-reaction questions, then Stripe Checkout in TEST mode (everyone uses the test card `4242 4242 4242 4242`). A completed test payment switches ads off for that account.
+- The offer leads straight to Stripe Checkout in TEST mode, as the real product would (Stripe's page shows the test-card hint `4242 4242 4242 4242`). A completed test payment switches ads off for that account, and only then three optional questions appear.
 - Participants: classmates and friends, at most 100 to 150. Sign-up with email and password (Firebase), with a required consent box and an optional "you may email me" box.
 
 ## What we measure
@@ -16,7 +16,7 @@ How many people would pay to remove ads, at three monthly prices? (Interest, mea
 | Reached checkout | share that opened Stripe's page |
 | Paid (test) | share that completed the test payment (artificial: the card is handed out) |
 | Usage | statements read, subscriptions found, added by hand, checklists opened, "I cancelled it" clicks, ads started and finished |
-| Price reaction | "too expensive?" and "so cheap you would doubt it?" answers per group |
+| After paying (optional) | how the price felt, what made them pay, one free comment. Only people who paid answer, so it says nothing about people who did not pay |
 
 ## Stopping rule and reading the result
 - Fixed window: **10 days or 120 accounts, whichever comes first.** No stopping early because a price looks ahead.

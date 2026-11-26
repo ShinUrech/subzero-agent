@@ -54,6 +54,10 @@ describe('POST /api/event', () => {
     expect((await handleEvent(post({ type: 'logout' }, 'tok-stranger'), deps)).status).toBe(409);   // no account yet
     expect((await handleEvent(post({ type: 'logout' }, null), deps)).status).toBe(401);
     expect(store.events).toHaveLength(1);
+    // the post-payment survey: a long comment is allowed for the one free-text field, every other value is clipped
+    await handleEvent(post({ type: 'survey', props: { price_feel: 'fair', reason: 'x'.repeat(200), comment: 'y'.repeat(400) } }), deps);
+    const s = store.events.at(-1)!.props;
+    expect(String(s.reason)).toHaveLength(80); expect(String(s.comment)).toHaveLength(280); expect(s.price_feel).toBe('fair');
   });
 });
 
@@ -105,6 +109,7 @@ describe('POST /api/checkout', () => {
     expect(sent!.body.get('client_reference_id')).toBe('u1');
     expect(sent!.body.get('mode')).toBe('subscription');
     expect(sent!.body.get('success_url')).toBe('https://subzero.example/?checkout=success');
+    expect(sent!.body.get('custom_text[submit][message]')).toContain('4242 4242 4242 4242');   // the test-card hint lives on Stripe's page
   });
   it('is off without keys, refuses live keys unless allowed, and hides Stripe errors', async () => {
     let { deps } = mk({}); await handleSession(post({}), deps);
@@ -157,6 +162,7 @@ describe('GET /api/results', () => {
     for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
     await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(1, 'checkout_started');
     await store.setAdFree('u1', true);
+    await ev(1, 'survey', { price_feel: 'fair', reason: 'ads', comment: 'cheaper please' });
     const get = (code: string | null) => new Request('http://x/api/results', { headers: code ? { 'x-admin-code': code } : {} });
     expect((await handleResults(get(null), deps)).status).toBe(401);
     expect((await handleResults(get('nope'), deps)).status).toBe(401);
@@ -167,6 +173,8 @@ describe('GET /api/results', () => {
     expect(out.arms.reduce((s, a) => s + a.accounts, 0)).toBe(6);
     expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(2);
     expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
+    const surveys = (out.arms as unknown as { arm: string; survey: { priceFeel: Record<string, number>; reason: Record<string, number>; comments: string[] } }[]).find((a) => a.arm === armOf(1))!.survey;
+    expect(surveys.priceFeel).toEqual({ fair: 1 }); expect(surveys.reason).toEqual({ ads: 1 }); expect(surveys.comments).toEqual(['cheaper please']);
     const a0 = out.arms.find((a) => a.arm === armOf(0))!;
     expect(a0.clickedOffer.n).toBe(a0.sawOffer);
     expect(a0.clickedOffer.lo).toBeLessThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);

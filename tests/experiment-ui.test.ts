@@ -90,23 +90,33 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('the offer: price questions, checkout in test mode, then no more ads', async () => {
+  it('the offer goes straight to checkout; the questions come after the payment, then no more ads', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));   // "after paying" (Stripe is mocked)
     await p.locator('a.offer').click();
-    expect(await p.locator('#modal h2').innerText()).toBe('Remove ads for CHF 3.90 a month');
-    expect(await p.locator('#modal').innerText()).toContain('4242 4242 4242 4242');
-    await p.locator('input[name=too_expensive][value=no]').check(); await p.locator('input[name=too_cheap][value=unsure]').check();
-    // Stripe is mocked: after "paying", the session says ad-free
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
-    await p.getByRole('button', { name: 'Continue to checkout' }).click();
-    await p.waitForURL(/checkout=success/);
-    await p.clock.install();
-    await p.locator('#modal h2', { hasText: 'Ads are off' }).waitFor({ timeout: 15_000 });
-    expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
-    expect(types(m)).toEqual(expect.arrayContaining(['offer_clicked', 'survey', 'checkout_started']));
-    expect(m.events.find((e) => e.type === 'survey')!.props).toEqual({ too_expensive: 'no', too_cheap: 'unsure' });
+    await p.waitForURL(/checkout=success/);                      // no questionnaire in between: straight to checkout
+    expect(types(m)).toEqual(expect.arrayContaining(['offer_clicked', 'checkout_started']));
+    expect(types(m)).not.toContain('survey');
     expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_video' });
+    await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
+    expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
+    expect(await p.locator('input[name=too_expensive]').count()).toBe(0);   // the old pre-payment questions are gone
+    await p.locator('input[name=price_feel][value=fair]').check(); await p.locator('input[name=reason][value=ads]').check();
+    await p.locator('#s-comment').fill('Add PDF upload');
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ price_feel: 'fair', reason: 'ads', comment: 'Add PDF upload' });
+    await p.context().close();
+  });
+
+  it('the questions after payment can be skipped, and the skip is recorded', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
+    await p.locator('a.offer').click();
+    await p.waitForURL(/checkout=success/);
+    await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15_000 });
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true });
     await p.context().close();
   });
 

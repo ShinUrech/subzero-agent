@@ -45,7 +45,7 @@ const cleanProps = (p: unknown): EventProps | null => {
   if (entries.length > 12) return null;
   for (const [k, v] of entries) {
     if (!/^[a-z_]{1,32}$/.test(k)) return null;
-    if (typeof v === 'string') out[k] = v.slice(0, 80);
+    if (typeof v === 'string') out[k] = v.slice(0, k === 'comment' ? 280 : 80);   // one free-text answer is allowed to be longer
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
     else if (typeof v === 'boolean' || v === null) out[k] = v;
     else return null;
@@ -130,6 +130,8 @@ export async function handleCheckout(request: Request, d: Deps): Promise<Respons
   const form = new URLSearchParams({
     mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, customer_email: user.email,
     success_url: `${origin}/?checkout=success`, cancel_url: `${origin}/?checkout=cancel`, 'metadata[uid]': who.uid, 'metadata[arm]': user.arm,
+    // Shown on Stripe's page itself, so our offer can lead straight to checkout like the real product would.
+    'custom_text[submit][message]': 'Class experiment: nothing is charged. Pay with the test card 4242 4242 4242 4242, any future date, any 3 digits.',
   });
   const r = await d.fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/x-www-form-urlencoded' }, body: form });
   if (!r.ok) return json({ error: 'Could not start the checkout.' }, 502);
@@ -180,7 +182,7 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
         addedManually: distinct(ev, 'subs_added_manual').size, openedChecklist: distinct(ev, 'checklist_opened').size, markedCancelled: distinct(ev, 'marked_cancelled').size,
         adsStarted: ev.filter((e) => e.type === 'ad_started').length, adsFinished: ev.filter((e) => e.type === 'ad_finished').length,
       },
-      survey: { tooExpensive: tally('too_expensive'), tooCheap: tally('too_cheap') },
+      survey: { priceFeel: tally('price_feel'), reason: tally('reason'), comments: survey.map((e) => e.props.comment).filter((c): c is string => typeof c === 'string' && c.trim() !== '') },
     };
   });
   const sizes = arms.map((a) => a.accounts);
