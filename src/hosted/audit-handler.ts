@@ -5,7 +5,7 @@
  * (AI_BASE_URL + AI_MODEL + AI_API_KEY). The request body is never logged.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { minimizeCsv, parseAudit, type FoundSub } from '../audit.js';
+import { MAX_STATEMENTS, minimizeStatements, parseAudit, type FoundSub } from '../audit.js';
 import { usageCost } from '../pricing.js';
 import { lookupCancelPage } from './cancel-pages.js';
 
@@ -17,7 +17,7 @@ export interface HostedEnv {
 }
 export type ModelCall = (system: string, user: string) => Promise<{ text: string; costUsd: number | null }>;
 
-const MAX_BODY = 1_200_000;
+const MAX_FILE = 1_000_000, MAX_TOTAL = 3_000_000, MAX_BODY = MAX_TOTAL + 200_000;   // per statement, all statements, whole request
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 export const SYSTEM = `You read a bank statement (CSV with a date, a description and an amount) and list the SUBSCRIPTIONS in it: the same service charged again and again, monthly or yearly, at about the same price (streaming, music, software, news, cloud storage, gyms, memberships, mobile plans).
@@ -71,25 +71,41 @@ const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.fr
 export async function handleAudit(request: Request, env: HostedEnv, call: ModelCall | null = defaultCall(env)): Promise<Response> {
   if (env.ACCESS_CODE && !same(request.headers.get('x-access-code') ?? '', env.ACCESS_CODE)) return json({ error: 'Wrong or missing access code.' }, 401);
   if (!call) return json({ error: 'Statement reading is not set up on this site.' }, 503);
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'That file is too large (1 MB max).' }, 413);
-  let csv = '';
-  try { const b = await request.json() as { csv?: unknown }; csv = typeof b.csv === 'string' ? b.csv : ''; } catch { return json({ error: 'Bad request.' }, 400); }
-  if (!csv || Buffer.byteLength(csv) > 1_000_000) return json({ error: csv ? 'That file is too large (1 MB max).' : 'No file received.' }, csv ? 413 : 400);
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'Those files are too large (3 MB in total at most).' }, 413);
+  // One statement as `csv`, or several as `csvs` (other months, accounts or banks).
+  let csvs: string[] = [];
+  try {
+    const b = await request.json() as { csv?: unknown; csvs?: unknown };
+    if (Array.isArray(b.csvs)) { if (!b.csvs.every((c) => typeof c === 'string' && c.trim())) return json({ error: 'Bad request.' }, 400); csvs = b.csvs as string[]; }
+    else if (typeof b.csv === 'string' && b.csv) csvs = [b.csv];
+  } catch { return json({ error: 'Bad request.' }, 400); }
+  if (!csvs.length) return json({ error: 'No file received.' }, 400);
+  if (csvs.length > MAX_STATEMENTS) return json({ error: `Too many files (${MAX_STATEMENTS} at most).` }, 413);
+  const sizes = csvs.map((c) => Buffer.byteLength(c));
+  const big = sizes.findIndex((n) => n > MAX_FILE);
+  if (big >= 0) return json({ error: csvs.length > 1 ? `File ${big + 1} is too large (1 MB max).` : 'That file is too large (1 MB max).', file: big + 1 }, 413);
+  if (sizes.reduce((a, n) => a + n, 0) > MAX_TOTAL) return json({ error: 'Those files are too large (3 MB in total at most).' }, 413);
 
   let minimal: string;
-  try { minimal = minimizeCsv(csv); } catch (e) { return json({ error: e instanceof Error ? e.message : 'Could not read that file.' }, 400); }
+  try { minimal = minimizeStatements(csvs); } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Could not read that file.';
+    const m = /^File (\d+): /.exec(msg);
+    return json({ error: msg, ...(m ? { file: Number(m[1]) } : {}) }, 400);
+  }
   if (minimal.split('\n').length < 2) return json({ error: 'No recurring charges found in that file.' }, 422);
 
   const t0 = Date.now();
   try {
-    const { text, costUsd } = await call(SYSTEM, `Here is the bank statement (CSV):\n\n${minimal}`);
+    const { text, costUsd } = await call(SYSTEM, csvs.length > 1
+      ? `Here are ${csvs.length} bank statements of the same person, merged into one CSV (they can be other months, accounts or banks, so date and amount formats may differ between rows). List each subscription once.\n\n${minimal}`
+      : `Here is the bank statement (CSV):\n\n${minimal}`);
     const parsed = parseAudit(JSON.stringify({ result: text, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
     // Links come from our own data, never from the model.
     const subs = parsed.subs.map((s: FoundSub) => {
       const page = lookupCancelPage(s.name);
       return { ...s, cancelUrl: page?.url ?? null, how: page?.how ?? null, hint: page?.hint ?? null, service: null };
     });
-    return json({ currency: parsed.currency, subs, stats: { seconds: parsed.stats.seconds } });
+    return json({ currency: parsed.currency, subs, stats: { seconds: parsed.stats.seconds, files: csvs.length } });
   } catch {
     return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
   }

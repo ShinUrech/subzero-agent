@@ -20,11 +20,11 @@ beforeAll(async () => {
 afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
-interface Mock { events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number }; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
+interface Mock { audits: { csvs?: string[] }[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number }; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
 
 /** A page with every network call answered by us: config, Firebase login, our API, YouTube. */
 async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean } = {}): Promise<{ p: Page; m: Mock }> {
-  const m: Mock = { events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9 }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
+  const m: Mock = { audits: [], events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9 }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
   await p.clock.install();
@@ -35,9 +35,9 @@ async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?
   await p.route('**/api/session', (r) => { m.sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...m.session })); });
   await p.route('**/api/event', (r) => { m.events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
   await p.route('**/api/subs', (r) => { if (r.request().method() === 'PUT') { m.puts.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); } return r.fulfill(ok({ subs: [] })); });
-  await p.route('**/api/audit', (r) => m.auditStatus !== 200
+  await p.route('**/api/audit', (r) => { m.audits.push(JSON.parse(r.request().postData() ?? '{}')); return m.auditReply ? r.fulfill(ok(m.auditReply.body, m.auditReply.status)) : m.auditStatus !== 200
     ? r.fulfill(ok({ error: 'Please log in.' }, m.auditStatus))
-    : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })));
+    : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })); });
   await p.route('**/api/checkout', (r) => { m.session.adFree = false; return r.fulfill(ok({ url: `${base}/?checkout=success` })); });
   await p.goto(base);
   if (opts.loggedIn) await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')), await p.reload();
@@ -173,6 +173,77 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.clock.runFor(1000);
     await expect.poll(() => m.puts.at(-1)?.subs[0]?.name).toBe('Spotify');
     expect(types(m)).toContain('subs_added_manual');
+    await p.context().close();
+  });
+
+  const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+  const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
+
+  it('several statements: add, remove, refuse a non-CSV and a duplicate, then send them together', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    await p.locator('#f-file').setInputFiles([csv('january.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n'), csv('february.csv', 'Date,Description,Amount\n2026-02-14,NETFLIX,-18.90\n'), { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }]);
+    await p.locator('.files li').nth(1).waitFor();
+    expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv']);
+    expect(await p.locator('.err').innerText()).toContain('notes.txt is not a CSV file');
+    expect(await p.locator('.drop b').innerText()).toBe('2 statements added');
+    await p.locator('#f-file').setInputFiles([csv('january.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n'), csv('march.csv', 'Date,Description,Amount\n2026-03-14,NETFLIX,-18.90\n')]);
+    await p.locator('.files li').nth(2).waitFor();
+    expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv', 'march.csv']);   // the duplicate was not added twice
+    await p.getByRole('link', { name: 'Remove february.csv' }).click();
+    expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'march.csv']);
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs).toHaveLength(2);
+    expect(m.audits[0]!.csvs![0]).toContain('2026-01-14'); expect(m.audits[0]!.csvs![1]).toContain('2026-03-14');
+    await p.context().close();
+  });
+
+  it('at most 5 files, and an unreadable file is named by its file name', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, `Date,Description,Amount\n2026-0${i + 1}-14,NETFLIX,-18.90\n`)));
+    await p.locator('.files li').nth(4).waitFor();
+    expect(await p.locator('.files li').count()).toBe(5);
+    expect(await p.locator('.err').innerText()).toContain('up to 5 files');
+    m.auditReply = { status: 400, body: { error: 'File 2: Could not find a table with date, description and amount columns. Nothing was sent.', file: 2 } };
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.err').waitFor();
+    expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: Could not find a table/);
+    expect(await p.locator('.files li').count()).toBe(5);   // the files are still there to fix and retry
+    await p.context().close();
+  });
+
+  it('a statement added later is merged: hand-typed rows and "cancelled" marks survive', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Enter manually' }).click();
+    await p.locator('#m-name').fill('Gym Lausanne'); await p.locator('#m-amount').fill('59');
+    await p.getByRole('button', { name: 'Add', exact: true }).click();
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    expect(await p.getByRole('link', { name: 'Back to my list' }).count()).toBe(1);
+    await p.locator('#f-file').setInputFiles([csv('a.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n')]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').nth(2).waitFor();
+    expect((await p.locator('.row .name').allInnerTexts()).map((t) => t.split('\n')[0])).toEqual(['Netflix', 'Equinox', 'Gym Lausanne']);
+    // mark Netflix cancelled, then read another statement that contains Netflix again
+    await p.getByRole('button', { name: 'Cancel' }).first().click();
+    await p.getByRole('button', { name: 'Yes, show me how' }).click();
+    await passAd(p);
+    await p.getByRole('button', { name: 'I cancelled it' }).click();
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('#f-file').setInputFiles([csv('b.csv', 'Date,Description,Amount\n2026-02-14,NETFLIX,-18.90\n')]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').nth(2).waitFor();
+    expect(await p.locator('.row').first().innerText()).toContain('Cancelled');
+    expect(await p.locator('.row').count()).toBe(3);
+    await p.clock.runFor(1000);
+    await expect.poll(() => m.puts.at(-1)?.subs.map((s) => s.name)).toEqual(['Netflix', 'Equinox', 'Gym Lausanne']);
     await p.context().close();
   });
 });

@@ -120,7 +120,10 @@ const merchantKey = (d: string) => d.toLowerCase().replace(/[0-9]+/g, ' ').repla
  * with transactions is used. Fails closed: if no such table is found, nothing is sent. Heuristic, not a guarantee: a monthly
  * payment to a named person (rent) would still leave in its description.
  */
-export function minimizeCsv(csv: string): string {
+/** One statement reduced to its spending rows: [date, scrubbed description, amount as written], plus how the file names and separates them. */
+interface Spending { sep: string; header: [string, string, string]; rows: [string, string, string][] }
+
+function spendingRows(csv: string): Spending {
   const lines = csv.replace(/\r/g, '').split('\n');
   const sepOf = (l: string) => [';', '\t', ','].map((c) => [c, l.split(c).length] as const).sort((x, y) => y[1] - x[1])[0]![0];
   const blank = (f: string[]) => f.every((c) => !c.trim());
@@ -165,13 +168,50 @@ export function minimizeCsv(csv: string): string {
     const d = iDebit >= 0 ? parseAmount(f[iDebit] ?? '') : NaN;   // separate debit/credit columns: spending = a debit entry
     return Number.isFinite(d) && d !== 0;
   });
+  const outAmount = amountCols[0]!;
+  return {
+    sep: table.sep, header: [names[iDate] ?? 'Date', names[iText] ?? 'Description', names[outAmount] ?? 'Amount'],
+    rows: spending.map((f) => [f[iDate] ?? '', scrubDescription(f[iText]!), f[outAmount] ?? '']),
+  };
+}
+
+/** Keeps only merchants that appear at least twice (a subscription repeats; a one-off payment does not). */
+function recurring(rows: [string, string, string][]): [string, string, string][] {
   const seen = new Map<string, number>();
-  for (const f of spending) { const k = merchantKey(scrubDescription(f[iText]!)); seen.set(k, (seen.get(k) ?? 0) + 1); }
-  const kept = spending.filter((f) => { const k = merchantKey(scrubDescription(f[iText]!)); return k !== '' && (seen.get(k) ?? 0) >= 2; });
-  const outAmount = amountCols[0]!, sep = table.sep;
-  const out = [[names[iDate], names[iText], names[outAmount]].map((v) => quote(v ?? '')).join(sep)];
-  for (const f of kept) out.push([f[iDate] ?? '', scrubDescription(f[iText]!), f[outAmount] ?? ''].map(quote).join(sep));
-  return out.join('\n');
+  for (const r of rows) { const k = merchantKey(r[1]); seen.set(k, (seen.get(k) ?? 0) + 1); }
+  return rows.filter((r) => { const k = merchantKey(r[1]); return k !== '' && (seen.get(k) ?? 0) >= 2; });
+}
+
+export function minimizeCsv(csv: string): string {
+  const s = spendingRows(csv);
+  return [s.header.map(quote).join(s.sep), ...recurring(s.rows).map((r) => r.map(quote).join(s.sep))].join('\n');
+}
+
+export const MAX_STATEMENTS = 5;
+/**
+ * Several statements at once (other months, other accounts, other banks). Each file is stripped on its own, then the rows are merged
+ * BEFORE the "repeats at least twice" test, so a charge that appears once in each of two files still counts as recurring.
+ * A transaction present in two overlapping exports is counted once: per identical row we keep the largest count seen in any one file.
+ * An unreadable file fails the whole request with its position ("File 2: ..."), so nothing is silently skipped.
+ */
+export function minimizeStatements(csvs: string[]): string {
+  if (csvs.length === 1) return minimizeCsv(csvs[0]!);
+  const merged = new Map<string, { row: [string, string, string]; n: number }>();
+  csvs.forEach((csv, i) => {
+    let s: Spending;
+    try { s = spendingRows(csv); } catch (e) { throw new Error(`File ${i + 1}: ${e instanceof Error ? e.message : 'could not be read.'}`); }
+    const inFile = new Map<string, { row: [string, string, string]; n: number }>();
+    for (const r of s.rows) {
+      const amount = parseAmount(r[2]);
+      const key = `${r[0].trim()}|${r[1]}|${Number.isFinite(amount) ? amount : r[2].trim()}`;
+      const have = inFile.get(key);
+      if (have) have.n++; else inFile.set(key, { row: r, n: 1 });
+    }
+    for (const [key, v] of inFile) { const have = merged.get(key); if (!have || v.n > have.n) merged.set(key, v); }
+  });
+  const all: [string, string, string][] = [];
+  for (const { row, n } of merged.values()) for (let k = 0; k < n; k++) all.push(row);
+  return ['Date,Description,Amount', ...recurring(all).map((r) => r.map(quote).join(','))].join('\n');
 }
 
 const SCHEMA = {

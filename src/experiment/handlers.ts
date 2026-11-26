@@ -109,9 +109,9 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
   const res = await handleAudit(request, { ...d.env, ACCESS_CODE: undefined } as never, call);
   if (res.ok) {
     try {
-      const out = await res.clone().json() as { subs?: unknown[]; stats?: { seconds?: number } };
+      const out = await res.clone().json() as { subs?: unknown[]; stats?: { seconds?: number; files?: number } };
       const user = await d.store.getUser(who.uid);
-      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0 } });
+      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1 } });
     } catch { /* the answer still goes back to the user */ }
   }
   return res;

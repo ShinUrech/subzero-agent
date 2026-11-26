@@ -75,6 +75,27 @@ describe('POST /api/audit (hosted)', () => {
     expect(called).toBe(0);
   });
 
+  it('reads several statements together, with limits on count and size', async () => {
+    const jan = 'Date,Description,Amount\n2026-01-14,NETFLIX.COM,-18.90\n2026-01-27,COOP,-12\n2026-01-28,COOP,-9\n';
+    const feb = 'Date,Description,Amount\n2026-02-14,NETFLIX.COM,-18.90\n2026-02-27,COOP,-7\n2026-02-28,COOP,-5\n';
+    const seen: string[] = [];
+    const res = await handleAudit(req({ csvs: [jan, feb] }), {}, model([{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-02-14' }], seen));
+    expect(res.status).toBe(200);
+    expect(seen[0]).toContain('2 bank statements');
+    expect(seen[0]).toContain('2026-01-14,NETFLIX.COM,-18.90'); expect(seen[0]).toContain('2026-02-14,NETFLIX.COM,-18.90');
+    expect((await res.json() as { stats: { files: number } }).stats.files).toBe(2);
+    let called = 0; const spy: ModelCall = async () => { called++; return { text: reply([]), costUsd: 0 }; };
+    expect((await handleAudit(req({ csvs: Array.from({ length: 6 }, () => jan) }), {}, spy)).status).toBe(413);          // too many
+    const big = await handleAudit(req({ csvs: [jan, 'x'.repeat(1_000_001)] }), {}, spy);
+    expect(big.status).toBe(413); expect(await big.json()).toMatchObject({ file: 2 });                                    // one file too large
+    const bad = await handleAudit(req({ csvs: [jan, 'a,b,c\n1,2,3\n'] }), {}, spy);
+    expect(bad.status).toBe(400); expect(await bad.json()).toMatchObject({ file: 2 });                                    // one file unreadable: nothing sent
+    expect((await handleAudit(req({ csvs: Array.from({ length: 4 }, () => 'x'.repeat(900_000)) }), {}, spy)).status).toBe(413);   // each fits, together too large
+    expect((await handleAudit(req({ csvs: [jan, 42] }), {}, spy)).status).toBe(400);
+    expect((await handleAudit(req({ csvs: [] }), {}, spy)).status).toBe(400);
+    expect(called).toBe(0);
+  });
+
   it('says so when no model is configured, and hides model errors', async () => {
     expect((await handleAudit(req({ csv: CSV }), {}, null)).status).toBe(503);
     const boom: ModelCall = async () => { throw new Error('secret upstream detail'); };

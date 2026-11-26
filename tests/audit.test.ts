@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { networkInterfaces, tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { apiRunner, auditStatement, minimizeCsv, parseAmount, parseAudit, scrubDescription, type AuditRunner } from '../src/audit.js';
+import { apiRunner, auditStatement, minimizeCsv, minimizeStatements, parseAmount, parseAudit, scrubDescription, type AuditRunner } from '../src/audit.js';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
 import type { Flow, Service } from '../src/types.js';
@@ -220,5 +220,36 @@ describe('public audit limits', () => {
     expect(capped.status).toBe(429);
     expect((await capped.json() as { error: string }).error).toMatch(/capacity/);
     perIp.close(); perDay.close();
+  });
+});
+
+describe('minimizeStatements (several files)', () => {
+  const jan = 'Date,Description,Amount\n2026-01-14,NETFLIX.COM,-18.90\n2026-01-20,ONE-OFF SHOP,-40.00\n2026-01-25,SALARY ACME,4200\n2026-01-27,COOP,-12\n2026-01-28,COOP,-9\n';
+  const feb = 'Date,Description,Amount\n2026-02-14,NETFLIX.COM,-18.90\n2026-02-21,OTHER SHOP,-15.00\n2026-02-25,SALARY ACME,4200\n2026-02-27,COOP,-7\n2026-02-28,COOP,-5\n';
+  it('finds a charge that appears once in each file, which no single file would show as recurring', () => {
+    expect(minimizeCsv(jan)).not.toContain('NETFLIX');          // once in January alone: dropped
+    const out = minimizeStatements([jan, feb]).split('\n');
+    expect(out[0]).toBe('Date,Description,Amount');
+    expect(out.filter((l) => l.includes('NETFLIX.COM'))).toEqual(['2026-01-14,NETFLIX.COM,-18.90', '2026-02-14,NETFLIX.COM,-18.90']);
+    expect(out.join()).not.toMatch(/ONE-OFF|OTHER SHOP|SALARY/);   // one-offs and income still leave
+  });
+  it('counts a transaction once when two exports overlap, but keeps real repeats inside one file', () => {
+    const a = 'Date,Description,Amount\n2026-03-01,GYM,-59\n2026-03-05,COFFEE,-4.50\n2026-03-05,COFFEE,-4.50\n2026-03-09,COOP,-3\n2026-03-10,COOP,-4\n';
+    const b = 'Date,Description,Amount\n2026-03-01,GYM,-59\n2026-04-01,GYM,-59\n2026-03-05,COFFEE,-4.50\n2026-04-09,COOP,-3\n2026-04-10,COOP,-4\n';
+    const out = minimizeStatements([a, b]).split('\n').slice(1);
+    expect(out.filter((l) => l.startsWith('2026-03-01,GYM'))).toHaveLength(1);       // the overlap is not doubled
+    expect(out.filter((l) => l.includes('GYM'))).toHaveLength(2);
+    expect(out.filter((l) => l.includes('COFFEE'))).toHaveLength(2);                 // two coffees on one day stay two
+  });
+  it('merges files from different banks: other separators, headers, languages and amount formats', () => {
+    const ch = 'Buchungsdatum;Text;Betrag\n03.09.2026;Spotify AB;-12.95\n05.09.2026;MIGROS;-8\n06.09.2026;MIGROS;-9\n';
+    const fr = 'Date,Description,"Argent entrant/sortant",Solde\n"3 oct. 2026",Spotify AB,"-12,95 CHF","80,00 CHF"\n"4 oct. 2026",Migros,"-6,00 CHF","74,00 CHF"\n"5 oct. 2026",Migros,"-2,00 CHF","72,00 CHF"\n';
+    const out = minimizeStatements([ch, fr]);
+    expect(out.split('\n').filter((l) => /spotify/i.test(l))).toEqual(['03.09.2026,Spotify AB,-12.95', '3 oct. 2026,Spotify AB,"-12,95 CHF"']);
+    expect(out).not.toMatch(/Solde|80,00|74,00/);
+  });
+  it('names the unreadable file by position and sends nothing, and one file behaves exactly as before', () => {
+    expect(() => minimizeStatements([jan, 'a,b,c\n1,2,3\n'])).toThrow(/^File 2: .*Nothing was sent/);
+    expect(minimizeStatements([jan])).toBe(minimizeCsv(jan));
   });
 });

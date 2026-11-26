@@ -9,7 +9,7 @@
 
   // ---- state ----
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = null, pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false;
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false;
   const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
   const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
@@ -47,7 +47,7 @@
     if (!me) { a.replaceChildren(); return; }
     a.replaceChildren(...[me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : null, h('span', { class: 'who' }, me.email), h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')].filter(Boolean));
   }
-  function logout() { track('logout'); SZAuth.signOut(); me = null; subs = []; picked = null; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  function logout() { track('logout'); SZAuth.signOut(); me = null; subs = []; picked = []; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
 
   // ---- account ----
   async function startSession(contactOk) {
@@ -160,12 +160,19 @@
   }
 
   // ---- uploading ----
-  function pick(f) {
+  // Several statements can be added (other months, accounts or banks): up to 5 files, 1 MB each, 3 MB together.
+  const MAX_FILES = 5, MAX_FILE = 1_000_000, MAX_TOTAL = 3_000_000;
+  async function pick(list) {
     auditErr = '';
-    if (!f) return;
-    if (!/\.csv$/i.test(f.name) && !/^(text\/csv|application\/vnd\.ms-excel)$/.test(f.type)) { auditErr = 'That is not a CSV file.'; return render(); }
-    if (f.size > 1_000_000) { auditErr = 'That file is too large (1 MB max). Remove columns or older months and try again.'; return render(); }
-    f.text().then((text) => { picked = { name: f.name, size: f.size, text }; render(); });
+    for (const f of Array.from(list || [])) {
+      if (!/\.csv$/i.test(f.name) && !/^(text\/csv|application\/vnd\.ms-excel)$/.test(f.type)) { auditErr = f.name + ' is not a CSV file.'; continue; }
+      if (f.size > MAX_FILE) { auditErr = f.name + ' is too large (1 MB max). Remove columns or older months and try again.'; continue; }
+      if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
+      if (picked.length >= MAX_FILES) { auditErr = 'You can add up to ' + MAX_FILES + ' files.'; break; }
+      if (picked.reduce((n, p) => n + p.size, 0) + f.size > MAX_TOTAL) { auditErr = 'Those files are too large together (3 MB at most).'; break; }
+      picked.push({ name: f.name, size: f.size, text: await f.text() });
+    }
+    render();
   }
 
   function render() {
@@ -180,25 +187,27 @@
     }
     if (stage === 'empty') {
       $('total').textContent = 'Find out what you pay for every month.';
-      const input = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, id: 'f-file', onchange: (e) => pick(e.target.files[0]) });
-      const zone = h('div', { class: 'drop' + (picked ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Upload your bank statement as a CSV file',
+      const input = h('input', { type: 'file', accept: '.csv,text/csv', multiple: '', hidden: true, id: 'f-file', onchange: (e) => pick(e.target.files) });
+      const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Upload one or more bank statements as CSV files',
         onclick: () => input.click(),
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
         ondragleave: () => zone.classList.remove('over'),
-        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); pick(e.dataTransfer.files[0]); } },
-        picked
-          ? [h('b', {}, picked.name), h('small', {}, (picked.size / 1024).toFixed(1) + ' KB · click to choose another file')]
-          : [h('b', {}, 'Drop your CSV here'), h('small', {}, 'or click to choose a file · .csv, 1 MB max')]);
+        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); pick(e.dataTransfer.files); } },
+        picked.length
+          ? [h('b', {}, picked.length === 1 ? '1 statement added' : picked.length + ' statements added'), h('small', {}, 'click or drop to add more · up to ' + MAX_FILES + ' files')]
+          : [h('b', {}, 'Drop your CSV files here'), h('small', {}, 'or click to choose · one or several statements, 1 MB each')]);
+      const fileList = picked.length ? h('ul', { class: 'files' }, picked.map((f) => h('li', {}, h('span', { class: 'fname' }, f.name), h('small', {}, (f.size / 1024).toFixed(1) + ' KB'), h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + f.name, onclick: (e) => { e.preventDefault(); picked = picked.filter((x) => x !== f); auditErr = ''; render(); } }, 'Remove')))) : false;
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
-        h('p', {}, 'Upload a CSV from your bank and Subzero finds every recurring charge, or enter your subscriptions by hand. Only the date, description and amount of repeating spending are sent to an AI model, and the file is not kept.'),
-        zone, input,
+        h('p', {}, 'Upload one or more CSV statements from your bank and Subzero finds every recurring charge, or enter your subscriptions by hand. Only the date, description and amount of repeating spending are sent to an AI model, and the files are not kept.'),
+        zone, input, fileList,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
-          h('button', { disabled: !picked, onclick: () => readStatement(picked.text) }, 'Find my subscriptions'),
+          h('button', { disabled: !picked.length, onclick: () => readStatement(picked.map((f) => f.text)) }, 'Find my subscriptions'),
           h('button', { class: 'ghost', onclick: openAnonymise }, 'Anonymise the data'),
           h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
-        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then(readStatement); } }, 'Use a sample statement'))));
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then((t) => readStatement([t])); } }, 'Use a sample statement'),
+          subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
     const active = subs.filter((s) => !s.cancelled);
@@ -209,23 +218,32 @@
       h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
       h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
     ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
-    h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription')));
+    h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
     $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : '';
   }
 
-  async function readStatement(csv) {
+  async function readStatement(csvs) {
     auditErr = ''; stage = 'reading'; render();
     const adDone = playAd('statement');   // the ad plays while the statement is read
-    const res = api('/api/audit', 'POST', { csv });
+    const res = api('/api/audit', 'POST', { csvs });
     await adDone;
     const r = await res;
     if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
-    if (!r.ok) { stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.'; return render(); }
+    if (!r.ok) {
+      stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.';
+      const bad = r.data.file && picked[r.data.file - 1];   // say which file by its name, not its position
+      if (bad) auditErr = auditErr.replace(/^File \d+( is|:)/, (m, w) => bad.name + (w === ' is' ? ' is' : ':'));
+      return render();
+    }
     const d = r.data;
     if (!d.subs || !d.subs.length) { stage = 'empty'; auditErr = 'No recurring charges found in that file.'; return render(); }
-    subs = d.subs.map((s) => ({ ...s, id: 'r' + Math.random() })); currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list';
+    // Merge into what is already there: rows added by hand or found earlier stay, and a row marked cancelled stays cancelled.
+    const fresh = d.subs.map((s) => ({ ...s, id: 'r' + Math.random() }));
+    const key = (s) => s.name.trim().toLowerCase(), names = new Set(fresh.map(key));
+    subs = [...fresh.map((s) => { const old = subs.find((o) => key(o) === key(s)); return old && old.cancelled ? { ...s, cancelled: true } : s; }), ...subs.filter((o) => !names.has(key(o)))];
+    currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
   }
 
@@ -259,7 +277,7 @@
   }
 
   // ---- manual entry ----
-  function startManual() { auditErr = ''; subs = []; seconds = null; stage = 'list'; render(); foot(); openAdd(); }
+  function startManual() { auditErr = ''; stage = 'list'; render(); foot(); openAdd(); }
   function openAdd() {
     let cycle = 'month';
     const name = h('input', { type: 'text', id: 'm-name', maxlength: '60', placeholder: 'e.g. Netflix', autocomplete: 'off', 'aria-label': 'Subscription name' });

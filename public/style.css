@@ -93,3 +93,6 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .fs { border:0; padding:0; margin:12px 0 0; } .fs legend { font-weight:600; font-size:15px; color:var(--ink); padding:0; margin-bottom:6px; }
 .radio { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--line); border-radius:12px; padding:8px 12px; font-size:15px; color:var(--ink2); cursor:pointer; }
 @media (max-width:560px) { .acct .who { display:none; } }
+.files { list-style:none; padding:0; margin:12px auto 0; max-width:440px; text-align:left; }
+.files li { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:1px solid var(--line); font-size:15px; }
+.files li:first-child { border-top:0; } .files .fname { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); } .files small { color:var(--ink3); }
