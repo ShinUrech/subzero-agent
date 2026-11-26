@@ -1,0 +1,279 @@
+[
+ {
+  "name": "Netflix",
+  "match": "netflix",
+  "how": "online",
+  "url": "https://www.netflix.com/cancelplan"
+ },
+ {
+  "name": "Spotify",
+  "match": "spotify",
+  "how": "online",
+  "url": "https://www.spotify.com/account/overview/"
+ },
+ {
+  "name": "YouTube Premium",
+  "match": "youtube\\s*premium|youtube music",
+  "how": "online",
+  "url": "https://www.youtube.com/paid_memberships"
+ },
+ {
+  "name": "YouTube TV",
+  "match": "youtube\\s*tv",
+  "how": "online",
+  "url": "https://tv.youtube.com/settings"
+ },
+ {
+  "name": "Hulu",
+  "match": "hulu",
+  "how": "online",
+  "url": "https://www.hulu.com/account"
+ },
+ {
+  "name": "Disney+",
+  "match": "disney",
+  "how": "online",
+  "url": "https://www.disneyplus.com/commerce/subscription"
+ },
+ {
+  "name": "HBO Max",
+  "match": "hbo|\\bmax\\b",
+  "how": "online",
+  "hint": "Depends on where you are billed (directly, or through a partner or an app store)."
+ },
+ {
+  "name": "Apple subscriptions",
+  "match": "apple|icloud",
+  "how": "online",
+  "url": "https://apps.apple.com/account/subscriptions",
+  "hint": "Apple subscriptions are managed in your Apple ID settings."
+ },
+ {
+  "name": "Amazon Prime",
+  "match": "amazon.*prime|prime video|^prime",
+  "how": "online",
+  "url": "https://www.amazon.com/gp/primecentral",
+  "hint": "Expect several confirmation screens and retention offers."
+ },
+ {
+  "name": "Paramount+",
+  "match": "paramount",
+  "how": "online",
+  "url": "https://www.paramountplus.com/account"
+ },
+ {
+  "name": "Peacock",
+  "match": "peacock",
+  "how": "online",
+  "url": "https://www.peacocktv.com/account"
+ },
+ {
+  "name": "ChatGPT",
+  "match": "chatgpt|openai",
+  "how": "online",
+  "url": "https://chatgpt.com/#settings"
+ },
+ {
+  "name": "Claude",
+  "match": "claude|anthropic",
+  "how": "online",
+  "url": "https://claude.ai/settings"
+ },
+ {
+  "name": "Midjourney",
+  "match": "midjourney",
+  "how": "online",
+  "url": "https://www.midjourney.com/account"
+ },
+ {
+  "name": "GitHub",
+  "match": "github",
+  "how": "online",
+  "url": "https://github.com/settings/billing/licensing"
+ },
+ {
+  "name": "Replit",
+  "match": "replit",
+  "how": "online",
+  "url": "https://replit.com/account"
+ },
+ {
+  "name": "Cursor",
+  "match": "cursor",
+  "how": "online",
+  "url": "https://cursor.com/settings"
+ },
+ {
+  "name": "ElevenLabs",
+  "match": "elevenlabs",
+  "how": "online",
+  "url": "https://elevenlabs.io/app/subscription"
+ },
+ {
+  "name": "Railway",
+  "match": "railway",
+  "how": "online",
+  "url": "https://railway.com/account/billing",
+  "hint": "Check your usage first."
+ },
+ {
+  "name": "Vercel",
+  "match": "vercel",
+  "how": "online",
+  "url": "https://vercel.com/account",
+  "hint": "Personal and team plans are managed in different places."
+ },
+ {
+  "name": "Notion",
+  "match": "notion",
+  "how": "online",
+  "url": "https://www.notion.so/my-account"
+ },
+ {
+  "name": "Superhuman",
+  "match": "superhuman",
+  "how": "online",
+  "url": "https://mail.superhuman.com/"
+ },
+ {
+  "name": "Dropbox",
+  "match": "dropbox",
+  "how": "online",
+  "url": "https://www.dropbox.com/account/plan",
+  "hint": "Expect a retention offer."
+ },
+ {
+  "name": "1Password",
+  "match": "1password",
+  "how": "online",
+  "url": "https://my.1password.com",
+  "hint": "Check whether you are on a family or an individual plan."
+ },
+ {
+  "name": "Todoist",
+  "match": "todoist",
+  "how": "online",
+  "url": "https://app.todoist.com/app/settings/subscription"
+ },
+ {
+  "name": "Evernote",
+  "match": "evernote",
+  "how": "online",
+  "url": "https://www.evernote.com/client/web"
+ },
+ {
+  "name": "X Premium",
+  "match": "x premium|twitter",
+  "how": "online",
+  "url": "https://x.com/settings/monetization"
+ },
+ {
+  "name": "Discord Nitro",
+  "match": "discord",
+  "how": "online",
+  "url": "https://discord.com/settings/subscriptions"
+ },
+ {
+  "name": "LinkedIn Premium",
+  "match": "linkedin",
+  "how": "online",
+  "url": "https://www.linkedin.com/premium/cancel",
+  "hint": "Expect several retention screens."
+ },
+ {
+  "name": "Slack",
+  "match": "slack",
+  "how": "online",
+  "url": "https://slack.com/account/settings",
+  "hint": "Only a workspace admin can cancel."
+ },
+ {
+  "name": "Adobe",
+  "match": "adobe",
+  "how": "online",
+  "url": "https://account.adobe.com/plans",
+  "hint": "Annual plans can involve an early-termination fee or a chat with support."
+ },
+ {
+  "name": "The New York Times",
+  "match": "new york times|nytimes|\\bnyt\\b",
+  "how": "online",
+  "url": "https://www.nytimes.com/subscription",
+  "hint": "Some plans can only be cancelled by phone."
+ },
+ {
+  "name": "The Wall Street Journal",
+  "match": "wall street|\\bwsj\\b",
+  "how": "online",
+  "url": "https://www.wsj.com/account",
+  "hint": "Some plans can only be cancelled by phone."
+ },
+ {
+  "name": "The Washington Post",
+  "match": "washington post",
+  "how": "online"
+ },
+ {
+  "name": "The Athletic",
+  "match": "athletic",
+  "how": "online",
+  "url": "https://www.nytimes.com/athletic"
+ },
+ {
+  "name": "Substack",
+  "match": "substack",
+  "how": "online",
+  "url": "https://substack.com/account/settings",
+  "hint": "Each publication is cancelled separately."
+ },
+ {
+  "name": "ClassPass",
+  "match": "classpass",
+  "how": "online",
+  "url": "https://classpass.com/account",
+  "hint": "Unused credits can expire."
+ },
+ {
+  "name": "Peloton",
+  "match": "peloton",
+  "how": "online",
+  "url": "https://www.onepeloton.com/membership",
+  "hint": "App-only and equipment memberships are managed differently."
+ },
+ {
+  "name": "Equinox",
+  "match": "equinox",
+  "how": "in-person",
+  "hint": "Cancel in person or by certified mail, and check the notice period in your contract."
+ },
+ {
+  "name": "24 Hour Fitness",
+  "match": "24 hour",
+  "how": "phone",
+  "hint": "Cancel by phone and ask for written confirmation."
+ },
+ {
+  "name": "Planet Fitness",
+  "match": "planet fitness",
+  "how": "in-person",
+  "hint": "Cancel at your home club."
+ },
+ {
+  "name": "LA Fitness",
+  "match": "la fitness",
+  "how": "in-person",
+  "hint": "Cancel in person or by certified mail, and check the notice period in your contract."
+ },
+ {
+  "name": "Anytime Fitness",
+  "match": "anytime fitness",
+  "how": "varies",
+  "hint": "The way to cancel depends on the franchise: read your contract."
+ },
+ {
+  "name": "SiriusXM",
+  "match": "sirius",
+  "how": "phone",
+  "hint": "Cancel by phone and expect discount offers."
+ }
+]

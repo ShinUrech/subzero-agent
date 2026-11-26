@@ -1,0 +1,96 @@
+/**
+ * POST /api/audit for the hosted site (Vercel). Same idea as the local statement reader (src/audit.ts), without Claude Code or any file:
+ * strip the statement, ask a model, return the subscriptions. Cancels nothing.
+ * Backends (first configured wins): the Claude API (ANTHROPIC_API_KEY) or any OpenAI-compatible endpoint such as EPFL RCP AIaaS
+ * (AI_BASE_URL + AI_MODEL + AI_API_KEY). The request body is never logged.
+ */
+import { timingSafeEqual } from 'node:crypto';
+import { minimizeCsv, parseAudit, type FoundSub } from '../audit.js';
+import { usageCost } from '../pricing.js';
+import { lookupCancelPage } from './cancel-pages.js';
+
+export interface HostedEnv {
+  ANTHROPIC_API_KEY?: string | undefined; AUDIT_MODEL?: string | undefined;
+  AI_BASE_URL?: string | undefined; AI_API_KEY?: string | undefined; AI_MODEL?: string | undefined;
+  /** If set, every request must send it in the x-access-code header (the site is for a class, not the public). */
+  ACCESS_CODE?: string | undefined;
+}
+export type ModelCall = (system: string, user: string) => Promise<{ text: string; costUsd: number | null }>;
+
+const MAX_BODY = 1_200_000;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+export const SYSTEM = `You read a bank statement (CSV with a date, a description and an amount) and list the SUBSCRIPTIONS in it: the same service charged again and again, monthly or yearly, at about the same price (streaming, music, software, news, cloud storage, gyms, memberships, mobile plans).
+Do NOT list shops, supermarkets, restaurants, cafes, public transport, fuel, cash withdrawals, currency exchanges, transfers or one-off purchases, even when they appear many times.
+Use the well-known service name ("Netflix", not "NETFLIX.COM 800 123"). "amount" is the price of ONE charge as a positive number. "cycle" is "month" or "year". "lastCharge" is the date of the latest charge as YYYY-MM-DD, or null if unsure.
+Reply with ONLY one JSON object and nothing else, in this shape:
+{"currency":"CHF","subscriptions":[{"name":"Spotify","amount":12.95,"cycle":"month","lastCharge":"2026-10-09"}]}
+If there are no subscriptions, return an empty list.`;
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['currency', 'subscriptions'],
+  properties: { currency: { type: 'string' }, subscriptions: { type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['name', 'amount', 'cycle', 'lastCharge'],
+    properties: { name: { type: 'string' }, amount: { type: 'number' }, cycle: { type: 'string', enum: ['month', 'year'] }, lastCharge: { type: ['string', 'null'] } },
+  } } },
+};
+
+/** The model backends, by plain fetch (no SDK: smaller function, same on any host). */
+export function defaultCall(env: HostedEnv): ModelCall | null {
+  if (env.ANTHROPIC_API_KEY) {
+    const model = env.AUDIT_MODEL ?? 'claude-sonnet-5-5';
+    return async (system, user) => {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', signal: AbortSignal.timeout(55_000),
+        headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY!, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model, max_tokens: 4000, system, messages: [{ role: 'user', content: user }], output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } } }),
+      });
+      if (!r.ok) throw new Error(`model ${r.status}`);
+      const j = await r.json() as { content?: { type: string; text?: string }[]; usage?: { input_tokens: number; output_tokens: number }; stop_reason?: string };
+      if (j.stop_reason === 'refusal' || j.stop_reason === 'max_tokens') throw new Error(j.stop_reason);
+      return { text: (j.content ?? []).flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])).join(''), costUsd: j.usage ? usageCost(model, j.usage) : null };
+    };
+  }
+  if (env.AI_BASE_URL && env.AI_MODEL) {
+    return async (system, user) => {
+      const r = await fetch(`${env.AI_BASE_URL!.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST', signal: AbortSignal.timeout(55_000),
+        headers: { 'content-type': 'application/json', ...(env.AI_API_KEY ? { authorization: `Bearer ${env.AI_API_KEY}` } : {}) },
+        body: JSON.stringify({ model: env.AI_MODEL, temperature: 0, max_tokens: 3000, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+      });
+      if (!r.ok) throw new Error(`model ${r.status}`);
+      const j = await r.json() as { choices?: { message?: { content?: string } }[] };
+      return { text: j.choices?.[0]?.message?.content ?? '', costUsd: null };
+    };
+  }
+  return null;
+}
+
+const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+
+export async function handleAudit(request: Request, env: HostedEnv, call: ModelCall | null = defaultCall(env)): Promise<Response> {
+  if (env.ACCESS_CODE && !same(request.headers.get('x-access-code') ?? '', env.ACCESS_CODE)) return json({ error: 'Wrong or missing access code.' }, 401);
+  if (!call) return json({ error: 'Statement reading is not set up on this site.' }, 503);
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'That file is too large (1 MB max).' }, 413);
+  let csv = '';
+  try { const b = await request.json() as { csv?: unknown }; csv = typeof b.csv === 'string' ? b.csv : ''; } catch { return json({ error: 'Bad request.' }, 400); }
+  if (!csv || Buffer.byteLength(csv) > 1_000_000) return json({ error: csv ? 'That file is too large (1 MB max).' : 'No file received.' }, csv ? 413 : 400);
+
+  let minimal: string;
+  try { minimal = minimizeCsv(csv); } catch (e) { return json({ error: e instanceof Error ? e.message : 'Could not read that file.' }, 400); }
+  if (minimal.split('\n').length < 2) return json({ error: 'No recurring charges found in that file.' }, 422);
+
+  const t0 = Date.now();
+  try {
+    const { text, costUsd } = await call(SYSTEM, `Here is the bank statement (CSV):\n\n${minimal}`);
+    const parsed = parseAudit(JSON.stringify({ result: text, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
+    // Links come from our own data, never from the model.
+    const subs = parsed.subs.map((s: FoundSub) => {
+      const page = lookupCancelPage(s.name);
+      return { ...s, cancelUrl: page?.url ?? null, how: page?.how ?? null, hint: page?.hint ?? null, service: null };
+    });
+    return json({ currency: parsed.currency, subs, stats: { seconds: parsed.stats.seconds } });
+  } catch {
+    return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
+  }
+}

@@ -1,0 +1,19 @@
+# Never upload secrets, saved logins or local-only files when deploying from this folder
+.env
+.env.*
+sessions/
+scratch/
+recon/
+runs/
+data/
+web/
+tests/
+docs/
+samples/
+scripts/
+node_modules/
+*.sqlite
+*.sqlite3
+*.db
+*.enc
+Dockerfile
