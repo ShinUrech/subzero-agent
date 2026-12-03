@@ -174,6 +174,10 @@
     let s = ' ' + String(text || '') + ' ';
     const cut = (re, key) => { s = s.replace(re, () => { if (tally) tally[key] = (tally[key] || 0) + 1; return ' '; }); };
     for (const n of names || []) if (n.length >= 5) cut(new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '\\b', 'gi'), 'names');
+    // US direct debits (ACH) name the person the payment is for: Bank of America "INDN:JANE DOE", Chase "IND NAME:JANE DOE".
+    // That person need not be the account holder, so the field is cut whatever it holds (up to the next field).
+    cut(/\b(?:INDN|IND\s+NAME|RECEIVER\s+NAME|RECV\s+NAME)\s*:\s*.*?(?=\s+(?:CO\s+ID|CO\s+ENTRY|ORIG|SEC|TRN|TRACE|EED|DES|PPD|WEB|CCD|TEL|PMT\s+INFO)\b|\s+CO\b|\s*$)/gi, 'names');
+    cut(/\b(?:IND\s+ID|ORIG\s+ID|CO\s+ID|TRACE#?|TRN|EED|ID)\s*:\s*\S+/gi, 'refs');
     cut(/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi, 'ibans');
     cut(/\b(?:karten?|cards?|cartes?|kaart|carta)\s*(?:nr\.?|no\.?|number|nummer|n°)?\s*[:#]?\s*[\dXx*•.]{4,}[\d]*/gi, 'cards');
     cut(/\b\d{4}[ -]?(?:[Xx*•]{4}|\d{4})[ -]?(?:[Xx*•]{4}|\d{4})[ -]?\d{4}\b/g, 'cards');
@@ -187,6 +191,8 @@
     cut(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, 'refs');
     cut(/\b(?=[A-Z0-9]*\d[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}\b/gi, 'refs');
     cut(/\b\d{4,}\b/g, 'refs');
+    // Leftover ACH field labels and entry codes ("DES:", "CO", "PPD", "WEB") say nothing about the merchant.
+    s = s.replace(/\b(?:CO\s+ENTRY\s+DESCR|DES|SEC|PMT\s+INFO)\s*:\s*\S*|\bDESC\s+DATE\s*:\s*\d*/gi, ' ').replace(/\b(?:CO|PPD|WEB|CCD|TEL|PMT)\b(?=\s*$|\s+(?:PPD|WEB|CCD|TEL|CO)\b)/g, ' ').replace(/\b(?:PPD|WEB|CCD|TEL)\b/g, ' ').replace(/\bORIG\s+CO\s+NAME\s*:\s*/gi, ' ');
     s = s.replace(/\s*[,;:|#]\s*(?=[,;:|#]|\s*$)/g, ' ').replace(/^\s*[,;:|#/-]+/, '').replace(/[,;:|#/-]+\s*$/, '');
     return s.replace(/\s+/g, ' ').trim();
   }

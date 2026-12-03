@@ -177,6 +177,13 @@ describe('anonymizer: pieces', () => {
     expect(out).toBe('KAUF VOM NETFLIX.COM');
     expect(t).toMatchObject({ names: 1, ibans: 1, cards: 1, emails: 1, phones: 1 });
   });
+  it('cuts the person named in US direct debits (Bank of America INDN:, Chase IND NAME:) and the payment codes around it', () => {
+    const t: Record<string, number> = {};
+    expect(A.scrub('STATE FARM LIFE DES:L00SF6007 ID:XXXXXXXXXLU0720 INDN:JANE Q DOE 77MOR CO ID:9L00SF6007 PPD', [], t)).toBe('STATE FARM LIFE');
+    expect(A.scrub('DOMINION ENERGY DES:DRAFT ID:2210054339250 INDN:JANE Q DOE CO ID:9570248695 WEB', [], t)).toBe('DOMINION ENERGY');
+    expect(A.scrub('ORIG CO NAME:NETFLIX.COM ORIG ID:1234567890 DESC DATE:240801 CO ENTRY DESCR:SUBSCRIPT SEC:WEB TRACE#:021000021234567 EED:240801 IND ID:ABC123 IND NAME:JOHN SMITH TRN: 2141234567TC', [], t)).toBe('NETFLIX.COM');
+    expect(t.names).toBe(3);
+  });
   it('does not take groceries for a subscription when the price differs', () => {
     const csv = ['Date,Description,Amount', '2026-06-03,COOP BERN,-95.55', '2026-07-04,COOP BERN,-101.20', '2026-08-03,COOP BERN,-88.10', '2026-06-06,NETFLIX.COM,-15.90', '2026-07-06,NETFLIX.COM,-15.90'].join('\n');
     const labels = A.anonymise([{ text: csv }]).series.map((s) => s.label);

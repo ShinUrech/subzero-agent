@@ -18,13 +18,16 @@
       pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');
       pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
     }
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, verbosity: 0 }).promise;
+    // pdf.js 6: the loading task (not the document) is what gets destroyed to free memory and the worker's copy.
+    const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, verbosity: 0 });
     const items = [];
-    for (let p = 1; p <= Math.min(doc.numPages, 40); p++) {
-      const tc = await (await doc.getPage(p)).getTextContent();
-      for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p });
-    }
-    await doc.destroy();
+    try {
+      const doc = await task.promise;
+      for (let p = 1; p <= Math.min(doc.numPages, 40); p++) {
+        const tc = await (await doc.getPage(p)).getTextContent();
+        for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p });
+      }
+    } finally { task.destroy().catch(() => {}); }
     if (!items.length) throw new Error(file.name + ' has no text (it may be a scan). Export a CSV or a text PDF from your e-banking instead.');
     return SZAnon.groupPdfItems(items);
   }
