@@ -338,7 +338,7 @@
       h('h2', {}, 'Thank you!'),
       h('p', { class: 'lead' }, 'Your answers are saved. They help us decide what to fix next in Subzero.'),
       h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
-      h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the full Subzero app'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
+      h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the Subzero MVP'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
       h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link and quote this code: ' + s.id.slice(0, 8)));
   }
 

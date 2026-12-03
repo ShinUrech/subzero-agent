@@ -50,7 +50,7 @@
   function done() {
     return h('div', { class: 'stage center' }, h('h2', {}, 'Thank you!'), h('p', { class: 'lead' }, 'Your answers are saved.'), h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
       h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: back }, 'Back'),
-        s.data.tried_before === 'no' ? h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Now try the 10-minute test') : h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Open the Subzero app')),
+        s.data.tried_before === 'no' ? h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Now try the 10-minute test') : h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Open the Subzero MVP')),
       h('p', { class: 'note' }, 'Want your answers deleted? Quote this code to the person who sent you the link: ' + s.id.slice(0, 8)));
   }
   (async () => {
