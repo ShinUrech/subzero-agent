@@ -656,7 +656,9 @@
       else if (cycle === '2 months') { amount = Math.round(amount / 2 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'quarter') { amount = Math.round(amount / 3 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'half-year') { amount = Math.round(amount * 2 * 100) / 100; cycle = 'year'; }
-      const name = page ? page.name : titled(merchantKey(s.label) || s.label).slice(0, 40);
+      // Short words written in capitals on the statement stay capitals (NZZ, SBB, HBO); the rest gets normal case.
+      const caps = new Set((s.label.match(/\b[A-Z]{2,3}\b/g) || []).map((w) => w.toLowerCase()));
+      const name = page ? page.name : titled(merchantKey(s.label) || s.label).split(' ').map((w) => (caps.has(w.toLowerCase()) ? w.toUpperCase() : w)).join(' ').slice(0, 40);
       if (out.some((o) => o.name === name && o.cycle === cycle)) continue;
       out.push({ name, amount, cycle, lastCharge: s.last, known: !!page, seriesId: s.id, cancelUrl: page ? page.url || null : null, how: page ? page.how || null : null, hint: page ? page.hint || null : null });
     }

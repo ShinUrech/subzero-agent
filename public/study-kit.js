@@ -75,7 +75,10 @@
           h('b', {}, String(v)), q.type === 'likert' || (q.labels && q.labels.length === 5) ? h('small', {}, lab) : false);
       }));
       draw();
-      box.append(title, row, q.type === 'nps' || q.type === 'seq' ? h('div', { class: 'ends' }, h('span', {}, ends[0]), h('span', {}, ends[1])) : false);
+      box.append(title, row);
+      // End labels under the scale: always for 0-10 and 1-7; for the labelled 1-5 scales only on phones, where the per-button words are hidden.
+      const labelled = q.type === 'likert' || (q.labels && q.labels.length === 5);
+      box.append(h('div', { class: 'ends' + (labelled ? ' lk' : '') }, h('span', {}, labelled ? ends[0] : ends[0]), h('span', {}, labelled ? ends[ends.length - 1] : ends[1])));
     } else if (q.type === 'number') {
       const inp = h('input', { type: 'text', inputmode: 'decimal', maxlength: '7', placeholder: q.unit || '', 'aria-labelledby': 'qt-' + q.id, value: answers[q.id] != null ? String(answers[q.id]) : '' });
       const err = h('small', { class: 'qerr' });

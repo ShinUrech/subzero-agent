@@ -21,6 +21,7 @@ interface Anon {
 }
 let A: Anon;
 const pages = JSON.parse(readFileSync('public/cancel-pages.json', 'utf8'));
+// @ts-expect-error plain browser script, no types: it sets globalThis.SZAnon
 beforeAll(async () => { await import('../public/anonymizer.js'); A = (globalThis as unknown as { SZAnon: Anon }).SZAnon; });
 
 // ---- one person's six months (June to November 2026), the same in every bank layout ----

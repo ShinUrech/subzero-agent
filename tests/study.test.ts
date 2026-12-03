@@ -104,7 +104,7 @@ describe('study numbers', () => {
     const rows = Array.from({ length: 20 }, (_, i) => person(i, i < 12));
     const m = studyMetrics(rows);
     const dec = m.sections.find((s) => s.title.startsWith('Decisions'))!.rows;
-    const row = (p: string) => dec.find((r) => r[0].startsWith(p))!;
+    const row = (p: string) => dec.find((r) => (r[0] ?? '').startsWith(p))!;
     expect(row('H1')[1]).toMatch(/^60% \(12\/20/);
     expect(row('H1')[2]).toMatch(/^SUCCESS/);
     expect(row('H3 Detection precision')[1]).toBe('80% (48/60)');

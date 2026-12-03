@@ -195,7 +195,7 @@
     const err = h('div', { class: 'err', role: 'alert' });
     const draw = () => rows.replaceChildren(...subs.map((x) => h('li', { class: 'frow' },
       h('div', { class: 'fname' }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle + (x.lastCharge ? ' · last ' + new Date(x.lastCharge + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''))),
-      h('div', { class: 'verdict', role: 'radiogroup', 'aria-label': 'Is ' + x.name + ' right?' }, Object.entries(label).map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': marks[x.k] === k ? 'true' : 'false', class: 'chip sm ' + k + (marks[x.k] === k ? ' on' : ''), onclick: () => { marks[x.k] = k; draw(); } }, l))))));
+      h('div', { class: 'verdict', role: 'radiogroup', 'aria-label': 'Is ' + x.name + ' right?' }, Object.entries(label).map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': marks[x.k] === k ? 'true' : 'false', class: 'chip sm v-' + k + (marks[x.k] === k ? ' on' : ''), onclick: () => { marks[x.k] = k; draw(); } }, l))))));
     draw();
     const seq = { id: 't2_seq', type: 'seq', text: 'Overall, how easy or difficult was it to get this list?' };
     return h('div', { class: 'stage' }, progress(at('t2'), STEPS.length),
@@ -229,11 +229,15 @@
         h('p', { class: 'lead' }, 'Pick one you would like to get rid of (or just pretend). ', h('b', {}, 'This is a simulation: nothing will really be cancelled.')),
         h('div', { class: 'pick' }, pool.map((x) => h('button', { type: 'button', class: 'pickrow', onclick: () => { chosen = x; save(s, { t3_service: x.name }); render(); } }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle)))));
     }
+    // Which option is on the left is random per participant (and stored), so a preference for the first card can be seen.
+    if (s.data.t3_agent_first == null) save(s, { t3_agent_first: Math.random() < 0.5 });
+    const cards = [
+      h('button', { type: 'button', class: 'card2', onclick: () => agent() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '⚡'), h('b', {}, 'Cancel it for me'), h('small', {}, 'Subzero opens the cancel page, goes through the steps and asks you before the final click.')),
+      h('button', { type: 'button', class: 'card2', onclick: () => checklist() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '📝'), h('b', {}, 'Show me how'), h('small', {}, 'You get the link to the cancel page and a short checklist, and do it yourself.'))];
+    if (!s.data.t3_agent_first) cards.reverse();
     return h('div', { class: 'stage' }, progress(at('t3'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 3 of 3 · ' + chosen.name), h('h2', {}, 'How do you want to cancel ' + chosen.name + '?'),
-      h('div', { class: 'cards2' },
-        h('button', { type: 'button', class: 'card2', onclick: () => agent() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '⚡'), h('b', {}, 'Cancel it for me'), h('small', {}, 'Subzero opens the cancel page, goes through the steps and asks you before the final click.')),
-        h('button', { type: 'button', class: 'card2', onclick: () => checklist() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '📝'), h('b', {}, 'Show me how'), h('small', {}, 'You get the link to the cancel page and a short checklist, and do it yourself.'))),
+      h('div', { class: 'cards2' }, cards),
       h('p', { class: 'note' }, 'Simulation: nothing will really be cancelled.'),
       h('p', { class: 'alt' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); chosen = null; render(); } }, 'Pick another subscription')));
   }

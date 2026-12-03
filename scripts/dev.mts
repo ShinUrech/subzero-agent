@@ -34,7 +34,8 @@ createServer(async (req, res) => {
     let path = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
     if (path.includes('..')) { res.writeHead(400); res.end(); return; }
     if (!path) path = 'index.html';
-    let file = join(ROOT, path);
+    // Local only: /samples/demo-statement-ubs.csv etc., synthetic statements to try the anonymizer with.
+    let file = /^samples[/\\][\w.-]+\.(csv|pdf)$/.test(path) ? join(process.cwd(), path) : join(ROOT, path);
     if (!extname(file) && !(await stat(file).catch(() => null))?.isFile()) file += '.html';
     const data = await readFile(file).catch(() => null);
     if (!data) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }

@@ -54,6 +54,7 @@ const PILOT: Field[] = [
   f('t2_seq', 'num', '1-7 single ease question for task 2'),
   // task 3: cancel one
   f('t3_service', 'str', 'which subscription they chose to cancel', 60),
+  f('t3_agent_first', 'bool', 'the "cancel it for me" card was shown on the left (random 50/50)'),
   f('t3_method', 'str', 'agent (Subzero does it, asks before the last click) or checklist (link + steps)', 10),
   f('t3_approved', 'str', 'agent only: yes/no at the final-click question', 5),
   f('t3_completed', 'bool', 'reached the end of the cancellation (simulated)'),
