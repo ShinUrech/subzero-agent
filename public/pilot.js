@@ -1,15 +1,19 @@
 // The Subzero pilot test: three tasks on the real MVP flow, then the questionnaire. One link, no account, no code.
-// Task 1: add a bank statement (own or sample); it is anonymized ON THIS DEVICE and the participant sees what would leave it.
+// Task 1: add a bank statement (own or sample). The participant types their name first; the statement is then REDACTED ON THIS
+// DEVICE (redactor.js: name, address, IBAN, account/card numbers ... replaced by tags, everything else kept) and they see exactly
+// what would leave it.
 // Task 2: check the subscriptions Subzero found (ground truth for detection quality).
 // Task 3: cancel one (simulated): Subzero does it and asks before the final click, or a checklist.
-// Every step is saved to /api/study (Google Sheet). The statement and its rows are never saved or sent, except the
-// anonymized list to the AI model when AI naming is switched on (and the participant is told so).
+// Every step is saved to /api/study (Google Sheet). The statement is never saved; the redacted statement goes to the AI model only
+// when AI naming is switched on (and the participant is told so). Without it, subscriptions are found by rules on the device.
+// The typed name is never saved or sent: it only tells the redactor what to remove.
 (() => {
   const { h, save, questions, question, sectionPage, progress } = SZStudy;
   const $ = (id) => document.getElementById(id);
   const root = $('stage');
   const s = SZStudy.session('pilot');
   let cfg = { ai: false, store: true }, Q = null, pages = [];
+  let holderName = '';   // in memory only
   let result = null, excluded = [], subs = [], marks = {}, chosen = null, usedSample = false, detected = false, detecting = false;
   let detectedFor = '', missedAnswer = null, missedText = '', tick = 0;   // kept so that going back and forward again keeps what was done
   const tStart = {};
@@ -59,12 +63,12 @@
       h('h2', {}, 'Help us test Subzero'),
       h('p', { class: 'lead' }, 'Subzero finds the subscriptions in your bank statement and helps you cancel the ones you no longer want. We are a student team (EPFL CS-500) and want to see where it works and where it fails. About 10 minutes.'),
       h('ol', { class: 'plan' },
-        h('li', {}, h('b', {}, 'Add a bank statement.'), ' Your own if you are comfortable (it is cleaned on your device, you see what would leave it), or our sample.'),
+        h('li', {}, h('b', {}, 'Add a bank statement.'), ' Your own if you are comfortable (your name, address, IBAN and account numbers are removed on your device, and you see what would leave it), or our sample.'),
         h('li', {}, h('b', {}, 'Check the list'), ' of subscriptions Subzero finds.'),
         h('li', {}, h('b', {}, 'Cancel one.'), ' A simulation: nothing is really cancelled.'),
         h('li', {}, h('b', {}, 'Answer short questions'), ' (about 5 minutes, mostly clicks).')),
       h('div', { class: 'hintbox' }, h('b', {}, 'What we store: '), 'your answers, how long each step took, counts (rows read, rows that would be shared), and the names and prices of the subscriptions found. ',
-        h('b', {}, 'Never your statement'), ', your name, IBAN or any transaction. ' + (cfg.ai ? 'To name the subscriptions, the cleaned-up list of regular payments (date, name, amount) is sent to an AI model (Anthropic Claude) and not kept. ' : '') + 'Your e-mail only if you give it at the end.'),
+        h('b', {}, 'Never your statement'), ', your name, IBAN or any transaction. ' + (cfg.ai ? 'To name the subscriptions, your statement with your name, address, IBAN, account and card numbers removed is sent to an AI model (Anthropic Claude) and not kept; you see it before it is sent. ' : '') + 'Your e-mail only if you give it at the end.'),
       h('label', { class: 'check consent', for: 'consent' }, ok, h('span', {}, 'I agree to take part. I can stop at any time, and I can ask for my answers to be deleted.')),
       err,
       h('div', { class: 'btns' }, h('button', { onclick: () => { if (!ok.checked) { err.textContent = 'Please tick the box to start.'; return; } save(s, { source: 'pilot', variant: s.data.variant || (Math.random() < 0.5 ? 'review' : 'summary'), last_step: 'warmup' }); go('warmup'); } }, 'Start the test')),
@@ -95,30 +99,55 @@
     if (!tStart.t1) clock('t1');
     const bank = { id: 't1_bank', type: 'single', text: 'Which bank is it from? (optional)', options: [['ubs', 'UBS'], ['postfinance', 'PostFinance'], ['raiffeisen', 'Raiffeisen'], ['cantonal', 'ZKB / cantonal'], ['revolut', 'Revolut'], ['neobank_ch', 'Neon / Yuh / Zak'], ['wise', 'Wise'], ['foreign', 'Bank abroad'], ['other', 'Other']] };
     const err = h('div', { class: 'err', role: 'alert' });
-    const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,text/csv,application/pdf', multiple: '', hidden: true, onchange: (e) => { readOwn([...e.target.files]); e.target.value = ''; } });
-    const zone = h('div', { class: 'drop', tabindex: '0', role: 'button', 'aria-label': 'Choose your bank statement, CSV or PDF',
+    // Step 1: the name. A name has no shape the rules can check, so the person says it, and it is removed wherever it appears.
+    const nameIn = h('input', { type: 'text', id: 't1-name', class: 'qin', autocomplete: 'name', maxlength: '120', placeholder: 'e.g. Laura Meier', 'aria-describedby': 't1-name-hint' });
+    nameIn.value = holderName;
+    let waiting = null;   // files dropped before the name was typed
+    const typed = () => nameIn.value.split(/[,;]/).map((x) => x.trim()).filter((x) => /\p{L}.*\p{L}.*\p{L}/u.test(x)).flatMap((part) => {
+      const pair = part.split(/\s+(?:and|&|\+|und|et|e|y|en)\s+/i);   // "Joe and Jane Smith" -> Joe Smith, Jane Smith
+      if (pair.length !== 2) return [part];
+      const last = pair[1].trim().split(/\s+/);
+      return [pair[0].trim().split(/\s+/).length === 1 && last.length >= 2 ? pair[0].trim() + ' ' + last[last.length - 1] : pair[0].trim(), pair[1].trim()];
+    });
+    nameIn.addEventListener('input', () => { holderName = nameIn.value; nameIn.removeAttribute('aria-invalid'); });
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (waiting) readOwn(waiting); } });
+    nameIn.addEventListener('change', () => { if (waiting && typed().length) readOwn(waiting); });
+    const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,image/*', multiple: '', hidden: true, onchange: (e) => { readOwn([...e.target.files]); e.target.value = ''; } });
+    const zone = h('div', { class: 'drop', tabindex: '0', role: 'button', 'aria-label': 'Choose your bank statement: CSV, PDF or a photo',
       onclick: () => input.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
       ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); }, ondragleave: () => zone.classList.remove('over'),
       ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); readOwn([...e.dataTransfer.files]); } },
-      h('b', {}, 'Drop your statement here'), h('small', {}, 'CSV or PDF · 3 months or more · several files are fine'));
+      h('b', {}, 'Drop your statement here'), h('small', {}, 'CSV, PDF (also scanned) or a photo · 3 months or more · several files are fine'));
     async function readOwn(files) {
       if (!files.length) return;
       err.textContent = '';
-      const bad = files.map(SZPrivacy.check).find(Boolean);
+      const bad = files.map(SZPrivacy.checkAny).find(Boolean);
       if (bad) { err.textContent = bad; return; }
-      zone.replaceChildren(h('b', {}, 'Reading on this device…'), h('small', {}, 'nothing is sent'));
+      const names = typed();
+      if (!names.length) {
+        waiting = files;
+        err.textContent = 'First type your name (as on the account), then press Enter: your statement is ready and will be read then.';
+        nameIn.setAttribute('aria-invalid', 'true'); nameIn.focus();
+        return;
+      }
+      waiting = null;
+      zone.replaceChildren(h('b', {}, 'Reading on this device…'), h('small', { class: 'readstate' }, 'nothing is sent'));
+      const state = zone.querySelector('.readstate');
       s.data.t1_attempts = (s.data.t1_attempts || 0) + 1;
       try {
-        result = await SZPrivacy.read(files);
-        if (!result.series.length) throw new Error(SZPrivacy.emptyMessage(result, files.length));
-        usedSample = false;
-        save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_sample_reason: '', t1_kind: result.kinds, t1_files: files.length, t1_ms: result.ms, t1_rows_read: result.rowsRead, t1_series: result.series.length });
+        const st = await SZPrivacy.readStatements(files, names, (m) => { state.textContent = m.replace(/^OCR /, 'Text recognition: '); });
+        // without the AI, the rules on the device must find the payments; with it, the AI reads the redacted statement
+        if (!cfg.ai && !st.local) throw new Error(st.localError || 'Could not find the payments in this file.');
+        if (!cfg.ai && !st.local.series.length) throw new Error(SZPrivacy.emptyMessage(st.local, files.length));
+        result = st; usedSample = false;
+        save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_sample_reason: '', t1_kind: st.kinds.slice(0, 10), t1_files: files.length, t1_ms: st.ms, t1_rows_read: st.rowsRead,
+          t1_series: st.local ? st.local.series.length : null, t1_redacted: SZPrivacy.countsLine(st.counts), t1_holder_auto: st.holderAuto, t1_name_in_text: st.nameInText, t1_ocr: st.ocr });
         privacyScreen();
       } catch (e) {
-        const msg = String(e.message || 'Could not read the file.').replace(/^[^:]{1,80}\.(csv|pdf|txt): /i, '');
-        save(s, { t1_read_ok: false, t1_error: msg.slice(0, 160), t1_kind: files.some(SZPrivacy.isPdf) ? 'pdf' : 'csv' });
+        const msg = String(e.message || 'Could not read the file.').replace(/^[^:]{1,80}\.(csv|pdf|txt|png|jpe?g|webp): /i, '');
+        save(s, { t1_read_ok: false, t1_error: msg.slice(0, 160), t1_kind: files.some(SZPrivacy.isPdf) ? 'pdf' : files.every((f) => /^image\//.test(f.type)) ? 'image' : 'csv' });
         err.textContent = msg + ' You can try another file, or use the sample.';
-        zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV or PDF'));
+        zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV, PDF or a photo'));
       }
     }
     // The other option, side by side: the sample. Its reason is the data point we want (why not their own statement).
@@ -129,14 +158,16 @@
       reason = v; reasonChips.querySelectorAll('.chip').forEach((c) => { c.classList.toggle('on', c === e.currentTarget); c.setAttribute('aria-checked', c === e.currentTarget ? 'true' : 'false'); }); go2.disabled = false; hint.hidden = true;
     } }, l)));
     const go2 = h('button', { disabled: true, onclick: async () => {
-      const text = await fetch('/sample.csv').then((r) => r.text());
-      result = await SZPrivacy.readText('sample.csv', text); usedSample = true;
+      await loadSample();
       save(s, { t1_choice: s.data.t1_privacy === 'stopped' ? 'own' : 'sample', t1_sample_reason: reason || (s.data.t1_read_ok === false ? 'format' : 'other'), t1_rows_read: s.data.t1_choice === 'own' ? s.data.t1_rows_read : result.rowsRead });
       privacyScreen();
     } }, 'Use the sample');
     const own = h('section', { class: 'choice own', 'aria-labelledby': 'c-own' },
       h('h3', { id: 'c-own' }, 'Your own statement'),
       h('p', { class: 'sub' }, 'Read on this device; you see what would leave it before anything is sent.'),
+      h('label', { class: 'qt sm', for: 't1-name' }, '1. Your name, as on the account'), nameIn,
+      h('small', { class: 'note', id: 't1-name-hint' }, 'So it is removed everywhere it appears. It is not saved or sent. Joint account: both names, separated by a comma.'),
+      h('div', { class: 'qt sm', style: 'margin-top:12px' }, '2. Your statement'),
       zone, input, err,
       h('details', { class: 'tips' }, h('summary', {}, 'How do I export my statement?'),
         h('ul', {}, EXPORT_TIPS.map(([b, t]) => h('li', {}, h('b', {}, b + ': '), t))),
@@ -151,35 +182,38 @@
     return h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3'),
       h('h2', {}, 'Add a bank statement'),
-      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF; 3 to 12 months is best, several monthly statements at once are fine). Subzero reads it here, on your device, removes your personal data and shows you what would leave it. Nothing is sent before you agree. Or try Subzero with our sample.'),
+      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF, a scan or a photo works too; 3 to 12 months is best, several monthly statements at once are fine). Subzero reads it here, on your device, removes your name, address, IBAN, account and card numbers, and shows you what would leave it. Nothing is sent before you agree. Or try Subzero with our sample.'),
       h('div', { class: 'choose' }, own, h('div', { class: 'or', 'aria-hidden': 'true' }, h('span', {}, 'or')), sample),
       h('div', { class: 'btns' }, backBtn()));
   }
 
-  // The privacy screen. Variant A ("review"): summary + the list with tick boxes + the exact rows. Variant B ("summary"): the summary only.
-  // keep = true when coming back to it: the boxes the participant unticked stay unticked.
-  function privacyScreen(keep) {
-    if (!keep) excluded = [];
+  async function loadSample() {
+    const text = await fetch('/sample.csv').then((r) => r.text());
+    result = SZPrivacy.readSample('sample.csv', text); usedSample = true;
+  }
+  // The privacy screen: the redacted statement. Variant A ("review"): what was removed + "show exactly what will be sent" (the whole
+  // redacted text, tags highlighted). Variant B ("summary"): what was removed only. Nothing to untick: the whole statement goes,
+  // without the personal data.
+  function privacyScreen() {
+    excluded = [];
     let opened = false;
     const toUpload = backBtn(() => { backed(); root.replaceChildren(t1()); scrollTo({ top: 0, behavior: 'smooth' }); });   // same page, the upload part
     const variant = s.data.variant || 'review';
     const cont = h('button', { onclick: () => {
-      const sent = result.series.filter((x) => !excluded.includes(x.id)).reduce((n, x) => n + x.count, 0);
       const patch = { t1_seconds: secs('t1') };
-      if (!usedSample) Object.assign(patch, { t1_privacy: 'continued', t1_rows_sent: sent, t1_unticked: excluded.length, t1_opened_rows: opened });
+      if (!usedSample) Object.assign(patch, { t1_privacy: 'continued', t1_rows_sent: result.rowsRead, t1_opened_rows: opened });
       save(s, patch); go('t1q');
-    } }, usedSample ? 'Continue' : 'Continue with these payments');
+    } }, usedSample ? 'Continue' : 'Continue with this statement');
     const stop = usedSample ? false : h('button', { class: 'ghost', onclick: () => {
       save(s, { t1_privacy: 'stopped', t1_opened_rows: opened, t1_seconds: secs('t1') });
       root.replaceChildren(h('div', { class: 'stage' }, h('h2', {}, 'Nothing was sent'), h('p', { class: 'lead' }, 'Thank you, that is useful to know. You can still try the rest of Subzero with our sample statement.'),
-        h('div', { class: 'btns' }, backBtn(() => { backed(); privacyScreen(true); }), h('button', { onclick: async () => { const text = await fetch('/sample.csv').then((r) => r.text()); result = await SZPrivacy.readText('sample.csv', text); usedSample = true; s.data.t1_sample_reason = 'privacy'; privacyScreen(); } }, 'Continue with the sample'))));
+        h('div', { class: 'btns' }, backBtn(() => { backed(); privacyScreen(); }), h('button', { onclick: async () => { await loadSample(); s.data.t1_sample_reason = 'privacy'; privacyScreen(); } }, 'Continue with the sample'))));
     } }, 'Stop, I don\'t want to share this');
     root.replaceChildren(h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3' + (usedSample ? ' · sample statement' : '')),
       h('h2', {}, 'This is all that would leave your device'),
-      SZPrivacy.panel(result, { variant, excluded, onChange: (x) => { excluded = x; cont.disabled = excluded.length === result.series.length; }, onExpand: () => { opened = true; } }),
+      SZPrivacy.redactedPanel(result, { variant, sample: usedSample, typed: usedSample ? [] : [holderName], onExpand: () => { opened = true; } }),
       h('div', { class: 'btns' }, toUpload, cont, stop)));
-    cont.disabled = excluded.length === result.series.length;
   }
 
   function t1q() {
@@ -193,7 +227,7 @@
       h('div', { class: 'btns' }, backBtn(), h('button', { onclick: () => {
         save(s);
         // Name the subscriptions again only if the statement or the ticked payments changed; otherwise keep the marks already made.
-        const key = (usedSample ? 'sample:' : 'own:') + result.rowsRead + ':' + excluded.join(',');
+        const key = (usedSample ? 'sample:' : 'own:') + result.rowsRead + ':' + result.text.length;
         if (key !== detectedFor) { subs = []; marks = {}; detected = false; missedAnswer = null; missedText = ''; detectedFor = key; clock('t2'); }
         go('t2');
       } }, 'Next: task 2')));
@@ -201,15 +235,15 @@
 
   // ---------------------------------------------------------------- task 2: check the list
   async function detect() {
-    const csv = SZAnon.toCsv(result, excluded);
     if (cfg.ai) {
-      try {
-        const r = await fetch('/api/study', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'detect', id: s.id, csv }) });
+      try {   // the redacted statement, exactly as shown on the privacy screen
+        const r = await fetch('/api/study', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'detect', id: s.id, statement: result.text }) });
         const d = await r.json();
         if (r.ok && Array.isArray(d.subs)) return { engine: 'ai', subs: d.subs };
       } catch { /* fall back to the rules below */ }
     }
-    return { engine: 'local', subs: SZAnon.findSubscriptions(result, pages, excluded) };
+    // the rules on this device (nothing is sent)
+    return { engine: 'local', subs: result.local ? SZAnon.findSubscriptions(result.local, pages, []) : [] };
   }
   function t2() {
     const wrap = h('div', { class: 'stage' }, progress(at('t2'), STEPS.length), h('p', { class: 'kicker' }, 'Task 2 of 3'), h('h2', {}, 'Check what Subzero found'),

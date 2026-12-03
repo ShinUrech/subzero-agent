@@ -2,7 +2,10 @@
  * /api/study: the pilot test and the questionnaire, open to anyone with the link (no account, no code).
  *  GET                                  -> { ai, sheet }  what is switched on
  *  POST { action:'save', id, record }   -> stores one participant's answers so far (upsert by id; the browser saves after every step)
- *  POST { action:'detect', id, csv }    -> names the subscriptions in an ALREADY ANONYMIZED list with the AI model, if one is set up
+ *  POST { action:'detect', id, statement } -> names the subscriptions in a statement ALREADY REDACTED on the device (public/redactor.js:
+ *                                          the holder's name, address, IBAN, account/card numbers ... replaced by tags), with the AI
+ *                                          model if one is set up. The server runs the same redactor over it again before it goes on.
+ *  POST { action:'detect', id, csv }    -> the same for the older anonymized list (Date,Description,Amount,Currency)
  * Storage: a Google Sheet through an Apps Script web app (SHEETS_WEBHOOK_URL + SHEETS_SECRET), else a local JSONL file (development).
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
@@ -76,13 +79,30 @@ export function checkAnonymized(csv: unknown): string | null {
   return out.join('\n');
 }
 
+type Redactor = { redact(i: { text: string }): { text: string } };
+let redactor: Redactor | null = null;
+/**
+ * A statement redacted on the device: the redactor runs over it once more here (patterns with check digits, labels, the address
+ * block), in case the browser missed something or was bypassed. Too short, too long or not text: refused.
+ */
+export async function checkRedacted(statement: unknown): Promise<string | null> {
+  if (typeof statement !== 'string' || statement.trim().length < 20 || statement.length > 150_000) return null;
+  if (!redactor) {
+    // @ts-expect-error plain browser script without types: it sets globalThis.SZRedact
+    await import('../../public/redactor.js');
+    redactor = (globalThis as unknown as { SZRedact: Redactor }).SZRedact;
+  }
+  return redactor.redact({ text: statement.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ') }).text;
+}
+const STATEMENT_NOTE = 'Here is the bank statement. On the user\'s device the account holder\'s personal data was replaced by tags such as [NAME], [ADDRESS], [IBAN], [ACCOUNT NO], [CARD NO]; ignore the tags. Rows and columns are otherwise as the bank wrote them (PDF pages as lines, cells separated by " | ").';
+
 export async function handleStudy(request: Request, deps: StudyDeps): Promise<Response> {
   const now = (deps.now ?? (() => new Date()))();
   const lim = deps.limits ?? { savesPerIpHour: 400, detectsPerIpHour: 8, detectsPerDay: 400 };
   if (request.method === 'GET') return json({ ai: !!deps.call, sheet: deps.store?.kind === 'sheet', store: !!deps.store });
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
   if (Number(request.headers.get('content-length') ?? 0) > 80_000) return json({ error: 'Too large.' }, 413);
-  let body: { action?: unknown; id?: unknown; record?: unknown; csv?: unknown };
+  let body: { action?: unknown; id?: unknown; record?: unknown; csv?: unknown; statement?: unknown };
   try { body = await request.json() as typeof body; } catch { return json({ error: 'Bad request.' }, 400); }
   const id = typeof body.id === 'string' && /^[a-z0-9-]{8,40}$/.test(body.id) ? body.id : null;
   if (!id) return json({ error: 'Bad request.' }, 400);
@@ -99,12 +119,13 @@ export async function handleStudy(request: Request, deps: StudyDeps): Promise<Re
 
   if (body.action === 'detect') {
     if (!deps.call) return json({ error: 'AI naming is not set up.' }, 503);
-    const csv = checkAnonymized(body.csv);
-    if (!csv) return json({ error: 'Only the anonymized list is accepted.' }, 400);
+    const statement = body.statement != null ? await checkRedacted(body.statement) : null;
+    const csv = statement == null ? checkAnonymized(body.csv) : null;
+    if (!statement && !csv) return json({ error: body.statement != null ? 'The statement is empty or too long.' : 'Only the anonymized list is accepted.' }, 400);
     if (!allow('d:' + ip, lim.detectsPerIpHour, 3_600_000, now.getTime()) || !allow('d:all:' + now.toISOString().slice(0, 10), lim.detectsPerDay, 86_400_000, now.getTime())) return json({ error: 'Too many requests.' }, 429);
     const t0 = Date.now();
     try {
-      const { text, costUsd } = await deps.call(SYSTEM, `Here is the bank statement (CSV, already reduced to payments that repeat):\n\n${csv}`);
+      const { text, costUsd } = await deps.call(SYSTEM, statement ? `${STATEMENT_NOTE}\n\n${statement}` : `Here is the bank statement (CSV, already reduced to payments that repeat):\n\n${csv}`);
       const parsed = parseAudit(JSON.stringify({ result: text, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
       const subs = parsed.subs.map((s) => { const p = lookupCancelPage(s.name); return { name: s.name, amount: s.amount, cycle: s.cycle, lastCharge: s.lastCharge, known: !!p, cancelUrl: p?.url ?? null, how: p?.how ?? null, hint: p?.hint ?? null }; });
       return json({ engine: 'ai', currency: parsed.currency, subs, seconds: parsed.stats.seconds });

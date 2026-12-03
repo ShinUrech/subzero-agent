@@ -1,13 +1,14 @@
 # Statement redactor (on the device)
 
 `public/redactor.js` (rules), `public/redact-io.js` (reading files, OCR), test page `/redact-lab`, command line `npm run redact -- <file>`.
-Not wired into the app or the pilot yet: try it first.
+Wired into the pilot (`/pilot`, task 1, Dec 2026): name first, then the statement; the privacy screen shows the redacted text; the AI
+(when on) gets exactly that text, and `/api/study` runs the redactor over it once more before it goes on. Not in the app (`/preview`) yet.
 
 **The person's name is always asked first** (decided Dec 2026). A name has no shape or check digit, so the rules find the holder only
 from context (a label, the postal address under it); a statement that prints the name with neither would send it. The test page
 therefore takes the name before the file (a file dropped first waits for it; joint accounts: both names, comma-separated, or
-"Joe and Jane Smith"), and warns when the typed name does not occur in the text. **When this is wired into the pilot or the app,
-the upload step must ask for the name the same way, before the statement is read.**
+"Joe and Jane Smith"), and warns when the typed name does not occur in the text. The pilot does the same; **the app must too
+when the redactor goes there.**
 
 ## What it does
 Replaces the account holder's personal identifiers with tags and **keeps everything else exactly as it was**, so the AI reads the

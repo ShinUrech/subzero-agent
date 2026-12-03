@@ -98,7 +98,8 @@
     const source = items ? SZRedact.textFromItems(items, { yDown }) : text;
     const names = opts.names || [];
     const result = items ? SZRedact.redact({ items, yDown, names }) : SZRedact.redact({ text, kind: kind === 'CSV' ? 'csv' : undefined, names });
-    return { kind, source, result, ms: Math.round(performance.now() - t0) };
+    // items/text are returned too, for rules that run on this device only (never sent): the pilot's subscription finder without AI
+    return { kind, source, result, items, yDown, text, ms: Math.round(performance.now() - t0) };
   }
 
   window.SZRedactIO = { read, ocrImage, isPdf, isImage };

@@ -9,7 +9,8 @@
       "maxDuration": 60
     },
     "api/study.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "public/redactor.js"
     }
   },
   "headers": [
