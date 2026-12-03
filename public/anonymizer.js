@@ -495,6 +495,35 @@
   }
 
   // ---------------------------------------------------------------- what may leave: regular spending only
+  /**
+   * Services that are subscriptions whatever the rhythm: one charge from them is enough to keep it (a monthly bank statement has
+   * only one Netflix charge). The cancel-page list (public/cancel-pages.json) plus Swiss and European services, with strict patterns:
+   * "apple" alone would keep an Apple Store laptop, "railway" a train ticket, "claude" a transfer to someone called Claude.
+   * Matched on the lower-case description without accents.
+   */
+  const KNOWN_SERVICES = [
+    // video, music, audio books
+    'netflix', 'spotify', 'disney ?(\\+|plus)', 'disneyplus', 'hulu', 'hbo ?max', 'max\\.com', 'paramount ?(\\+|plus)', 'peacock', 'youtube ?(premium|music|tv)', 'google \\*?youtube',
+    'apple\\.com/bill', 'itunes', 'icloud', 'apple (one|music|tv\\+?)', 'amazon ?prime', 'amzn ?prime', 'prime ?video', 'audible', 'kindle unlimited', 'deezer', 'tidal', 'crunchyroll', 'dazn',
+    'sky (show|sport|ticket|deutschland|schweiz)', 'wow tv', 'canal ?\\+', 'zattoo', 'teleboy', 'blue ?(\\+|tv)', 'mubi', 'twitch', 'playstation (plus|network)', 'xbox (game ?pass|live)',
+    'nintendo switch online', 'ea play', 'storytel', 'bookbeat', 'blinkist', 'scribd', 'siriusxm', 'sirius xm',
+    // software, storage, AI
+    'google (one|storage)', 'microsoft ?\\*?365', 'office 365', 'onedrive', 'dropbox', '1password', 'bitwarden', 'lastpass', 'nordvpn', 'expressvpn', 'surfshark', 'proton(mail|vpn)?( ag)?',
+    'chatgpt', 'openai', 'claude\\.ai', 'anthropic', 'midjourney', 'github', 'replit', 'cursor\\.(sh|com)', 'anysphere', 'elevenlabs', 'railway\\.app', 'vercel', 'notion\\.so', 'notion labs',
+    'superhuman', 'todoist', 'evernote', 'x premium', 'twitter blue', 'discord ?\\*?nitro', 'linkedin ?(premium|\\*)', 'slack technologies', 'slack\\.com', 'adobe', 'canva', 'figma',
+    'grammarly', 'zoom\\.us', 'zoom video', 'duolingo', 'babbel', 'headspace', 'calm\\.com', 'strava', 'komoot', 'tinder', 'bumble', 'hinge', 'patreon',
+    // news
+    'new york times', 'nytimes', 'wall street journal', 'wsj', 'washington post', 'the athletic', 'substack', 'medium\\.com', 'the economist', 'financial times',
+    'nzz', 'tages-?anzeiger', 'tamedia', 'blick ?\\+', 'republik', 'le temps', 'spiegel ?\\+', 'zeit (online|abo)',
+    // fitness
+    'classpass', 'peloton', 'equinox', '24 hour fitness', 'planet fitness', 'la fitness', 'anytime fitness', 'basefit', 'activ fitness', 'update fitness', 'fitness ?park', 'kieser',
+    // phone, internet, TV
+    'swisscom', 'sunrise (communications|mobile|upc|gmbh|ag)', 'sunrise\\.ch', 'salt (mobile|ag)', 'salt\\.ch', 'wingo', 'yallo', 'm-?budget mobile', 'quickline',
+    'verizon', 'at ?& ?t', 't-?mobile', 'vodafone', 'xfinity', 'comcast',
+  ];
+  const KNOWN = new RegExp('(^|[^a-z0-9])(' + KNOWN_SERVICES.join('|') + ')(?![a-z0-9])');
+  const isKnownService = (text) => KNOWN.test(fold(text));
+
   const CYCLES = [['week', 5, 9], ['month', 26, 35], ['2 months', 55, 66], ['quarter', 84, 100], ['half-year', 170, 195], ['year', 350, 380]];
   const cycleOf = (gap) => (CYCLES.find(([, a, b]) => gap >= a && gap <= b) || [null])[0];
   /** Does a run of dates repeat at a steady rhythm? Missing one charge (a double gap) is allowed. */
@@ -566,7 +595,8 @@
     }
     const series = [];
     for (const [key, list] of byKey) {
-      if (list.length < 2) { removed.oneOff += list.length; continue; }
+      const known = list.some((t) => isKnownService(t.clean) || isKnownService(t.text));
+      if (list.length < 2 && !known) { removed.oneOff += list.length; continue; }
       for (const g of priceGroups(list)) {
         const byDate = [...g].sort((a, b) => (a.date < b.date ? -1 : 1));
         const dedup = byDate.filter((t, i) => !i || t.date !== byDate[i - 1].date || t.amount !== byDate[i - 1].amount);
@@ -576,6 +606,8 @@
         const steady = amts.every((a) => Math.abs(a - mid) <= mid * tol + 0.01);
         let cycle = dedup.length >= 2 && steady ? rhythm(dedup.map((t) => t.date)) : null;
         if (dedup.length === 2 && cycle && !/^(month|quarter|year)$/.test(cycle)) cycle = null;
+        // A known subscription service is kept without a rhythm: seen once (a one-month statement), or at an uneven rhythm.
+        if (!cycle && known) cycle = dedup.length === 1 ? 'once' : 'month';
         if (!cycle) { removed[g.length < 2 ? 'oneOff' : 'irregular'] += g.length; continue; }
         // The label shown and shared: the most common scrubbed description, scrubbed again with counting.
         const labels = new Map(); for (const t of dedup) labels.set(t.clean, (labels.get(t.clean) || 0) + 1);
@@ -584,7 +616,7 @@
         for (const t of dedup.slice(1)) scrub(t.text, read.names, tally);
         const amounts = dedup.map((t) => Math.abs(t.amount)).sort((a, b) => a - b);
         series.push({
-          id: 's' + series.length, key, label: label.slice(0, 60), cycle, count: dedup.length,
+          id: 's' + series.length, key, label: label.slice(0, 60), cycle, count: dedup.length, known,
           amount: Math.round(Math.abs(dedup[dedup.length - 1].amount) * 100) / 100,
           median: amounts[Math.floor(amounts.length / 2)],
           first: dedup[0].date, last: dedup[dedup.length - 1].date,
@@ -658,7 +690,8 @@
       const page = (pages || []).find((p) => { try { return new RegExp(p.match, 'i').test(s.label); } catch { return false; } });
       if (!page && NOT_SUB.test(fold(s.label))) continue;
       let amount = s.amount, cycle = s.cycle;
-      if (cycle === 'week') { amount = Math.round(amount * 52 / 12 * 100) / 100; cycle = 'month'; }
+      if (cycle === 'once') cycle = 'month';   // one charge from a known service: monthly is by far the most common
+      else if (cycle === 'week') { amount = Math.round(amount * 52 / 12 * 100) / 100; cycle = 'month'; }
       else if (cycle === '2 months') { amount = Math.round(amount / 2 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'quarter') { amount = Math.round(amount / 3 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'half-year') { amount = Math.round(amount * 2 * 100) / 100; cycle = 'year'; }

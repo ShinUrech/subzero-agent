@@ -110,7 +110,7 @@
       s.data.t1_attempts = (s.data.t1_attempts || 0) + 1;
       try {
         result = await SZPrivacy.read(files);
-        if (!result.series.length) throw new Error('No payments that repeat at a steady rhythm in ' + (files.length > 1 ? 'these files' : 'this file') + '. A longer period (3 months or more) usually helps.');
+        if (!result.series.length) throw new Error(SZPrivacy.emptyMessage(result, files.length));
         usedSample = false;
         save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_sample_reason: '', t1_kind: result.kinds, t1_files: files.length, t1_ms: result.ms, t1_rows_read: result.rowsRead, t1_series: result.series.length });
         privacyScreen();

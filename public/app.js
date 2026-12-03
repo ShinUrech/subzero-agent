@@ -249,7 +249,7 @@
     let r;
     try { r = sample ? await SZPrivacy.readText('sample.csv', sample) : await SZPrivacy.read(picked.map((p) => p.file)); }
     catch (e) { close(); auditErr = e.message || 'Could not read that file.'; return render(); }
-    if (!r.series.length) { close(); auditErr = 'No payments that repeat at a steady rhythm were found in ' + (picked.length > 1 ? 'these files' : 'this file') + '. Try a longer period (3 months or more), or enter your subscriptions by hand.'; return render(); }
+    if (!r.series.length) { close(); auditErr = SZPrivacy.emptyMessage(r, picked.length) + ' Or enter your subscriptions by hand.'; return render(); }
     let excluded = [], opened = false;
     const send = h('button', { onclick: () => {
       track('privacy_review', { rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });

@@ -48,11 +48,19 @@
     r.kinds = [...new Set(files.map((f) => (isPdf(f) ? 'pdf' : 'csv')))].join('+');
     return r;
   }
+  /** What to say when nothing was found. Most banks issue one statement a month, so say how to add more months. */
+  function emptyMessage(r, files) {
+    const days = r.period ? (Date.parse(r.period.to) - Date.parse(r.period.from)) / 864e5 : 0;
+    const these = files > 1 ? 'these statements' : 'this statement';
+    return days <= 45
+      ? 'No subscriptions found: ' + these + ' cover' + (files > 1 ? '' : 's') + ' about one month, and none of the payments comes from a subscription service we know. Add your other monthly statements as well (you can choose several files at once).'
+      : 'No subscriptions found in ' + these + ': no payment repeats at a steady rhythm or comes from a subscription service we know.';
+  }
   /** The sample statement, read the same way. */
   async function readText(name, text) { const r = SZAnon.anonymise([{ name, text }]); r.kinds = 'csv'; r.ms = 0; return r; }
 
   const money = (n, cur) => (cur || 'CHF') + ' ' + n.toFixed(2);
-  const every = { week: 'weekly', month: 'monthly', '2 months': 'every 2 months', quarter: 'quarterly', 'half-year': 'twice a year', year: 'yearly' };
+  const every = { week: 'weekly', month: 'monthly', '2 months': 'every 2 months', quarter: 'quarterly', 'half-year': 'twice a year', year: 'yearly', once: 'seen once, a known subscription service' };
   const month = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 
   /**
@@ -67,7 +75,7 @@
     const shareLine = h('p', { class: 'pv-share' });
     const pre = h('pre', { class: 'pv-rows' });
     const refresh = () => {
-      shareLine.replaceChildren(h('b', {}, String(sentRows())), ' of ' + r.rowsRead + ' rows will be shared: ', h('b', {}, String(kept().length)), kept().length === 1 ? ' payment that repeats' : ' payments that repeat', ' (date, name, amount).');
+      shareLine.replaceChildren(h('b', {}, String(sentRows())), ' of ' + r.rowsRead + ' rows will be shared: ', h('b', {}, String(kept().length)), kept().length === 1 ? ' regular or subscription payment' : ' regular or subscription payments', ' (date, name, amount).');
       pre.textContent = SZAnon.toCsv(r, [...excluded]);
       if (opts.onChange) opts.onChange([...excluded]);
     };
@@ -95,5 +103,5 @@
     return node;
   }
 
-  window.SZPrivacy = { check, read, readText, panel, isPdf };
+  window.SZPrivacy = { check, read, readText, panel, isPdf, emptyMessage };
 })();
