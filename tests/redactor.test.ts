@@ -130,3 +130,36 @@ describe('redactor: pieces', () => {
     expect(out).not.toMatch(/JIMMY|SUGGS|BENNY|MORGAN/);
   });
 });
+
+// Layouts of Swiss exports (BCV, PostFinance card/e-finance, UBS card and statement, Corner, Swisscard, camt.053, MT940), own values.
+describe('redactor: Swiss export layouts', () => {
+  const gone = (out: string, ...vals: string[]) => { for (const v of vals) expect(out).not.toContain(v); };
+  it('a company holder after "Account holder :", an IBAN after "Account No. :"', () => {
+    const r = R.redact({ text: 'Transactions list;;;;;\nAccount No. : ' + IBAN + ';;;;;\nAccount holder : Meier Consulting SA;;;;;\n;;;;;\nExecution date;Transactions;Debit;Credit;Value date;Balance\n30.09.2026;Paiement fournisseur;1\'350.00;;30.09.2026;', kind: 'csv' });
+    gone(r.text, 'Meier Consulting', '0076'); expect(r.holderFound).toBe(true); expect(r.text).toContain('Paiement fournisseur');
+  });
+  it('card exports in three languages: card owner, card account, masked card', () => {
+    for (const [own, acct] of [['Card owner:', 'Card account:'], ['Titulaire de la carte:', 'Compte de carte:'], ['Karteninhaber:', 'Kartenkonto:']]) {
+      const r = R.redact({ text: `${acct};5555 0000 1234 9876;;\nCard:;XXXX XXXX XXXX 9876 Visa;;\n${own};LAURA MEIER;;\n\nBooking date;Details;Debit\n31.10.2026;Einkauf Boutique;-45.90`, kind: 'csv' });
+      gone(r.text, 'LAURA', 'MEIER', '1234 9876', 'XXXX 9876'); expect(r.text).toContain('Einkauf Boutique');
+    }
+  });
+  it('holder and card columns ("Titulaire de compte/carte", "Numero di carta"), banking relationship, "Conto No."', () => {
+    gone(R.redact({ text: 'Numéro de compte;Numéro de carte;Titulaire de compte/carte;Date;Texte;Débit\nZZZZ;XXXX XXXX XXXX 0042;LAURA MEIER;13.11.2026;SHOP LUGANO;189.00', kind: 'csv' }).text, 'LAURA', '0042');
+    gone(R.redact({ text: 'Data,Descrizione,Numero di carta,Importo\n12.09.2026,SHOP LUGANO,3776 61**** *0254,20.85\n13.09.2026,SHOP,37766100000254,1.00', kind: 'csv' }).text, '0254');
+    gone(R.redact({ text: 'Valuation date;Banking relationship;Product;IBAN;Description;Debit\n07.07.26;0240 00254061;0240 00254061.01C;' + IBAN_PLAIN + ';Zahlung;1145.00', kind: 'csv' }).text, '00254061', IBAN_PLAIN);
+    gone(R.redact({ text: ';Conto No.;778899/01 CHF;;\n;;;;\n;Conto No.;Data;Descrizione;Importo\n;778899/01;31/12/2026;Pagamento;-40.00', kind: 'csv' }).text, '778899');
+  });
+  it('ISO 20022 camt.053: the owner name and address, and IBANs inside free text', () => {
+    const xml = `<Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>${IBAN_PLAIN}</IBAN></Id><Ownr><Nm>Laura Meier</Nm><PstlAdr><StrtNm>Bahnhofstrasse</StrtNm><BldgNb>1</BldgNb><PstCd>8001</PstCd><TwnNm>Zürich</TwnNm></PstlAdr></Ownr></Acct>
+<Ntry><Amt Ccy="CHF">15.90</Amt><AddtlNtryInf>SAMMELGUTSCHRIFT FÜR KONTO: ${IBAN_PLAIN} VERARBEITUNG VOM 23.11.2026</AddtlNtryInf></Ntry>
+<Ntry><AddtlNtryInf>ID-NR. DES ZAHLUNGSEMPFÄNGERS: 41100000000872849 NETFLIX</AddtlNtryInf><RltdPties><Dbtr><Nm>Laura Meier</Nm></Dbtr></RltdPties></Ntry></Stmt></BkToCstmrStmt></Document>`;
+    const r = R.redact({ text: xml });
+    gone(r.text, 'Laura', 'Meier', 'Bahnhofstrasse', '8001', IBAN_PLAIN);
+    expect(r.text).toContain('VERARBEITUNG VOM 23.11.2026'); expect(r.text).toContain('41100000000872849'); expect(r.text).toContain('15.90');
+  });
+  it('MT940: the account, and an IBAN cut by the line wrap', () => {
+    const mt = `:20:STMT1\n:25:${IBAN_PLAIN}\n:61:2006180618C4,50FMSC201\n:86:SAMMELGUTSCHRIFT FÜR KONTO: C\nH9300762011623852957 VERARBEITUNG\n:62F:C200618CHF216443,69`;
+    gone(R.redact({ text: mt }).text, '00762011623852957');
+  });
+});

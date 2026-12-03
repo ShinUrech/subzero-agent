@@ -23,13 +23,23 @@ come out as text lines, cells separated by ` | `, pages marked.
 Labels are matched in English, German, French, Italian, Dutch, Spanish, plus letter-spaced headings. No bank layout is coded anywhere.
 
 ## Formats
-CSV/TXT/TSV (UTF-8 or Windows-1252), PDF with text (pdf.js), PDF without text and photos (Tesseract OCR in the browser, English,
+CSV/TXT/TSV (UTF-8 or Windows-1252), ISO 20022 XML (camt.052/053/054: the `<Ownr>` name and address) and MT940, PDF with text (pdf.js), PDF without text and photos (Tesseract OCR in the browser, English,
 German, French and Italian models, ~7 MB, loaded only when needed). OCR of a 14-page statement took about 50 s in a background tab.
 Scanned PDFs usually store pages as fax (CCITT) or JBIG2 images: pdf.js decodes those with the WebAssembly modules in
 `public/vendor/pdfjs/wasm` (`wasmUrl`). Without them the page is drawn blank and OCR reads nothing (seen with an eCopy scan; fixed).
 A 2-page scanned statement took about 12 s.
 
 ## Tested on
+- **Swiss banks** (Dec 2026). No Swiss bank publishes a sample PDF statement, so the test used the real export layouts kept as test
+  fixtures by the open-source parser [kokonut-ch/SwissBankCsvParser](https://github.com/kokonut-ch/SwissBankCsvParser) (35 CSVs: UBS
+  account ×2 and card, PostFinance e-finance ×6 incl. Latin-1, card ×3 and legacy, Raiffeisen ×2, ZKB, BCV, BEKB, Banca Stato, Bank
+  Cler, Migros Bank card, Neon, Yuh, Corner, Cornèrcard ×3, Swisscard ×4, Viseca, EFG, TWINT ×2, Hypo Vorarlberg) and PostFinance's
+  official sample files (camt.053 V2009/V2019, camt.052, MT940 ×2; the ISO 20022 / SWIFT formats every Swiss bank delivers).
+  Every holder name, IBAN, account, banking-relationship and card number in them is tagged; 12 of the 40 carry none (ZKB, Neon,
+  Viseca, BEKB … print only transactions). The holder's postal address appears only in camt (`<Ownr><PstlAdr>`), and is tagged there.
+  Fixed on the way: company holders ("Account holder : Muster SA"), card owner / titulaire / titolare labels in 4 languages,
+  "Kartenkonto", "Banking relationship", "Conto No.", "Numero di carta", an IBAN followed by a word, an IBAN cut by an MT940 line
+  wrap, and a 17-digit creditor ID taken for a card (card numbers now also need a real brand prefix and length).
 - 13 synthetic CSV layouts (UBS, Raiffeisen, N26, Wise, Chase, header-less …), a plain-text statement, PDF and OCR word positions: `tests/redactor.test.ts`.
 - 8 public synthetic PDF statements (Singapore, US card, Netherlands, Hong Kong, French Canada, India ×3) and a real Bank of America
   statement (14 pages, text and forced OCR): holder names found in 7 of 9, every printed holder address, every account number;

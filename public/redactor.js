@@ -21,11 +21,11 @@
 
   // ------------------------------------------------------------------ labels (matched on folded text)
   const L = {
-    name: /^(?:name|full name|account ?holder(?: name)?|holder|name of (?:the )?account ?holder|customer name|client name|card ?holder(?: (?:full )?name)?|account name|owner|kontoinhaber(?:in)?|inhaber(?:in)?|karteninhaber(?:in)?|titulaire(?: du compte)?|nom|intestatario|titolare|rekeninghouder|naam|titular|ind ?name|indn)$/,
+    name: /^(?:name|full name|account ?holder(?: name)?|holder|name of (?:the )?account ?holder|customer name|client name|card ?holder(?: (?:full )?name)?|(?:account|card) ?owner|account name|owner|kontoinhaber(?:in)?|inhaber(?:in)?|karteninhaber(?:in)?|konto-?\/?karteninhaber(?:in)?|titulaire(?: d[ue] (?:la )?(?:compte|carte)| de compte\/carte)?|nom|intestatario(?: del conto)?|titolare(?: del conto| della carta| del conto\/della carta)?|rekeninghouder|naam|titular|ind ?name|indn|first ?name|last ?name|given name|surname|vorname|nachname|prenom|nom de famille|cognome|nome)$/,
     address: /^(?:address|home address|postal address|adresse|anschrift|wohnadresse|indirizzo|domicile|residence|adres|direccion)$/,
-    account: /^(?:account(?: ?number| ?no\.?| ?#| ?nr\.?)?|acct(?: ?no\.?| ?#)?|acc(?:ount)?\/plan number|account\/plan number|konto(?:nummer|-?nr\.?)?|compte|n[o°]? ?de compte|numero de compte|conto|numero (?:di )?conto|rekening(?:nummer)?|tegenrekening|numero de cuenta|cuenta|sort ?code|depot(?:nummer)?|portfolio(?: number)?|payee account number|account number of the payee)$/,
-    customer: /^(?:customer(?: ?number| ?no\.?| ?id| ?#)|client(?: ?number| ?no\.?| ?id)|kunden(?:nummer|-?nr\.?|nr)|kundennummer|numero (?:de )?client|n[o°]? ?client|codice cliente|klantnummer|member(?:ship)? ?(?:number|no\.?|id)|contract ?(?:number|no\.?)|vertrags(?:nummer|-?nr\.?)|policy ?(?:number|no\.?)|e-?banking (?:id|vertrag|contract)|vertrag)$/,
-    card: /^(?:card(?: ?number| ?no\.?| ?#)?|card ending(?: in)?|karte(?:nnummer|n-?nr\.?)?|kartennummer|numero de (?:la )?carte|carte|numero (?:della )?carta|carta|kaartnummer|card last four digits)$/,
+    account: /^(?:account(?: ?number| ?no\.?| ?#| ?nr\.?)?|acct(?: ?no\.?| ?#)?|acc(?:ount)?\/plan number|account\/plan number|konto(?:nummer|-?nr\.?)?|compte|n[o°]? ?de compte|numero de compte|conto|numero (?:di )?conto|rekening(?:nummer)?|tegenrekening|numero de cuenta|cuenta|sort ?code|depot(?:nummer)?|portfolio(?: number)?|payee account number|account number of the payee|card ?account|kartenkonto|compte de carte|conto (?:della )?carta)$/,
+    customer: /^(?:customer(?: ?number| ?no\.?| ?id| ?#)|(?:banking |client )?relationship(?: number| no)?|bank(?:en)?beziehung|geschaftsbeziehung|kundenbeziehung|stammnummer|relation bancaire|relazione bancaria|client(?: ?number| ?no\.?| ?id)|kunden(?:nummer|-?nr\.?|nr)|kundennummer|numero (?:de )?client|n[o°]? ?client|codice cliente|klantnummer|member(?:ship)? ?(?:number|no\.?|id)|contract ?(?:number|no\.?)|vertrags(?:nummer|-?nr\.?)|policy ?(?:number|no\.?)|e-?banking (?:id|vertrag|contract)|vertrag)$/,
+    card: /^(?:card(?: ?number| ?no\.?| ?#)?|card ending(?: in)?|karte(?:nnummer|n-?nr\.?)?|kartennummer|numero de (?:la )?carte|carte|numero (?:di |della )?carta|carta|kaartnummer|card last four digits)$/,
     tax: /^(?:tax ?(?:id|number|identification number)|tin|taxpayer id|steuer(?:nummer|-?id|identifikationsnummer)|ahv(?:-?nr\.?|-?nummer)?|avs(?: no\.?)?|ahv\/avs|sozialversicherungsnummer|ssn|social security(?: number)?|nif|nie|codice fiscale|bsn|numero fiscal|numero d'identification fiscale|national insurance(?: number)?|nino)$/,
     dob: /^(?:date of birth|birth ?date|dob|geburtsdatum|geb\.?|geboren(?: am)?|nee? le|date de naissance|data di nascita|nato il|nata il|fecha de nacimiento|geboortedatum)$/,
     phone: /^(?:phone|tel\.?|telephone|telefon|telefono|mobile|mobil|natel|handy|cell(?: ?phone)?|portable)$/,
@@ -41,7 +41,10 @@
     if (!f || f.length > 40) return null;
     if (/^iban$/.test(f)) return 'iban';
     for (const t of LABEL_TYPES) if (L[t].test(f)) return t;
-    if (/^(?:number|no|nr|n[o°])$/.test(f)) return 'account?';   // a bare "Number": an account number only if a long number follows
+    if (/^(?:number|no|nr|n[o°])$/.test(f)) return 'account?';
+    // "Conto No.", "Compte n°", "Carta Nr": a number label followed by the word for number
+    const base = /^(.{3,30}?)\s+(?:no|nr|n[o°]|number|nummer|numero)$/.exec(f);
+    if (base) { const t = labelType(base[1]); if (t === 'account' || t === 'customer' || t === 'card' || t === 'tax') return t; }   // a bare "Number": an account number only if a long number follows
     return null;
   }
   /** "Kontonummer: 0235 00123456.01" or "Account Number 2161-2777-1657" inside one segment -> [type, value]. */
@@ -75,6 +78,18 @@
     for (let i = 0; i < d.length; i++) { let n = Number(d[d.length - 1 - i]); if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; }
     return sum % 10 === 0;
   }
+  /** Brand prefix and length of a card number (Visa 4: 13/16/19, Mastercard 51-55/22-27: 16, Amex 34/37: 15, Diners 30/36/38: 14-19,
+   *  Discover/UnionPay/Maestro 6, JCB 35): a 17-digit creditor ID that passes Luhn by chance is not a card. */
+  function cardShape(s) {
+    const d = digits(s), n = d.length;
+    if (/^4/.test(d)) return n === 13 || n === 16 || n === 19;
+    if (/^(?:5[1-5]|2[2-7])/.test(d)) return n === 16;
+    if (/^3[47]/.test(d)) return n === 15;
+    if (/^3[0689]/.test(d)) return n >= 14 && n <= 19;
+    if (/^35/.test(d)) return n >= 16 && n <= 19;
+    if (/^(?:6|5[06-9])/.test(d)) return n >= 12 && n <= 19;
+    return false;
+  }
   function ahvOk(s) {   // Swiss AHV/AVS number: 756.xxxx.xxxx.xx, EAN-13 check digit
     const d = digits(s);
     if (d.length !== 13 || !d.startsWith('756')) return false;
@@ -87,6 +102,7 @@
   /** A value that can stand after an account/customer/card/tax label: some digits, not a date, short. */
   const numberish = (v) => { const t = v.trim(); return t.length >= 3 && t.length <= 40 && (digits(t).length >= 4 || /[X*•]{3,}/i.test(t)) && !isDate(t); };
   const BUSINESS = /\b(pymt|payment|plan|county|cnty|city|dept|department|insurance|utilities|tax|treas|treasury|bank|banque|banca|sparkasse|post(?:finance)?|n\.a\.|ag|gmbh|sa|ltd|inc|llc|plc|corp|co\.|company|statement|account|konto|compte|summary|page|seite|balance|saldo|solde|total|period|branch|customer service|service|support|online|www|http|p\.?o\.? box|postfach|division|retail|private|personal|checking|savings|current|premier|rewards|deposit|interest|member fdic|fdic|important|information|details|date|datum)\b/i;
+  const LEGAL_FORM = /\b(?:ag|sa|gmbh|sarl|sàrl|ltd|inc|llc|plc|corp|kg|sagl|spa|s\.a\.|co\.)(?![A-Za-z])/gi;
   /** "PEGGY M SUGGS", "Laura Meier", "Herr Hans Muster": looks like a person's name (no digits, 2-5 words, no business words). */
   function nameLike(v) {
     const t = v.trim().replace(/^(?:herr|frau|mr\.?|mrs\.?|ms\.?|miss|dr\.?|prof\.?|m\.|mme|mlle|madame|monsieur|signor[ae]?|sig\.?|pod|c\/o)\s+/i, '');
@@ -170,7 +186,8 @@
       if (/^(?:\S\s){3,}\S/.test(v)) return false;   // a letter-spaced heading ("O P E N I N G  B A L A N C E")
       if (type === 'iban' && !/[A-Z]{2}\d{2}/i.test(v.replace(/\s/g, ''))) return false;
       if (type === 'dob' && !/\d/.test(v)) return false;
-      if (type === 'name' && (/\d/.test(v) || BUSINESS.test(v) || v.length > 60 || labelType(v))) return false;
+      // a holder can be a company ("Account holder: Muster SA"): the legal form itself does not make it a business line
+      if (type === 'name' && (/\d/.test(v) || BUSINESS.test(v.replace(LEGAL_FORM, ' ')) || !/[A-Za-zÀ-ɏ]{2}/.test(v.replace(LEGAL_FORM, ' ')) || v.length > 60 || labelType(v))) return false;
       if (type === 'address' && (v.length > 80 || labelType(v))) return false;
       if (!found.some((f) => f.type === type && f.value === v)) found.push({ type, value: v });
       return true;
@@ -192,7 +209,7 @@
         }
         // label and value in one cell: "IBAN: CH93 ...", "Kontoinhaber: Laura Meier"
         const lv = labelValue(seg.text);
-        if (lv) { add(lv[0], lv[1]); return; }
+        if (lv && add(lv[0], lv[1])) return;
         const t = labelType(seg.text);
         if (!t) return;
         // a column header: every value under it is that kind of data (CSV: the whole column; PDF/text: while the column continues)
@@ -248,7 +265,8 @@
   function nameVariants(n) {
     const w = n.trim().split(/\s+/).filter(Boolean);
     const out = new Set([w.join(' ')]);
-    if (w.length >= 2) {
+    LEGAL_FORM.lastIndex = 0;
+    if (w.length >= 2 && !LEGAL_FORM.test(n)) {   // a company name is only replaced as it is written
       const first = w[0], last = w[w.length - 1];
       out.add(first + ' ' + last); out.add(last + ' ' + first); out.add(last + ', ' + first); out.add(first[0] + ' ' + last); out.add(first[0] + '. ' + last);
       for (let i = 1; i < w.length; i++) out.add(w.slice(0, i + 1).join(' '));
@@ -290,8 +308,21 @@
       sub(/\d(?:[\d .-]{4,40}\d)?/g, f.type, (m0) => { const x = digits(m0); return x === d || (x.length >= 8 && x.endsWith(d)); });
     }
     // 3. patterns, anywhere: checksummed numbers, card masks, tax numbers, e-mail, phone (never an amount like 1'234.50)
-    sub(/\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{2,4}){3,8}\b/g, 'iban', (m0) => ibanOk(m0));
-    sub(/\b(?:\d[ -]?){12,18}\d\b(?![.,]\d)/g, 'card', (m0) => luhnOk(m0));
+    // IBANs: the match can run into the next word ("KONTO: CH29...239 VERARBEITUNG"), so the longest prefix that checks out is taken
+    const ibans = [];
+    out = out.replace(/\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{2,4}){3,8}\b/g, (m0) => {
+      for (let e = m0.length; e >= 15; e--) {
+        if (e < m0.length && !/[ -]/.test(m0[e])) continue;
+        if (ibanOk(m0.slice(0, e))) { ibans.push(m0.slice(0, e).replace(/[\s-]/g, '')); return hit('iban') + m0.slice(e); }
+      }
+      return m0;
+    });
+    // the same account wrapped over two lines (MT940 ":86:" fields): "...KONTO: C" / "H2909000000250094239"
+    for (const ib of new Set(ibans)) {
+      const bban = ib.slice(4); if (bban.length < 10) continue;
+      out = out.replace(new RegExp('(?<![A-Za-z0-9])[A-Z]{0,2}\\d{0,2}' + esc(bban) + '(?![A-Za-z0-9])', 'g'), () => hit('iban'));
+    }
+    sub(/\b(?:\d[ -]?){12,18}\d\b(?![.,]\d)/g, 'card', (m0) => luhnOk(m0) && cardShape(m0));
     sub(/\b\d{4}[ -]?(?:[X*•]{4}[ -]?){2}\d{4}\b|\b(?:[X*•]{4}[ -]?){3}\d{4}\b|[X*•]{2,}[ -]?\d{2,4}\b/gi, 'card');
     sub(/\b756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}\b/g, 'tax', (m0) => ahvOk(m0));
     sub(/\b\d{3}-\d{2}-\d{4}\b/g, 'tax');
@@ -352,9 +383,39 @@
     // Names the person typed in ("Your name"): many exports (Raiffeisen, N26, Revolut) never print the holder's name, so only the
     // person can say it; it is then redacted like a name found on the statement.
     const typed = (input.names || []).map((n) => String(n).trim()).filter((n) => n.split(/\s+/).length >= 1 && n.length >= 3).map((value) => ({ type: 'name', value }));
-    const run = (text, m) => { const found = find(m); for (const t of typed) if (!found.some((f) => f.type === 'name' && f.value.toLowerCase() === t.value.toLowerCase())) found.push(t); return apply(text, found); };
+    const run = (text, m, extra = []) => {
+      const found = find(m);
+      for (const t of [...extra, ...typed]) if (!found.some((f) => f.type === t.type && f.value.toLowerCase() === t.value.toLowerCase())) found.push(t);
+      return apply(text, found);
+    };
     if (input.items) { const l = layout(input.items, input); return run(l.text, l.model); }
-    return run(input.text, model(input.text, input.kind));
+    const x = isoOwner(input.text);
+    const r = run(x.text, model(x.text, input.kind), x.found);
+    for (const [k, n] of Object.entries(x.counts)) r.counts[k] = (r.counts[k] || 0) + n;
+    return r;
+  }
+
+  /**
+   * ISO 20022 statements (camt.052/053/054, the XML every Swiss bank delivers): the account owner is <Acct><Ownr>, its name in <Nm>
+   * and its postal address in <PstlAdr> (<StrtNm>, <BldgNb>, <PstCd>, <TwnNm>, <AdrLine> ...). Those element values are replaced in
+   * place; the name (and an account id that is not an IBAN, <Othr><Id>) is also returned so it is replaced wherever else it appears.
+   */
+  function isoOwner(text) {
+    const found = [], counts = {};
+    if (!/<(?:\w+:)?(?:Ownr|BkToCstmrStmt|BkToCstmrAcctRpt|BkToCstmrDbtCdtNtfctn)\b/.test(text)) return { text, found, counts };
+    const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').trim();
+    const tag = (type) => { counts[type] = (counts[type] || 0) + 1; return TAG[type]; };
+    let out = text.replace(/(<(?:\w+:)?Ownr>)([\s\S]*?)(<\/(?:\w+:)?Ownr>)/g, (m0, a, body, b) => a + body.replace(
+      /(<(?:\w+:)?(Nm|StrtNm|BldgNb|BldgNm|Flr|PstBx|Room|PstCd|TwnNm|TwnLctnNm|DstrctNm|AdrLine)>)([^<]*)(<\/)/g,
+      (x, open, el, val, close) => {
+        if (!val.trim()) return x;
+        if (el === 'Nm') { found.push({ type: 'name', value: unesc(val) }); return open + tag('name') + close; }
+        return open + tag('address') + close;
+      }) + b);
+    out = out.replace(/(<(?:\w+:)?Acct>\s*<(?:\w+:)?Id>\s*<(?:\w+:)?Othr>\s*<(?:\w+:)?Id>)([^<]+)(<\/)/g, (m0, a, val, b) => {
+      found.push({ type: 'account', value: unesc(val) }); return a + tag('account') + b;
+    });
+    return { text: out, found, counts };
   }
 
   /** File bytes -> text: UTF-8 (with or without BOM), UTF-16, or Windows-1252 (older Swiss exports). */
