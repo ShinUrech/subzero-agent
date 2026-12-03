@@ -175,54 +175,81 @@
     modal.classList.add('wide');
   }
 
-  // Four short questions about people's subscriptions (course research). Offered once per account on this device, below the list; all answers optional.
+  // Short research questions about people's subscriptions, all optional, asked once per account on this device (course project).
+  //  1. BEFORE the results: "how many do you think you pay for?". The gap to what Subzero then finds is our evidence of value.
+  //  2. AFTER the results (a card under the list): which ones they rarely use or are unsure about (we add up the cost), the last surprise charge, the last cancellation.
+  const textInput = (id, label, ph) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: ph, autocomplete: 'off', maxlength: '7', 'aria-label': label });
+  const whole = (v) => { const t = v.trim(); if (!t) return { empty: true }; const n = Number(t); return Number.isInteger(n) && n >= 0 && n <= 200 ? { n } : { bad: true }; };
+  const chfVal = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
+  const flag = (name) => 'sz-' + name + '-' + (me ? me.email : '');
+  const flagged = (name) => { try { return localStorage.getItem(flag(name)) === '1'; } catch { return false; } };
+  const setFlag = (name) => { try { localStorage.setItem(flag(name), '1'); } catch { /* blocked storage: it may be asked again */ } };
+
+  let guessPending = false;   // a guess was given: compare it with what the statement shows
+  /** Before the results. `next` reads the statement; it runs after the answer, the skip, or at once when this was asked before. */
+  function askGuess(next) {
+    if (flagged('guess')) return next();
+    const count = textInput('g-count', 'Number of subscriptions you think you pay for', 'How many'), total = textInput('g-total', 'Monthly total in CHF you think you pay', 'CHF / month');
+    const err = h('div', { class: 'err' });
+    const go = async (props) => { setFlag('guess'); await api('/api/event', 'POST', { type: 'guess', props }); close(); next(); };
+    const send = () => {
+      const n = whole(count.value), t = chfVal(total.value);
+      if (n.bad) { err.textContent = 'Enter a whole number, for example 5.'; return; }
+      if (t.bad) { err.textContent = 'Enter an amount in CHF, for example 60.'; return; }
+      const props = {};
+      if (n.n != null) props.guess_count = n.n;
+      if (t.n != null) props.guess_chf = t.n;
+      guessPending = n.n != null || t.n != null;
+      go(guessPending ? props : { skipped: true });
+    };
+    show(h('h2', {}, 'One guess before your results'),
+      h('p', {}, 'No right answer, a quick guess is perfect. We show you what we found right after.'),
+      h('div', { class: 'qrow' }, h('label', { for: 'g-count' }, 'How many subscriptions do you think you pay for?'), count),
+      h('div', { class: 'qrow' }, h('label', { for: 'g-total' }, 'About how much per month in total? (optional)'), total),
+      err,
+      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Show my results'), h('button', { class: 'ghost', onclick: () => go({ skipped: true }) }, 'Skip')));
+  }
+
   let habitsHidden = false;
-  const habitsKey = () => 'sz-habits-' + (me ? me.email : '');
-  const habitsDone = () => { try { return localStorage.getItem(habitsKey()) === '1'; } catch { return false; } };
-  const habitsMark = () => { try { localStorage.setItem(habitsKey(), '1'); } catch { /* blocked storage: it may be offered again */ } };
   function renderHabits() {
     const host = $('habits');
     if (!host) return;
-    const on = stage === 'list' && me && !habitsHidden && !habitsDone();
+    const on = stage === 'list' && me && !habitsHidden && !flagged('habits');
     host.hidden = !on;
-    host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '4 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Nothing from your statement is sent.')),
+    host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '3 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Nothing from your statement is sent.')),
       h('div', { class: 'btns' }, h('button', { onclick: openHabits }, 'Answer'), h('button', { class: 'ghost', onclick: () => { habitsHidden = true; renderHabits(); } }, 'Not now'))] : []));
   }
   function openHabits() {
-    const input = (id, label, ph) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: ph, autocomplete: 'off', maxlength: '7', 'aria-label': label });
-    const subsN = input('h-subs', 'Number of subscriptions you pay for', 'How many'), total = input('h-total', 'Monthly total in CHF', 'CHF / month'), unusedN = input('h-unused', 'Number you no longer use', 'How many'), amount = input('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
+    const active = subs.filter((s) => !s.cancelled);
+    const amount = textInput('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
     const radios = (name, opts) => h('div', { class: 'opts grid' }, ...opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l))));
     const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : null; };
-    const pair = (a, b) => h('div', { class: 'two' }, a, b);
     const err = h('div', { class: 'err' });
-    const whole = (v) => { const t = v.trim(); if (!t) return { empty: true }; const n = Number(t); return Number.isInteger(n) && n >= 0 && n <= 200 ? { n } : { bad: true }; };
-    const chf = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
-    const send = async () => {
-      const s = whole(subsN.value), u = whole(unusedN.value), t = chf(total.value), a = chf(amount.value);
-      if (s.bad || u.bad) { err.textContent = 'Enter a whole number, for example 4.'; return; }
-      if (t.bad || a.bad) { err.textContent = 'Enter an amount in CHF, for example 45.50.'; return; }
-      if (s.n != null && u.n != null && u.n > s.n) { err.textContent = 'You cannot have more unused subscriptions than subscriptions.'; return; }
-      const props = {}, when = val('surprise'), took = val('cancel');
-      if (s.n != null) props.subs_count = s.n;
-      if (t.n != null) props.monthly_chf = t.n;
-      if (u.n != null) props.unused_count = u.n;
+    const ticks = () => active.filter((_, i) => modal.querySelector('#h-sub-' + i + ':checked'));
+    const cost = () => Math.round(ticks().reduce((t, s) => t + monthly(s), 0) * 100) / 100;
+    const sum = h('p', { class: 'note', id: 'h-sum' }, 'Nothing ticked yet.');
+    const upd = () => { const t = ticks(); sum.textContent = t.length ? t.length + ' ticked, ' + money(cost()) + ' per month.' : 'Nothing ticked yet.'; };
+    const finish = async (props) => { await api('/api/event', 'POST', { type: 'habits', props }); setFlag('habits'); close(); renderHabits(); };
+    const send = () => {
+      const a = chfVal(amount.value);
+      if (a.bad) { err.textContent = 'Enter an amount in CHF, for example 19.90.'; return; }
+      const props = { unused_count: ticks().length, unused_chf: cost() }, when = val('surprise'), took = val('cancel');
       if (when) props.surprise = when;
       if (a.n != null && when !== 'never') props.surprise_chf = a.n;
       if (took) props.cancel_time = took;
-      await api('/api/event', 'POST', { type: 'habits', props: Object.keys(props).length ? props : { skipped: true } });
-      habitsMark(); close(); renderHabits();
+      finish(props);
     };
-    show(h('h2', {}, 'About your subscriptions'), h('p', {}, 'Four short questions, all optional. Your best guess is fine.'),
-      h('div', { class: 'qrow' }, h('label', { for: 'h-subs' }, '1. How many subscriptions do you pay for, and what is the monthly total?'), pair(subsN, total)),
-      h('div', { class: 'qrow' }, h('label', { for: 'h-unused' }, '2. How many of them do you no longer use?'), unusedN),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '3. When was your last surprise charge (one you did not expect), and how much was it?'),
+    show(h('h2', {}, 'About your subscriptions'), h('p', {}, 'Three short questions, all optional. Your best guess is fine.'),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '1. Which of these do you rarely use, or are unsure you still need?'),
+        h('div', { class: 'chk', onchange: upd }, ...active.map((s, i) => h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'h-sub-' + i }), h('span', {}, s.name), h('small', {}, money(monthly(s)) + ' / month')))),
+        sum),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '2. When was your last surprise charge (one you did not expect), and how much was it?'),
         radios('surprise', [['never', 'I never had one'], ['month', 'In the last month'], ['quarter', '1 to 3 months ago'], ['year', '3 to 12 months ago'], ['older', 'More than a year ago']]),
         h('div', { class: 'qrow' }, h('label', { for: 'h-amount' }, 'Amount (CHF)'), amount)),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '4. How long did your last cancellation take?'),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '3. How long did your last cancellation take?'),
         radios('cancel', [['never', 'I never cancelled one'], ['lt5m', 'Under 5 minutes'], ['lt30m', '5 to 30 minutes'], ['lt2h', '30 minutes to 2 hours'], ['gt2h', 'More than 2 hours'], ['days', 'Several days (a reply, a letter)']])),
       err,
-      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'),
-        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'habits', props: { skipped: true } }); habitsMark(); close(); renderHabits(); } }, 'Skip')));
+      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'), h('button', { class: 'ghost', onclick: () => finish({ skipped: true }) }, 'Skip')));
     modal.classList.add('wide');
   }
 
@@ -253,7 +280,8 @@
     let excluded = [], opened = false;
     const send = h('button', { onclick: () => {
       track('privacy_review', { rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });
-      close(); picked = []; readStatement([SZAnon.toCsv(r, excluded)]);
+      const csv = SZAnon.toCsv(r, excluded);
+      close(); picked = []; askGuess(() => readStatement([csv]));
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'This is all that leaves your device'),
       SZPrivacy.panel(r, { variant: 'review', onChange: (x) => { excluded = x; send.disabled = excluded.length === r.series.length; }, onExpand: () => { opened = true; } }),
@@ -336,6 +364,7 @@
     subs = [...fresh.map((s) => { const old = subs.find((o) => key(o) === key(s)); return old && old.cancelled ? { ...s, cancelled: true } : s; }), ...subs.filter((o) => !names.has(key(o)))];
     currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
+    if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 }); }
   }
 
   // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before the last click), or a checklist. ----

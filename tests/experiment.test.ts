@@ -60,20 +60,32 @@ describe('POST /api/event', () => {
     expect(String(s.reason)).toHaveLength(80); expect(String(s.comment)).toHaveLength(280); expect(s.bargain_chf).toBe(2.5); expect(s.too_expensive_chf).toBeUndefined();   // an absurd price answer is dropped
   });
 
-  it('the subscription questions: counts are whole numbers up to 200, and the results sum them up over everybody', async () => {
+  it('the guess before the results and the questions after them: counts are whole numbers up to 200, and the results compare and sum them up', async () => {
     const { deps, store } = mk({ ADMIN_CODE: 'team-code' });
-    for (let i = 0; i < 3; i++) await handleSession(post({}, `tok-u${i}`), deps);
-    const ev = (i: number, props: Record<string, unknown>) => handleEvent(post({ type: 'habits', props }, `tok-u${i}`), deps);
-    await ev(0, { subs_count: 5.5, unused_count: 999, monthly_chf: 5000, surprise: 'never' });
-    expect(store.events.at(-1)!.props).toEqual({ surprise: 'never' });   // a fraction, a huge count and a huge amount are all dropped
-    await ev(0, { subs_count: 6, monthly_chf: 80, unused_count: 2, surprise: 'month', surprise_chf: 20, cancel_time: 'lt30m' });
-    await ev(1, { subs_count: 4, monthly_chf: 40, unused_count: 0, surprise: 'never', surprise_chf: 99, cancel_time: 'days' });
-    await ev(2, { skipped: true });
-    const out = await (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'team-code' } }), deps)).json() as { habits: { answers: number; subs: { median: number; mean: number }; monthly: { median: number }; unused: { median: number; any: number; n: number }; surpriseWhen: Record<string, number>; surpriseAmount: { n: number; median: number }; cancelTime: Record<string, number> } };
-    expect(out.habits.answers).toBe(2);                                    // the skip is not an answer; the earlier answer of u0 was replaced by the later one
-    expect(out.habits.subs).toMatchObject({ median: 5, mean: 5 });
-    expect(out.habits.monthly.median).toBe(60);
+    for (let i = 0; i < 4; i++) await handleSession(post({}, `tok-u${i}`), deps);
+    const ev = (i: number, type: string, props: Record<string, unknown>) => handleEvent(post({ type, props }, `tok-u${i}`), deps);
+    await ev(0, 'guess', { guess_count: 5.5, found_count: 999, guess_chf: 5000 });
+    expect(store.events.at(-1)!.props).toEqual({});                       // a fraction, a huge count and a huge amount are all dropped
+    // u0 guessed 3 and 40 CHF and Subzero found 6 and 80 CHF; u1 guessed 8 and Subzero found 6; u2 skipped the guess; u3 guessed but never got results
+    await ev(0, 'guess', { guess_count: 3, guess_chf: 40 }); await ev(0, 'guess_result', { found_count: 6, found_chf: 80 });
+    await ev(1, 'guess', { guess_count: 8 }); await ev(1, 'guess_result', { found_count: 6, found_chf: 50 });
+    await ev(2, 'guess', { skipped: true }); await ev(2, 'guess_result', { found_count: 4, found_chf: 30 });
+    await ev(3, 'guess', { guess_count: 2 });
+    // after the results
+    await ev(0, 'habits', { unused_count: 2, unused_chf: 30, surprise: 'month', surprise_chf: 20, cancel_time: 'lt30m' });
+    await ev(1, 'habits', { unused_count: 0, unused_chf: 0, surprise: 'never', surprise_chf: 99, cancel_time: 'days' });
+    await ev(2, 'habits', { skipped: true });
+    type Out = { guess: { guesses: number; compared: number; guessCount: { median: number }; foundCount: { median: number }; gapCount: { n: number; median: number; mean: number }; foundMore: { k: number; n: number }; guessChf: { n: number }; gapChf: { median: number } };
+      habits: { answers: number; unused: { median: number; any: number; n: number }; unusedChf: { median: number }; surpriseWhen: Record<string, number>; surpriseAmount: { n: number; median: number }; cancelTime: Record<string, number> } };
+    const out = await (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'team-code' } }), deps)).json() as Out;
+    expect(out.guess.guesses).toBe(3);                                      // u0, u1 and u3 gave a guess; u2 skipped
+    expect(out.guess.compared).toBe(2);                                     // u3 never got results, u2 gave no guess: only u0 and u1 are compared
+    expect(out.guess.gapCount).toMatchObject({ n: 2, median: 0.5, mean: 0.5 });   // (6 - 3) and (6 - 8)
+    expect(out.guess.foundMore).toMatchObject({ k: 1, n: 2 });
+    expect(out.guess.guessChf.n).toBe(1); expect(out.guess.gapChf.median).toBe(40);   // only u0 gave a monthly total
+    expect(out.habits.answers).toBe(2);                                     // the skip is not an answer
     expect(out.habits.unused).toMatchObject({ median: 1, any: 1, n: 2 });
+    expect(out.habits.unusedChf.median).toBe(15);
     expect(out.habits.surpriseWhen).toEqual({ month: 1, never: 1 });
     expect(out.habits.surpriseAmount).toMatchObject({ n: 1, median: 20 });   // "never had one" does not count an amount
     expect(out.habits.cancelTime).toEqual({ lt30m: 1, days: 1 });

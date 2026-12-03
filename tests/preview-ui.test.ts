@@ -46,6 +46,8 @@ async function toDashboard(p: Page): Promise<void> {
   await p.getByRole('button', { name: 'Read my statement' }).click();
   await p.locator('.pv').waitFor();                            // the on-device privacy review comes first
   await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+  await p.locator('#g-count').fill('4'); await p.locator('#g-total').fill('60');   // the guess before the results
+  await p.getByRole('button', { name: 'Show my results' }).click();
   await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
   await p.clock.runFor(2000);
   await p.locator('.row').first().waitFor();
@@ -239,23 +241,29 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     const { p, errors } = await open('/preview-results');
     await p.getByText('Who clicked "Remove ads", by price').waitFor();
     expect(await p.locator('table').first().innerText()).toContain('2.90');
-    await p.getByText('About their subscriptions').waitFor();
+    await p.getByText('What people guessed before the results').waitFor();
+    expect(await p.locator('table').nth(-2).innerText()).toContain('Subzero found');
+    await p.getByText('After the results: rarely used').waitFor();
     expect(await p.locator('table').last().innerText()).toContain('Last cancellation took');
     expect(errors).toEqual([]);
   });
 
-  it('offers four questions about subscriptions on the dashboard, once', async () => {
+  it('asks a guess before the results and three questions after them, once', async () => {
     const { p, errors } = await open();
     await toDashboard(p);
-    await p.getByText('4 quick questions about your subscriptions').waitFor();
+    const events = () => p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].events as { type: string; props: Record<string, unknown> }[]; });
+    await p.getByText('3 quick questions about your subscriptions').waitFor();
     await p.getByRole('button', { name: 'Answer' }).click();
-    await p.locator('#h-subs').fill('7'); await p.locator('#h-total').fill('90'); await p.locator('#h-unused').fill('2');
+    await p.locator('#h-sub-0').check();                                  // the most expensive one, Adobe, CHF 69.99
+    expect(await p.locator('#h-sum').innerText()).toBe('1 ticked, CHF 69.99 per month.');
     await p.getByLabel('1 to 3 months ago').check(); await p.locator('#h-amount').fill('12');
     await p.getByLabel('Under 5 minutes').check();
     await p.getByRole('button', { name: 'Send' }).click();
     expect(await p.locator('#habits').isHidden()).toBe(true);
-    expect(await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].events.find((e: { type: string }) => e.type === 'habits').props; }))
-      .toEqual({ subs_count: 7, monthly_chf: 90, unused_count: 2, surprise: 'quarter', surprise_chf: 12, cancel_time: 'lt5m' });
+    const ev = await events();
+    expect(ev.find((e) => e.type === 'guess')!.props).toEqual({ guess_count: 4, guess_chf: 60 });
+    expect(ev.find((e) => e.type === 'guess_result')!.props).toEqual({ found_count: 8, found_chf: 212.49 });   // people guess 4, the fake statement has 8
+    expect(ev.find((e) => e.type === 'habits')!.props).toEqual({ unused_count: 1, unused_chf: 69.99, surprise: 'quarter', surprise_chf: 12, cancel_time: 'lt5m' });
     expect(errors).toEqual([]);
   });
 

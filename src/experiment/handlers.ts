@@ -36,7 +36,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'habits', 'logout', 'client_error']);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'logout', 'client_error']);
 const cleanProps = (p: unknown): EventProps | null => {
   if (p == null) return {};
   if (typeof p !== 'object' || Array.isArray(p)) return null;
@@ -164,16 +164,38 @@ const pct = (k: number, n: number) => ({ k, n, ...wilson(k, n) });
 const prices = (evs: { props: EventProps }[], key: string) => evs.map((e) => e.props[key]).filter((v): v is number => typeof v === 'number');
 const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return { n: a.length, median: a.length ? (a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2) : null }; };
 
-/** The four "about your subscriptions" questions, over everybody (not per price group). One answer per person: the latest. */
-function habitsSummary(events: { uid: string; type: string; ts: number; props: EventProps }[]) {
-  const last = new Map<string, { ts: number; props: EventProps }>();
-  for (const e of events) if (e.type === 'habits' && e.props.skipped !== true) { const p = last.get(e.uid); if (!p || e.ts >= p.ts) last.set(e.uid, e); }
-  const ans = [...last.values()], num = (key: string) => prices(ans, key);
-  const withMean = (xs: number[]) => ({ ...median(xs), mean: xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null });
-  const tally = (key: string) => ans.reduce<Record<string, number>>((acc, e) => { const v = e.props[key]; if (typeof v === 'string') acc[v] = (acc[v] ?? 0) + 1; return acc; }, {});
-  const unused = num('unused_count'), surprise = ans.filter((e) => e.props.surprise !== 'never').map((e) => e.props.surprise_chf).filter((v): v is number => typeof v === 'number');
+/** Everybody's latest non-skipped event of one type, one per person. */
+const latestPerUser = (events: { uid: string; type: string; ts: number; props: EventProps }[], type: string) => {
+  const last = new Map<string, { uid: string; ts: number; props: EventProps }>();
+  for (const e of events) if (e.type === type && e.props.skipped !== true) { const p = last.get(e.uid); if (!p || e.ts >= p.ts) last.set(e.uid, e); }
+  return last;
+};
+const withMean = (xs: number[]) => ({ ...median(xs), mean: xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null });
+const num = (v: unknown): v is number => typeof v === 'number';
+
+/** Guess before the results vs what Subzero found: the gap is our evidence that the app shows people something they did not know. */
+function guessSummary(events: { uid: string; type: string; ts: number; props: EventProps }[]) {
+  const guesses = latestPerUser(events, 'guess'), found = latestPerUser(events, 'guess_result');
+  const pairs = [...guesses.values()].flatMap((g) => { const f = found.get(g.uid); return f ? [{ g: g.props, f: f.props }] : []; });
+  const withCount = pairs.filter((p) => num(p.g.guess_count) && num(p.f.found_count));
+  const withChf = pairs.filter((p) => num(p.g.guess_chf) && num(p.f.found_chf));
+  const gapCount = withCount.map((p) => (p.f.found_count as number) - (p.g.guess_count as number));
+  const gapChf = withChf.map((p) => Math.round(((p.f.found_chf as number) - (p.g.guess_chf as number)) * 100) / 100);
   return {
-    answers: ans.length, subs: withMean(num('subs_count')), monthly: withMean(num('monthly_chf')), unused: { ...withMean(unused), any: unused.filter((v) => v > 0).length },
+    guesses: guesses.size, compared: withCount.length,
+    guessCount: withMean(withCount.map((p) => p.g.guess_count as number)), foundCount: withMean(withCount.map((p) => p.f.found_count as number)), gapCount: withMean(gapCount),
+    foundMore: pct(gapCount.filter((x) => x > 0).length, gapCount.length),
+    guessChf: withMean(withChf.map((p) => p.g.guess_chf as number)), foundChf: withMean(withChf.map((p) => p.f.found_chf as number)), gapChf: withMean(gapChf),
+  };
+}
+
+/** The questions after the results (rarely used and what they cost, last surprise charge, last cancellation), over everybody. One answer per person: the latest. */
+function habitsSummary(events: { uid: string; type: string; ts: number; props: EventProps }[]) {
+  const ans = [...latestPerUser(events, 'habits').values()], vals = (key: string) => prices(ans, key);
+  const tally = (key: string) => ans.reduce<Record<string, number>>((acc, e) => { const v = e.props[key]; if (typeof v === 'string') acc[v] = (acc[v] ?? 0) + 1; return acc; }, {});
+  const unused = vals('unused_count'), surprise = ans.filter((e) => e.props.surprise !== 'never').map((e) => e.props.surprise_chf).filter(num);
+  return {
+    answers: ans.length, unused: { ...withMean(unused), any: unused.filter((v) => v > 0).length }, unusedChf: withMean(vals('unused_chf')),
     surpriseWhen: tally('surprise'), surpriseAmount: withMean(surprise), cancelTime: tally('cancel_time'),
   };
 }
@@ -204,7 +226,7 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
     };
   });
   const sizes = arms.map((a) => a.accounts);
-  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, habits: habitsSummary(events) });
+  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events) });
 }
 
 /** /api/agent: the cancel agent (same for free and ad-free accounts). A browser agent needs a worker with Chrome; none is connected to the hosted site yet, so say so. */

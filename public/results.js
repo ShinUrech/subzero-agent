@@ -8,15 +8,19 @@
   const num = (x, d = 1) => (x && x.n ? x.median.toFixed(d) + ' (mean ' + x.mean.toFixed(d) + ', ' + x.n + ' answers)' : '–');
   const LABELS = { never: 'never', month: 'in the last month', quarter: '1 to 3 months ago', year: '3 to 12 months ago', older: 'over a year ago', lt5m: 'under 5 min', lt30m: '5 to 30 min', lt2h: '30 min to 2 h', gt2h: 'over 2 h', days: 'several days' };
   const words = (o) => Object.entries(o).map(([k, v]) => (LABELS[k] || k) + ' ' + v).join(', ') || '–';
-  const habitsTable = (x) => !x ? h('span') : h('div', {}, h('h3', {}, 'About their subscriptions (four optional questions, everybody together)'),
+  const habitsTable = (x) => !x ? h('span') : h('div', {}, h('h3', {}, 'After the results: rarely used subscriptions, surprise charge, cancellation (optional)'),
     table(['Question', 'Answer (median)'], [
       ['People who answered', String(x.answers)],
-      ['Subscriptions they pay for', num(x.subs, 0)],
-      ['Monthly total (CHF)', num(x.monthly, 2)],
-      ['Subscriptions no longer used', num(x.unused, 0) + (x.unused.n ? ', ' + x.unused.any + ' of ' + x.unused.n + ' have at least one' : '')],
+      ['Subscriptions they rarely use or are unsure about', num(x.unused, 0) + (x.unused.n ? ', ' + x.unused.any + ' of ' + x.unused.n + ' have at least one' : '')],
+      ['Monthly cost of those (CHF)', num(x.unusedChf, 2)],
       ['Last surprise charge', words(x.surpriseWhen)],
       ['Size of that charge (CHF)', num(x.surpriseAmount, 2)],
       ['Last cancellation took', words(x.cancelTime)]]));
+  const guessTable = (g) => !g ? h('span') : h('div', {}, h('h3', {}, 'What people guessed before the results vs what Subzero found'),
+    table(['', 'Guess', 'Subzero found', 'Gap (found minus guess)'], [
+      ['Number of subscriptions (' + g.compared + ' people)', num(g.guessCount, 1), num(g.foundCount, 1), num(g.gapCount, 1)],
+      ['Monthly total in CHF (' + g.guessChf.n + ' people)', num(g.guessChf, 2), num(g.foundChf, 2), num(g.gapChf, 2)]]),
+    h('p', { class: 'note' }, 'Subzero found more than the person guessed: ' + pc(g.foundMore) + '. ' + g.guesses + ' people gave a guess. What Subzero found can include a wrong detection, so read this next to the right and wrong marks from the pilot.'));
   $('f').addEventListener('submit', async (e) => {
     e.preventDefault(); $('err').textContent = '';
     const r = await fetch('/api/results', { headers: { 'x-admin-code': $('code').value } }).catch(() => null);
@@ -32,6 +36,7 @@
       h('h3', {}, 'What people say the price should be (optional questions, after paying or after leaving the checkout)'),
       table(['Price group', 'Answers (of which did not pay)', 'A bargain at (median, CHF)', 'Too expensive at (median, CHF)', 'What made them pay'], d.arms.map((a) => [a.priceChf.toFixed(2), a.survey.answers + ' (' + a.survey.declined + ')', chf(a.survey.bargain), chf(a.survey.tooExpensive), tally(a.survey.reason)])),
       h('p', { class: 'note' }, 'Each answer gives two prices: below the first it is a bargain, above the second it is too expensive. The price people can accept lies between the medians.'),
+      guessTable(d.guess),
       habitsTable(d.habits),
       h('h3', {}, 'Comments'),
       h('ul', {}, d.arms.flatMap((a) => a.survey.comments.map((c) => h('li', {}, a.priceChf.toFixed(2) + ' CHF group: ' + c)))));

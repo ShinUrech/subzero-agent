@@ -23,7 +23,7 @@ const ok = (body: unknown, status = 200) => ({ status, contentType: 'application
 interface Mock { audits: { csvs?: string[] }[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number }; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
 
 /** A page with every network call answered by us: config, Firebase login, our API, YouTube. */
-async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean } = {}): Promise<{ p: Page; m: Mock }> {
+async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean; guess?: boolean } = {}): Promise<{ p: Page; m: Mock }> {
   const m: Mock = { audits: [], events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9 }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
@@ -40,7 +40,7 @@ async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?
     : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })); });
   await p.route('**/api/checkout', (r) => { m.session.adFree = false; return r.fulfill(ok({ url: `${base}/?checkout=success` })); });
   await p.goto(base);
-  if (opts.loggedIn) await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')), await p.reload();
+  if (opts.loggedIn) await p.evaluate((guessed) => { localStorage.setItem('sz-rt', 'rt-1'); if (guessed) localStorage.setItem('sz-guess-ada@example.org', '1'); }, opts.guess !== true), await p.reload();
   return { p, m };
 }
 const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = {}) => {
@@ -149,29 +149,63 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('four questions about subscriptions: offered under the list, validated, sent once, and then not offered again', async () => {
+  it('a guess is asked before the results, sent, compared with what is found, and not asked again', async () => {
+    const { p, m } = await openApp({ loggedIn: true, guess: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('.pv').waitFor();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await p.locator('#modal h2', { hasText: 'One guess before your results' }).waitFor();
+    expect(m.audits).toHaveLength(0);                                      // nothing is read before the guess is answered or skipped
+    await p.locator('#g-count').fill('3.5'); await p.getByRole('button', { name: 'Show my results' }).click();
+    expect(await p.locator('.err').innerText()).toContain('whole number');
+    await p.locator('#g-count').fill('3'); await p.locator('#g-total').fill('40,5');
+    await p.getByRole('button', { name: 'Show my results' }).click();
+    await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ guess_count: 3, guess_chf: 40.5 });
+    await expect.poll(() => m.events.find((e) => e.type === 'guess_result')?.props).toEqual({ found_count: 2, found_chf: 268.9 });   // Netflix 18.90 and Equinox 250 from the mocked reply
+    expect(types(m).indexOf('guess')).toBeLessThan(types(m).indexOf('guess_result'));
+    expect(await p.evaluate(() => localStorage.getItem('sz-guess-ada@example.org'))).toBe('1');
+    await p.context().close();
+  });
+
+  it('the guess can be skipped: the skip is recorded and no comparison is sent', async () => {
+    const { p, m } = await openApp({ loggedIn: true, guess: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('.pv').waitFor();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await p.getByRole('button', { name: 'Skip' }).click();
+    await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ skipped: true });
+    expect(types(m)).not.toContain('guess_result');
+    await p.context().close();
+  });
+
+  it('after the results: which subscriptions are rarely used (with their cost), validated, sent once, and then not offered again', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
-    await p.getByText('4 quick questions about your subscriptions').waitFor();
+    await p.getByText('3 quick questions about your subscriptions').waitFor();
     await p.getByRole('button', { name: 'Answer' }).click();
-    await p.locator('#h-subs').fill('5.5'); await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('.err').innerText()).toContain('whole number');
-    await p.locator('#h-subs').fill('4'); await p.locator('#h-unused').fill('6'); await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('.err').innerText()).toContain('more unused');
-    await p.locator('#h-unused').fill('1'); await p.locator('#h-total').fill('45,5');
-    await p.getByLabel('In the last month').check(); await p.locator('#h-amount').fill('19.90');
-    await p.getByLabel('5 to 30 minutes').check();
+    expect(await p.locator('#modal').innerText()).toContain('Which of these do you rarely use, or are unsure you still need?');
+    await p.locator('#h-sub-1').check();                                   // Equinox, CHF 250.00
+    expect(await p.locator('#h-sum').innerText()).toBe('1 ticked, CHF 250.00 per month.');
+    await p.locator('#h-sub-0').check();                                   // Netflix, CHF 18.90
+    expect(await p.locator('#h-sum').innerText()).toBe('2 ticked, CHF 268.90 per month.');
+    await p.locator('#h-amount').fill('abc'); await p.getByRole('button', { name: 'Send' }).click();
+    expect(await p.locator('.err').innerText()).toContain('amount in CHF');
+    await p.locator('#h-amount').fill('19.90'); await p.getByLabel('In the last month').check(); await p.getByLabel('5 to 30 minutes').check();
     const radios = await p.locator('#modal .radio').all(), box = (await p.locator('#modal').boundingBox())!;
     for (const r of radios) { const b = (await r.boundingBox())!; expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width); }   // every option sits inside the white window
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'habits')?.props).toEqual({ subs_count: 4, monthly_chf: 45.5, unused_count: 1, surprise: 'month', surprise_chf: 19.9, cancel_time: 'lt30m' });
+    await expect.poll(() => m.events.find((e) => e.type === 'habits')?.props).toEqual({ unused_count: 2, unused_chf: 268.9, surprise: 'month', surprise_chf: 19.9, cancel_time: 'lt30m' });
     expect(await p.locator('#habits').isHidden()).toBe(true);
     expect(await p.evaluate(() => localStorage.getItem('sz-habits-ada@example.org'))).toBe('1');   // answered once on this device: not asked again
     await p.context().close();
   });
 
-  it('the subscription questions can be skipped, or postponed with "Not now"', async () => {
+  it('the questions after the results can be skipped, or postponed with "Not now"', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();

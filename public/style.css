@@ -153,3 +153,11 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .pv-name { font-weight:600; font-size:15px; color:var(--ink); overflow-wrap:anywhere; } .pv-name small { display:block; font-weight:400; color:var(--ink3); font-size:13px; }
 .pv-exact { margin-top:10px; } .pv-exact pre { max-height:220px; }
 @media (max-width:560px) { .pv-cols { grid-template-columns:1fr; } }
+
+/* "which do you rarely use": one row per subscription with its monthly cost */
+.chk { display:grid; gap:8px; margin-top:6px; }
+.chk .radio { display:flex; align-items:center; width:100%; }
+.chk .radio span { flex:1; font-weight:600; color:var(--ink); }
+.chk .radio small { color:var(--ink3); white-space:nowrap; }
+.chk input { width:18px; height:18px; flex:none; }
+.note#h-sum { margin:8px 0 0; }

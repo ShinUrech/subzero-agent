@@ -125,7 +125,8 @@
   const wilson = (k, n) => { if (!n) return { p: 0, lo: 0, hi: 0, k, n }; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return { p, k, n, lo: (c - m) / d, hi: (c + m) / d }; };
   const results = () => ({
     accounts: 120, contactable: 74, balanced: true,
-    habits: { answers: 46, subs: { n: 44, median: 6, mean: 6.8 }, monthly: { n: 41, median: 74, mean: 88.3 }, unused: { n: 43, median: 1, mean: 1.6, any: 28 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
+    guess: { guesses: 52, compared: 48, guessCount: { n: 48, median: 4, mean: 4.3 }, foundCount: { n: 48, median: 6, mean: 6.4 }, gapCount: { n: 48, median: 2, mean: 2.1 }, foundMore: wilson(36, 48), guessChf: { n: 40, median: 45, mean: 52.1 }, foundChf: { n: 40, median: 74, mean: 81.5 }, gapChf: { n: 40, median: 24.5, mean: 29.4 } },
+    habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
     arms: [['p290', 41, 38, 14, 9, 7], ['p390', 40, 36, 10, 6, 4], ['p590', 39, 35, 6, 3, 2]].map(([arm, accounts, saw, clicked, checkout, paid]) => ({
       arm, priceChf: ARMS[arm], accounts, sawOffer: saw, clickedOffer: wilson(clicked, saw), reachedCheckout: wilson(checkout, saw), paidTest: wilson(paid, saw),
       usage: { readStatement: accounts - 6, avgSubsFound: 6.4, addedManually: 11, openedChecklist: 23, agentStarted: 31, agentConfirmed: 19, markedCancelled: 15, adsStarted: accounts * 3, adsFinished: accounts * 2 },
