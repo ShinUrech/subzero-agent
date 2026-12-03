@@ -138,6 +138,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('someone who leaves the checkout without paying gets the two price questions too', async () => {
     const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // let the first load finish logging in before leaving the page
     await p.goto(base + '/?checkout=cancel');
     await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
     expect(await p.locator('.radio').count()).toBe(0);            // no "what made you pay": they did not pay
