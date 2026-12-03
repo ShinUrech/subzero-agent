@@ -16,13 +16,15 @@
     return pdfjs;
   }
   let worker = null;
+  let progress = null;   // the current page's progress callback (the worker's logger is set once, when it is created)
   async function ocrWorker(onProgress) {
+    progress = onProgress || null;
     if (!worker) {
       if (!window.Tesseract) await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = '/vendor/tesseract/tesseract.min.js'; s.onload = ok; s.onerror = () => bad(new Error('Could not load the OCR engine.')); document.head.append(s); });
       worker = await Tesseract.createWorker(OCR_LANGS, 1, {
         workerPath: '/vendor/tesseract/worker.min.js', corePath: '/vendor/tesseract/core', langPath: '/vendor/tesseract/lang',
         workerBlobURL: false, gzip: true, cacheMethod: 'none',
-        logger: (m) => { if (onProgress && m.status) onProgress(m.status + (m.progress != null ? ' ' + Math.round(m.progress * 100) + '%' : '')); },
+        logger: (m) => { if (progress && m.status) progress(m.status + (m.progress != null ? ' ' + Math.round(m.progress * 100) + '%' : '')); },
       });
     }
     return worker;

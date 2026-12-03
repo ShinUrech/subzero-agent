@@ -102,10 +102,12 @@
   /** A value that can stand after an account/customer/card/tax label: some digits, not a date, short. */
   const numberish = (v) => { const t = v.trim(); return t.length >= 3 && t.length <= 40 && (digits(t).length >= 4 || /[X*•]{3,}/i.test(t)) && !isDate(t); };
   const BUSINESS = /\b(pymt|payment|plan|county|cnty|city|dept|department|insurance|utilities|tax|treas|treasury|bank|banque|banca|sparkasse|post(?:finance)?|n\.a\.|ag|gmbh|sa|ltd|inc|llc|plc|corp|co\.|company|statement|account|konto|compte|summary|page|seite|balance|saldo|solde|total|period|branch|customer service|service|support|online|www|http|p\.?o\.? box|postfach|division|retail|private|personal|checking|savings|current|premier|rewards|deposit|interest|member fdic|fdic|important|information|details|date|datum)\b/i;
-  const LEGAL_FORM = /\b(?:ag|sa|gmbh|sarl|sàrl|ltd|inc|llc|plc|corp|kg|sagl|spa|s\.a\.|co\.)(?![A-Za-z])/gi;
+  const JOINT = /\s+(?:and|&|\+|und|et|e|y|en)\s+/gi;
+  const LEGAL_FORM =/\b(?:ag|sa|gmbh|sarl|sàrl|ltd|inc|llc|plc|corp|kg|sagl|spa|s\.a\.|co\.)(?![A-Za-z])/gi;
   /** "PEGGY M SUGGS", "Laura Meier", "Herr Hans Muster": looks like a person's name (no digits, 2-5 words, no business words). */
   function nameLike(v) {
-    const t = v.trim().replace(/^(?:herr|frau|mr\.?|mrs\.?|ms\.?|miss|dr\.?|prof\.?|m\.|mme|mlle|madame|monsieur|signor[ae]?|sig\.?|pod|c\/o)\s+/i, '');
+    // joint holders: "Joe and Jane Smith", "Hans & Laura Muster", "Mario e Lucia Rossi" (the joining word is not a name)
+    const t = v.trim().replace(/^(?:herr|frau|mr\.?|mrs\.?|ms\.?|miss|dr\.?|prof\.?|m\.|mme|mlle|madame|monsieur|signor[ae]?|sig\.?|pod|c\/o)\s+/i, '').replace(JOINT, ' ');
     if (!t || /\d/.test(t) || t.length > 60 || BUSINESS.test(t)) return false;
     const w = t.split(/\s+/);
     return w.length >= 2 && w.length <= 5 && w.every((x) => /^[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'.-]*$/.test(x) && /^[A-ZÀ-Þ]/.test(x));
@@ -190,6 +192,15 @@
       if (type === 'name' && (/\d/.test(v) || BUSINESS.test(v.replace(LEGAL_FORM, ' ')) || !/[A-Za-zÀ-ɏ]{2}/.test(v.replace(LEGAL_FORM, ' ')) || v.length > 60 || labelType(v))) return false;
       if (type === 'address' && (v.length > 80 || labelType(v))) return false;
       if (!found.some((f) => f.type === type && f.value === v)) found.push({ type, value: v });
+      // joint holders: each person on their own too ("Joe and Jane Smith" -> "Joe Smith", "Jane Smith"), so either is found elsewhere
+      if (type === 'name') {
+        const people = v.split(JOINT);
+        if (people.length === 2) {
+          const last = people[1].trim().split(/\s+/);
+          const each = [people[0].trim().split(/\s+/).length === 1 && last.length >= 2 ? people[0].trim() + ' ' + last[last.length - 1] : people[0].trim(), people[1].trim()];
+          for (const p of each) if (p.length >= 3 && !found.some((f) => f.type === 'name' && f.value === p)) found.push({ type: 'name', value: p });
+        }
+      }
       return true;
     };
     const lines = m.lines;

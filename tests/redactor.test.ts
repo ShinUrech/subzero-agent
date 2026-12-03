@@ -129,6 +129,13 @@ describe('redactor: pieces', () => {
     const out = R.redact({ text: 'Account holder: JIMMY DALE SUGGS\nATHENE DES:INS ID:LL2 INDNJIMMY D SUGGS | CO | -3.11\nSTATE FARM INDN:BENNY MORGAN CO ID:9 PPD | -8.90' }).text;
     expect(out).not.toMatch(/JIMMY|SUGGS|BENNY|MORGAN/);
   });
+  it('joint holders above the address ("Joe and Jane Smith"), and each of them alone elsewhere', () => {
+    const t = 'Hometown Bank\n123 Main Street\nHometown, USA 10000\n\nJoe and Jane Smith\n100 Elm Street\nHometown, USA 10000\nAccount Number:  123 456 789\nDate | Description | Amount\n1/5/18 | Transfer to Jane Smith savings | 112.89';
+    const r = R.redact({ text: t });
+    expect(r.holderFound).toBe(true);
+    expect(r.text).not.toMatch(/Joe|Jane|Smith|Elm Street|456 789/);
+    expect(r.text).toContain('savings');
+  });
 });
 
 // Layouts of Swiss exports (BCV, PostFinance card/e-finance, UBS card and statement, Corner, Swisscard, camt.053, MT940), own values.
