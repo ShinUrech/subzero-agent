@@ -1,0 +1,97 @@
+/**
+ * Every column the pilot study and the questionnaire may store, in sheet order. Anything else a browser sends is dropped.
+ * No statement content is ever a field: only counts, choices, timings and the names of subscriptions found.
+ */
+import questions from '../../public/study-questions.json' with { type: 'json' };
+
+export type Kind = 'str' | 'num' | 'bool';
+export interface Field { key: string; kind: Kind; max?: number; note: string }
+
+const f = (key: string, kind: Kind, note: string, max?: number): Field => ({ key, kind, note, ...(max ? { max } : {}) });
+
+/** Session and test behaviour. */
+const PILOT: Field[] = [
+  f('source', 'str', 'pilot = 10-minute test + questions; survey = questions only', 10),
+  f('ref', 'str', 'where the link came from (?ref=… in the link, e.g. dp for design partners)', 20),
+  f('variant', 'str', 'privacy screen shown: review (list + exact rows) or summary (summary only); random 50/50', 10),
+  f('started_at', 'str', 'browser time the session started (ISO)', 30),
+  f('last_step', 'str', 'furthest step reached', 20),
+  f('finished', 'bool', 'reached the thank-you page'),
+  f('minutes_total', 'num', 'minutes from start to finish'),
+  f('device', 'str', 'mobile or desktop', 10),
+  f('tried_before', 'str', 'survey only: had they used Subzero before answering', 20),
+  // warm-up
+  f('comfort_pre', 'num', '1-5 before seeing Subzero: how comfortable uploading a bank statement to a new app'),
+  // task 1: add your statement
+  f('t1_choice', 'str', 'own = their real statement, sample = the sample statement', 10),
+  f('t1_sample_reason', 'str', 'why the sample (privacy, no_file, effort, format, other)', 20),
+  f('t1_bank', 'str', 'which bank the statement came from', 20),
+  f('t1_kind', 'str', 'csv, pdf or both', 10),
+  f('t1_files', 'num', 'number of files'),
+  f('t1_read_ok', 'bool', 'the anonymizer could read the file(s)'),
+  f('t1_error', 'str', 'error shown when it could not (no file names)', 160),
+  f('t1_attempts', 'num', 'files tried before one was read'),
+  f('t1_ms', 'num', 'time the anonymizer took, milliseconds'),
+  f('t1_rows_read', 'num', 'rows in the statement'),
+  f('t1_rows_sent', 'num', 'rows that would leave the device'),
+  f('t1_series', 'num', 'regular payments found by the anonymizer'),
+  f('t1_unticked', 'num', 'regular payments the participant unticked'),
+  f('t1_opened_rows', 'bool', 'opened "show exactly what will be sent"'),
+  f('t1_privacy', 'str', 'continued or stopped on the privacy screen', 10),
+  f('t1_seconds', 'num', 'seconds on task 1'),
+  f('trust_device', 'num', '1-5 after the privacy screen: own statement = my private details stayed on my device; sample = I would trust it with my own statement (split them by t1_choice)'),
+  f('comfort_post', 'num', '1-5 after the privacy screen: comfortable using my real statement with Subzero'),
+  // task 2: check the list
+  f('t2_engine', 'str', 'who named the subscriptions: ai or local (rules in the browser)', 10),
+  f('t2_found', 'num', 'subscriptions Subzero listed'),
+  f('t2_correct', 'num', 'marked "yes, I pay this"'),
+  f('t2_not_sub', 'num', 'marked "not a subscription"'),
+  f('t2_wrong_price', 'num', 'marked "price or rhythm is wrong"'),
+  f('t2_missed', 'num', 'subscriptions in the statement that Subzero missed'),
+  f('t2_missed_names', 'str', 'names of the missed ones, as typed', 200),
+  f('subs_found', 'str', 'what Subzero listed: name price/cycle [✓ correct | ✗ not a subscription | ~ wrong price]', 600),
+  f('t2_seconds', 'num', 'seconds on task 2'),
+  f('t2_seq', 'num', '1-7 single ease question for task 2'),
+  // task 3: cancel one
+  f('t3_service', 'str', 'which subscription they chose to cancel', 60),
+  f('t3_agent_first', 'bool', 'the "cancel it for me" card was shown on the left (random 50/50)'),
+  f('t3_method', 'str', 'agent (Subzero does it, asks before the last click) or checklist (link + steps)', 10),
+  f('t3_approved', 'str', 'agent only: yes/no at the final-click question', 5),
+  f('t3_completed', 'bool', 'reached the end of the cancellation (simulated)'),
+  f('t3_seconds', 'num', 'seconds on task 3'),
+  f('t3_seq', 'num', '1-7 single ease question for task 3'),
+];
+
+interface Q { id: string; type: string; max?: number; text?: string }
+const questionText = (id: string) => (questions as { sections: { questions: Q[] }[] }).sections.flatMap((x) => x.questions).find((q) => q.id === id)?.text ?? id;
+const QUESTIONS: Field[] = (questions as { sections: { questions: Q[] }[] }).sections.flatMap((s) => s.questions).map((q) =>
+  q.type === 'likert' || q.type === 'nps' || q.type === 'number' ? f(q.id, 'num', 'questionnaire')
+    : q.type === 'check' ? f(q.id, 'bool', 'questionnaire')
+      : f(q.id, 'str', 'questionnaire', q.type === 'text' ? (q.max ?? 200) : q.type === 'email' ? 120 : 200));
+
+export const FIELDS: Field[] = [...PILOT, ...QUESTIONS];
+/** Sheet columns: id and server time first. */
+export const COLUMNS = ['id', 'updated_at', ...FIELDS.map((x) => x.key)];
+export const COLUMN_NOTES = ['participant (random, made in the browser)', 'server time of the last save', ...FIELDS.map((x) => (x.note === 'questionnaire' ? 'questionnaire: ' + questionText(x.key) : x.note))];
+const BY_KEY = new Map(FIELDS.map((x) => [x.key, x]));
+
+/** A string a spreadsheet would run as a formula (=, +, -, @) gets a leading apostrophe. */
+const safe = (s: string) => (/^[=+\-@\t\r]/.test(s) ? "'" + s : s);
+
+/** Browser record -> only known fields, right types, short strings. Unknown keys and bad values are dropped silently. */
+export function cleanRecord(raw: unknown): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const fd = BY_KEY.get(k);
+    if (!fd || v == null || v === '') continue;
+    if (fd.kind === 'num') { const n = typeof v === 'number' ? v : Number(v); if (Number.isFinite(n) && Math.abs(n) < 1e9) out[k] = Math.round(n * 100) / 100; }
+    else if (fd.kind === 'bool') { if (typeof v === 'boolean') out[k] = v; }
+    else if (typeof v === 'string' || Array.isArray(v)) {
+      const s = (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, fd.max ?? 200);
+      if (k === 'email' && s && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) continue;
+      if (s) out[k] = safe(s);
+    }
+  }
+  return out;
+}

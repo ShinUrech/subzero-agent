@@ -1,0 +1,47 @@
+# The on-device statement anonymizer
+
+`public/anonymizer.js` (logic) and `public/privacy.js` (reading files, the review screen). Used by the app (`/`, `/preview`) and the pilot test (`/pilot`).
+
+## Why on the device
+Sending a raw statement to a server or an AI model sends everything on it: name, address, IBAN, balance, salary, rent, who you pay. The old path (`minimizeCsv` in `src/audit.ts`) cleaned the statement **on our server**, so the raw file still left the user's computer. Now the browser cleans it first and the user sees the result. The server-side cleaning stays as a second layer.
+
+## What leaves the device
+Only payments that repeat at a steady rhythm at about the same price, as `Date,Description,Amount,Currency`, and only the ones the user leaves ticked. For the class fake statement: 127 rows in, 52 rows out (10 regular payments). For the demo UBS export: 142 in, 52 out.
+
+| Removed | How |
+|---|---|
+| Name, address, account number, period, balances at the top | Only the transaction table is read; lines above it are never used. Name phrases found there are also cut from descriptions. |
+| Every column except date, description, amount, currency | Columns are recognised by name (German, French, Italian, English, Dutch, Spanish) or, without a header, by their values. IBAN, BIC, balance, references, transaction ids, card numbers, categories, notes, addresses: dropped. |
+| Incoming money (salary, refunds, money from people) | Sign, debit/credit columns or a D/C indicator column. |
+| Transfers, standing orders, TWINT/Zelle/Tikkie/PayNow to people, top-ups, exchanges | Bank wording in any text column, the transaction-type column (Revolut, N26), and descriptions that start with a common first name. |
+| Cash withdrawals, declined/reverted/pending payments | Keywords and the state column. |
+| One-off and irregular purchases (shops, restaurants, travel) | A series needs the same merchant, the same price (2 charges within 1%, 3 within 10%, 4+ within 25% for a price rise) and a steady rhythm (weekly … yearly). |
+| IBANs, card numbers, e-mails, UPI handles, phone numbers, reference codes, dates and times inside descriptions | Patterns, counted for the review screen. |
+
+## Layouts studied
+- **120 bank import configurations** from Firefly III (30 countries: CH, DE, AT, FR, NL, BE, IT, ES, UK, IE, US, CA …): delimiter, date format, header or not, column roles. Lessons: about 12 banks export no header; dates come as d.m.Y, d/m/Y, m/d/Y, Y-m-d, Ymd, "d M Y"; amounts are signed, split into debit/credit, positive for card spending, or come with a D/C column; most files carry the account IBAN, counterparty names and IBANs, references and notes. [Source](https://github.com/firefly-iii/import-configurations)
+- **Swiss Beancount importers** (PostFinance, ZKB, Neon, Revolut, Swisscard, Raiffeisen): PostFinance's legacy export is Windows-1252 (umlauts break if read as UTF-8, now handled); ZKB puts the card number in the description ("Einkauf ZKB Maestro Karte Nr. …"); Neon has Description + Subject; Revolut has Type and State columns. [Source](https://github.com/tarioch/beancounttools)
+- **8 synthetic PDF statements**: 5 from the Bankstatemently benchmark (Singapore, US credit card, Netherlands, Hong Kong bilingual, French Canada; MIT) and 3 from AyonPal's sample pack (India; MIT). [Benchmark](https://github.com/bankstatemently/bank-statement-parsing-benchmark), [samples](https://github.com/AyonPal/bank-statement-pdf-parser)
+
+The downloaded files are not in the repo (licences, size). The tests (`tests/anonymizer.test.ts`) rebuild 13 layouts synthetically (Revolut, UBS, PostFinance legacy, ZKB, Raiffeisen CH, Neon, N26, Monzo, Chase, ING NL, Wells Fargo without header, Swisscard credit card, Wise), each with personal data that must not come out, plus a PDF page.
+
+## Accuracy on the public PDF samples (text read correctly, before any filtering)
+| File | Transactions read / in the file | Challenges |
+|---|---|---|
+| bsb-001 (SG) | 12 / 12 | debit/credit/balance columns, 4-line descriptions |
+| bsb-002 (US card) | 15 / 15 | charges positive, two date columns |
+| bsb-003 (NL) | 21 / 22 | "1 mei" dates without year, counterparty IBAN lines; the miss shares a line with the page footer |
+| bsb-004 (HK) | 25 / 25 | bilingual headers, two accounts |
+| bsb-005 (CA-FR) | 25 / 25 | "9 408,58" split thousands, "02 janv. 25" |
+| AyonPal × 3 (IN) | 54 / 54 | letter-spaced headers, the date centred in tall rows |
+These are single-month statements, so no subscription can repeat in them; they test reading, not finding. A real statement export should cover 3 to 12 months.
+
+## Should the user see the extracted data?
+We think yes, and we test it rather than guess: the pilot randomises **A** (summary + the list with tick boxes + the exact rows) against **B** (summary only) and compares who continues and how much they trust it (`docs/STUDY.md`). The app uses A until the evidence says otherwise. Our reasons: the list lets people untick what they consider private (rent, a payment to a person), it makes the "nothing else leaves" claim checkable, and it costs one screen.
+
+## Limits
+- Heuristic, not a guarantee: a regular payment to a person whose description has no bank keyword and no common first name (e.g. a monthly debit to a landlord's company) can remain; that is why the list is shown and can be unticked.
+- A yearly subscription charged once in the file cannot be found (ask for 12+ months).
+- Scanned PDFs (images) have no text; the user is asked for a CSV.
+- PDF layouts vary most; CSV is the reliable path.
+- Rent and insurance repeat and are shared unless unticked; the local finder and the AI then leave them out of the subscription list.

@@ -43,6 +43,8 @@ async function toDashboard(p: Page): Promise<void> {
   const file = join(tmpdir(), `fake-${Date.now()}.csv`);
   await dl.saveAs(file);
   await p.locator('#f-file').setInputFiles(file);
+  await p.getByRole('button', { name: 'Read my statement' }).click();
+  await p.locator('.pv').waitFor();                            // the on-device privacy review comes first
   await p.getByRole('button', { name: 'Find my subscriptions' }).click();
   await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
   await p.clock.runFor(2000);
@@ -96,10 +98,10 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
     await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
-    await p.clock.runFor(2000);
-    expect(await p.locator('.err').innerText()).toContain('Could not find the date, description and amount columns');
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.err').waitFor();                           // refused on the device, before the privacy review and before any ad
+    expect(await p.locator('.err').innerText()).toContain('Could not find the date');
+    expect(await p.locator('.pv').count()).toBe(0);
   });
 
   it('insights: totals, a chart that follows the range, a tooltip, a table view and what is due soon', async () => {

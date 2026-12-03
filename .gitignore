@@ -35,3 +35,6 @@ coverage/
 # One-off exploration scripts
 scratch/
 .vercel
+
+# Local pilot study answers (the live ones are in the Google Sheet)
+data/study/

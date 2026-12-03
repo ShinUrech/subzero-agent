@@ -1,0 +1,307 @@
+// The Subzero pilot test: three tasks on the real MVP flow, then the questionnaire. One link, no account, no code.
+// Task 1: add a bank statement (own or sample); it is anonymized ON THIS DEVICE and the participant sees what would leave it.
+// Task 2: check the subscriptions Subzero found (ground truth for detection quality).
+// Task 3: cancel one (simulated): Subzero does it and asks before the final click, or a checklist.
+// Every step is saved to /api/study (Google Sheet). The statement and its rows are never saved or sent, except the
+// anonymized list to the AI model when AI naming is switched on (and the participant is told so).
+(() => {
+  const { h, save, questions, question, sectionPage, progress } = SZStudy;
+  const $ = (id) => document.getElementById(id);
+  const root = $('stage');
+  const s = SZStudy.session('pilot');
+  let cfg = { ai: false, store: true }, Q = null, pages = [];
+  let result = null, excluded = [], subs = [], marks = {}, chosen = null, usedSample = false, detected = false, detecting = false;
+  const tStart = {};
+  const clock = (k) => { tStart[k] = Date.now(); };
+  const secs = (k) => (tStart[k] ? Math.round((Date.now() - tStart[k]) / 1000) : null);
+
+  // Steps, in order. Questionnaire sections come from study-questions.json.
+  const BASE = ['intro', 'warmup', 't1', 't1q', 't2', 't3'];
+  let STEPS = BASE.concat(['done']);
+  const QSKIP = ['occupation', 'subs_count'];   // asked in the warm-up already
+  const at = (step) => STEPS.indexOf(step) + 1;
+  const go = (step) => { s.step = step; const rank = (x) => STEPS.indexOf(x); if (rank(step) > rank(s.data.last_step || 'intro')) s.data.last_step = step; SZStudy.persist(s); render(); scrollTo({ top: 0, behavior: 'smooth' }); };
+  const likert = () => Q.likert;
+  const money = (n) => 'CHF ' + Number(n).toFixed(2);
+
+  function render() {
+    const step = s.step || 'intro';
+    if (!result && ['t1q', 't2', 't3'].includes(step)) { s.step = 't1'; return render(); }   // reloaded mid-task: the statement is not kept, start task 1 again
+    const view = step.startsWith('q:') ? qPage(step.slice(2)) : ({ intro, warmup, t1, t1q, t2, t3, done })[step]();
+    root.replaceChildren(view);
+    const first = root.querySelector('h2'); if (first) { first.setAttribute('tabindex', '-1'); first.focus({ preventScroll: true }); }
+  }
+
+  // ---------------------------------------------------------------- intro and consent
+  function intro() {
+    const ok = h('input', { type: 'checkbox', id: 'consent' });
+    const err = h('div', { class: 'err' });
+    return h('div', { class: 'stage' },
+      h('h2', {}, 'Help us test Subzero'),
+      h('p', { class: 'lead' }, 'Subzero finds the subscriptions in your bank statement and helps you cancel the ones you no longer want. We are a student team (EPFL CS-500) and want to see where it works and where it fails. About 10 minutes.'),
+      h('ol', { class: 'plan' },
+        h('li', {}, h('b', {}, 'Add a bank statement.'), ' Your own if you are comfortable (it is cleaned on your device, you see what would leave it), or our sample.'),
+        h('li', {}, h('b', {}, 'Check the list'), ' of subscriptions Subzero finds.'),
+        h('li', {}, h('b', {}, 'Cancel one.'), ' A simulation: nothing is really cancelled.'),
+        h('li', {}, h('b', {}, 'Answer short questions'), ' (about 5 minutes, mostly clicks).')),
+      h('div', { class: 'hintbox' }, h('b', {}, 'What we store: '), 'your answers, how long each step took, counts (rows read, rows that would be shared), and the names and prices of the subscriptions found. ',
+        h('b', {}, 'Never your statement'), ', your name, IBAN or any transaction. ' + (cfg.ai ? 'To name the subscriptions, the cleaned-up list of regular payments (date, name, amount) is sent to an AI model (Anthropic Claude) and not kept. ' : '') + 'Your e-mail only if you give it at the end.'),
+      h('label', { class: 'check consent', for: 'consent' }, ok, h('span', {}, 'I agree to take part. I can stop at any time, and I can ask for my answers to be deleted.')),
+      err,
+      h('div', { class: 'btns' }, h('button', { onclick: () => { if (!ok.checked) { err.textContent = 'Please tick the box to start.'; return; } save(s, { source: 'pilot', variant: s.data.variant || (Math.random() < 0.5 ? 'review' : 'summary'), last_step: 'warmup' }); go('warmup'); } }, 'Start the test')),
+      h('p', { class: 'alt' }, 'No time for the test? ', h('a', { href: '/survey' + location.search }, 'Only answer the questions'), ' · ', h('a', { href: '/preview', target: '_blank', rel: 'noopener' }, 'Look at the app first')));
+  }
+
+  // ---------------------------------------------------------------- warm-up: three questions before seeing anything
+  function warmup() {
+    const qs = Q.sections.flatMap((x) => x.questions);
+    const comfort = { id: 'comfort_pre', type: 'scale', text: 'How comfortable would you be uploading your bank statement to a new app like this?', labels: ['Very uncomfortable', 'Uncomfortable', 'Neutral', 'Comfortable', 'Very comfortable'] };
+    return h('div', { class: 'stage' }, progress(at('warmup'), STEPS.length),
+      h('h2', {}, 'Before we start'),
+      ...['occupation', 'subs_count'].map((id) => question(qs.find((q) => q.id === id), s.data, () => SZStudy.persist(s), likert())),
+      question(comfort, s.data, () => SZStudy.persist(s), likert()),
+      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); clock('t1'); go('t1'); } }, 'Next')));
+  }
+
+  // ---------------------------------------------------------------- task 1: add a statement
+  const EXPORT_TIPS = [
+    ['UBS', 'E-Banking → Accounts → choose the account → Transactions → Export (CSV).'],
+    ['PostFinance', 'E-Finance → Accounts → Transactions → choose the period → Export (CSV) or download the statement PDF.'],
+    ['Raiffeisen', 'E-Banking → Accounts → Transactions → Export (CSV) or the monthly statement PDF.'],
+    ['ZKB and cantonal banks', 'E-Banking → Account → Transactions / Kontobewegungen → Export / Download (CSV or PDF).'],
+    ['Revolut', 'App → account → Statement → Excel/CSV or PDF → choose a period → Generate.'],
+    ['Neon, Yuh, Wise', 'App → account → Statements / Export → CSV or PDF.'],
+  ];
+  function t1() {
+    if (!tStart.t1) clock('t1');
+    const bank = { id: 't1_bank', type: 'single', text: 'Which bank is it from? (optional)', options: [['ubs', 'UBS'], ['postfinance', 'PostFinance'], ['raiffeisen', 'Raiffeisen'], ['cantonal', 'ZKB / cantonal'], ['revolut', 'Revolut'], ['neobank_ch', 'Neon / Yuh / Zak'], ['wise', 'Wise'], ['foreign', 'Bank abroad'], ['other', 'Other']] };
+    const err = h('div', { class: 'err', role: 'alert' });
+    const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,text/csv,application/pdf', multiple: '', hidden: true, onchange: (e) => { readOwn([...e.target.files]); e.target.value = ''; } });
+    const zone = h('div', { class: 'drop', tabindex: '0', role: 'button', 'aria-label': 'Choose your bank statement, CSV or PDF',
+      onclick: () => input.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+      ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); }, ondragleave: () => zone.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); readOwn([...e.dataTransfer.files]); } },
+      h('b', {}, 'Drop your statement here'), h('small', {}, 'CSV or PDF · 3 months or more · several files are fine'));
+    async function readOwn(files) {
+      if (!files.length) return;
+      err.textContent = '';
+      const bad = files.map(SZPrivacy.check).find(Boolean);
+      if (bad) { err.textContent = bad; return; }
+      zone.replaceChildren(h('b', {}, 'Reading on this device…'), h('small', {}, 'nothing is sent'));
+      s.data.t1_attempts = (s.data.t1_attempts || 0) + 1;
+      try {
+        result = await SZPrivacy.read(files);
+        if (!result.series.length) throw new Error('No payments that repeat at a steady rhythm in ' + (files.length > 1 ? 'these files' : 'this file') + '. A longer period (3 months or more) usually helps.');
+        usedSample = false;
+        save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_kind: result.kinds, t1_files: files.length, t1_ms: result.ms, t1_rows_read: result.rowsRead, t1_series: result.series.length });
+        privacyScreen();
+      } catch (e) {
+        const msg = String(e.message || 'Could not read the file.').replace(/^[^:]{1,80}\.(csv|pdf|txt): /i, '');
+        save(s, { t1_read_ok: false, t1_error: msg.slice(0, 160), t1_kind: files.some(SZPrivacy.isPdf) ? 'pdf' : 'csv' });
+        err.textContent = msg + ' You can try another file, or use the sample.';
+        zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV or PDF'));
+      }
+    }
+    const reasons = [['privacy', 'I don\'t want to share my statement'], ['no_file', 'I don\'t have one at hand'], ['effort', 'Exporting it is too much effort'], ['format', 'My file did not work'], ['other', 'Other reason']];
+    let reason = null;
+    const why = h('div', { class: 'why', hidden: true },
+      h('div', { class: 'qt' }, 'Fine! Quick question first: why the sample?'),
+      h('div', { class: 'chips' }, reasons.map(([v, l]) => h('button', { type: 'button', class: 'chip', onclick: (e) => { reason = v; why.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); go2.disabled = false; } }, l))),
+      h('div', { class: 'btns' }));
+    const go2 = h('button', { disabled: true, onclick: async () => {
+      const text = await fetch('/sample.csv').then((r) => r.text());
+      result = await SZPrivacy.readText('sample.csv', text); usedSample = true;
+      save(s, { t1_choice: s.data.t1_privacy === 'stopped' ? 'own' : 'sample', t1_sample_reason: reason || (s.data.t1_read_ok === false ? 'format' : 'other'), t1_rows_read: s.data.t1_choice === 'own' ? s.data.t1_rows_read : result.rowsRead });
+      privacyScreen();
+    } }, 'Continue with the sample');
+    why.querySelector('.btns').append(go2);
+    return h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 1 of 3'),
+      h('h2', {}, 'Add a bank statement'),
+      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF, the last 3 to 12 months) and drop it below. Subzero reads it here, on your device, removes your personal data and shows you what would leave it. Nothing is sent before you agree.'),
+      h('details', { class: 'tips' }, h('summary', {}, 'How do I export my statement?'),
+        h('ul', {}, EXPORT_TIPS.map(([b, t]) => h('li', {}, h('b', {}, b + ': '), t))),
+        h('p', { class: 'note' }, 'Menus differ between banks and change often. Look for "Export", "Download" or "Statement". A PDF statement works too.')),
+      zone, input, err,
+      question(bank, s.data, () => SZStudy.persist(s), likert()),
+      h('p', { class: 'alt' }, 'Rather not, or no statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); why.hidden = false; why.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 'Use our sample statement')),
+      why);
+  }
+
+  // The privacy screen. Variant A ("review"): summary + the list with tick boxes + the exact rows. Variant B ("summary"): the summary only.
+  function privacyScreen() {
+    excluded = [];
+    let opened = false;
+    const variant = s.data.variant || 'review';
+    const cont = h('button', { onclick: () => {
+      const sent = result.series.filter((x) => !excluded.includes(x.id)).reduce((n, x) => n + x.count, 0);
+      const patch = { t1_seconds: secs('t1') };
+      if (!usedSample) Object.assign(patch, { t1_privacy: 'continued', t1_rows_sent: sent, t1_unticked: excluded.length, t1_opened_rows: opened });
+      save(s, patch); go('t1q');
+    } }, usedSample ? 'Continue' : 'Continue with these payments');
+    const stop = usedSample ? false : h('button', { class: 'ghost', onclick: () => {
+      save(s, { t1_privacy: 'stopped', t1_opened_rows: opened, t1_seconds: secs('t1') });
+      root.replaceChildren(h('div', { class: 'stage' }, h('h2', {}, 'Nothing was sent'), h('p', { class: 'lead' }, 'Thank you, that is useful to know. You can still try the rest of Subzero with our sample statement.'),
+        h('div', { class: 'btns' }, h('button', { onclick: async () => { const text = await fetch('/sample.csv').then((r) => r.text()); result = await SZPrivacy.readText('sample.csv', text); usedSample = true; s.data.t1_sample_reason = 'privacy'; privacyScreen(); } }, 'Continue with the sample'))));
+    } }, 'Stop, I don\'t want to share this');
+    root.replaceChildren(h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 1 of 3' + (usedSample ? ' · sample statement' : '')),
+      h('h2', {}, 'This is all that would leave your device'),
+      SZPrivacy.panel(result, { variant, onChange: (x) => { excluded = x; cont.disabled = excluded.length === result.series.length; }, onExpand: () => { opened = true; } }),
+      h('div', { class: 'btns' }, cont, stop)));
+  }
+
+  function t1q() {
+    // Same column for both groups (t1_choice tells them apart); people who used the sample answer it for their own statement, hypothetically.
+    const qa = { id: 'trust_device', type: 'likert', text: usedSample ? 'If I used my own statement, I trust Subzero would keep my name, IBAN and other private details on my device.' : 'Subzero kept my name, IBAN and other private details on my device.' };
+    const qb = { id: 'comfort_post', type: 'scale', text: 'How comfortable would you now be using your real statement with Subzero?', labels: ['Very uncomfortable', 'Uncomfortable', 'Neutral', 'Comfortable', 'Very comfortable'] };
+    return h('div', { class: 'stage' }, progress(at('t1q'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 1 of 3 · two questions'),
+      h('h2', {}, 'How did that feel?'),
+      question(qa, s.data, () => SZStudy.persist(s), likert()), question(qb, s.data, () => SZStudy.persist(s), likert()),
+      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); subs = []; marks = {}; detected = false; clock("t2"); go("t2"); } }, 'Next: task 2')));
+  }
+
+  // ---------------------------------------------------------------- task 2: check the list
+  async function detect() {
+    const csv = SZAnon.toCsv(result, excluded);
+    if (cfg.ai) {
+      try {
+        const r = await fetch('/api/study', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'detect', id: s.id, csv }) });
+        const d = await r.json();
+        if (r.ok && Array.isArray(d.subs)) return { engine: 'ai', subs: d.subs };
+      } catch { /* fall back to the rules below */ }
+    }
+    return { engine: 'local', subs: SZAnon.findSubscriptions(result, pages, excluded) };
+  }
+  function t2() {
+    const wrap = h('div', { class: 'stage' }, progress(at('t2'), STEPS.length), h('p', { class: 'kicker' }, 'Task 2 of 3'), h('h2', {}, 'Check what Subzero found'),
+      h('p', { class: 'lead' }, 'Naming your subscriptions…'), h('div', { class: 'prog' }, h('i', { style: 'width:60%;transition-duration:3s' })));
+    if (!detected) {
+      if (!detecting) {
+        detecting = true;
+        detect().then((d) => { subs = d.subs.map((x, i) => ({ ...x, k: 'k' + i })); s.data.t2_engine = d.engine; detected = true; detecting = false; if (s.step === 't2') root.replaceChildren(t2list()); });
+      }
+      return wrap;
+    }
+    return t2list();
+  }
+  function t2list() {
+    // With the sample, nobody "pays" anything: they judge whether each entry looks like a subscription. Only own statements count for accuracy.
+    const label = usedSample
+      ? { yes: '✓ Looks like a subscription', no: '✗ Not a subscription', price: '~ Price or rhythm looks wrong' }
+      : { yes: '✓ Yes, I pay this', no: '✗ Not a subscription', price: '~ Price or rhythm wrong' };
+    const rows = h('ul', { class: 'found' });
+    const missedBox = h('div', { class: 'missed', hidden: true });
+    const missedIn = h('input', { type: 'text', class: 'qin', maxlength: '200', placeholder: 'e.g. Spotify, Zattoo', 'aria-label': 'Names of the subscriptions Subzero missed' });
+    missedBox.append(h('div', { class: 'qt sm' }, 'Which ones? (names, separated by commas)'), missedIn);
+    let missed = null;
+    const err = h('div', { class: 'err', role: 'alert' });
+    const draw = () => rows.replaceChildren(...subs.map((x) => h('li', { class: 'frow' },
+      h('div', { class: 'fname' }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle + (x.lastCharge ? ' · last ' + new Date(x.lastCharge + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''))),
+      h('div', { class: 'verdict', role: 'radiogroup', 'aria-label': 'Is ' + x.name + ' right?' }, Object.entries(label).map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': marks[x.k] === k ? 'true' : 'false', class: 'chip sm v-' + k + (marks[x.k] === k ? ' on' : ''), onclick: () => { marks[x.k] = k; draw(); } }, l))))));
+    draw();
+    const seq = { id: 't2_seq', type: 'seq', text: 'Overall, how easy or difficult was it to get this list?' };
+    return h('div', { class: 'stage' }, progress(at('t2'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 2 of 3' + (usedSample ? ' · sample statement' : '')),
+      h('h2', {}, 'Check what Subzero found'),
+      h('p', { class: 'lead' }, usedSample ? 'This is what Subzero found in the sample statement (not yours, so there is no right answer about what you pay). Does each entry look like a subscription to you?' : 'Is each one a subscription you pay for, at that price?'),
+      subs.length ? rows : h('p', { class: 'hintbox' }, 'Subzero did not find any subscription in this statement.'),
+      h('div', { class: 'q' }, h('div', { class: 'qt' }, usedSample ? 'Is anything missing that looks like a subscription?' : 'Did Subzero miss a subscription that is in this statement?'),
+        h('div', { class: 'chips' }, [['no', 'No'], ['yes', 'Yes']].map(([v, l]) => h('button', { type: 'button', class: 'chip', onclick: (e) => { missed = v; e.currentTarget.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); missedBox.hidden = v !== 'yes'; } }, l))),
+        missedBox),
+      question(seq, s.data, () => SZStudy.persist(s), likert()),
+      err,
+      h('div', { class: 'btns' }, h('button', { onclick: () => {
+        if (subs.some((x) => !marks[x.k])) { err.textContent = 'Please mark each entry (✓, ✗ or ~).'; return; }
+        if (!missed) { err.textContent = 'Please say whether Subzero missed one.'; return; }
+        const names = missed === 'yes' ? missedIn.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [];
+        const count = (k) => subs.filter((x) => marks[x.k] === k).length;
+        save(s, { t2_found: subs.length, t2_correct: count('yes'), t2_not_sub: count('no'), t2_wrong_price: count('price'), t2_missed: missed === 'yes' ? Math.max(1, names.length) : 0, t2_missed_names: names.join(', '), t2_seconds: secs('t2'),
+          subs_found: subs.map((x) => x.name + ' ' + Number(x.amount).toFixed(2) + '/' + (x.cycle === 'year' ? 'y' : 'm') + ' ' + ({ yes: '✓', no: '✗', price: '~' })[marks[x.k]]).join('; ') + (usedSample ? ' [sample]' : '') });
+        chosen = null; clock('t3'); go('t3');
+      } }, 'Next: task 3')));
+  }
+
+  // ---------------------------------------------------------------- task 3: cancel one (simulated)
+  function t3() {
+    const list = subs.filter((x) => marks[x.k] !== 'no');
+    const pool = (list.length ? list : [{ name: 'Netflix', amount: 18.9, cycle: 'month', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', k: 'demo' }]);
+    if (!chosen) {
+      return h('div', { class: 'stage' }, progress(at('t3'), STEPS.length),
+        h('p', { class: 'kicker' }, 'Task 3 of 3'), h('h2', {}, 'Cancel one subscription'),
+        h('p', { class: 'lead' }, 'Pick one you would like to get rid of (or just pretend). ', h('b', {}, 'This is a simulation: nothing will really be cancelled.')),
+        h('div', { class: 'pick' }, pool.map((x) => h('button', { type: 'button', class: 'pickrow', onclick: () => { chosen = x; save(s, { t3_service: x.name }); render(); } }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle)))));
+    }
+    // Which option is on the left is random per participant (and stored), so a preference for the first card can be seen.
+    if (s.data.t3_agent_first == null) save(s, { t3_agent_first: Math.random() < 0.5 });
+    const cards = [
+      h('button', { type: 'button', class: 'card2', onclick: () => agent() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '⚡'), h('b', {}, 'Cancel it for me'), h('small', {}, 'Subzero opens the cancel page, goes through the steps and asks you before the final click.')),
+      h('button', { type: 'button', class: 'card2', onclick: () => checklist() }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '📝'), h('b', {}, 'Show me how'), h('small', {}, 'You get the link to the cancel page and a short checklist, and do it yourself.'))];
+    if (!s.data.t3_agent_first) cards.reverse();
+    return h('div', { class: 'stage' }, progress(at('t3'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 3 of 3 · ' + chosen.name), h('h2', {}, 'How do you want to cancel ' + chosen.name + '?'),
+      h('div', { class: 'cards2' }, cards),
+      h('p', { class: 'note' }, 'Simulation: nothing will really be cancelled.'),
+      h('p', { class: 'alt' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); chosen = null; render(); } }, 'Pick another subscription')));
+  }
+  function agent() {
+    save(s, { t3_method: 'agent' });
+    const STEPS_A = ['Opened the ' + chosen.name + ' account page', 'Found the membership settings', 'Started the cancellation', 'Said no to the "stay with us" offer', 'Reached the last page and stopped before the final button'];
+    const ul = h('ul', { class: 'steps' });
+    const box = h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3 · simulation'), h('h2', {}, 'Cancelling ' + chosen.name + '…'), ul, h('p', { class: 'note' }, 'Simulation. In the product, Subzero does this in a browser on our server; nothing is cancelled until you say so.'));
+    root.replaceChildren(box);
+    let i = 0;
+    const tick = setInterval(() => {
+      ul.append(h('li', {}, STEPS_A[i++]));
+      if (i < STEPS_A.length) return;
+      clearInterval(tick);
+      box.append(h('p', { class: 'ask' }, h('b', {}, 'Cancel your ' + chosen.name + ' subscription now?')),
+        h('div', { class: 'btns' },
+          h('button', { onclick: () => finish3('yes', h('p', { class: 'lead' }, chosen.name + ' is cancelled (simulated). In the real product Subzero presses the final button and checks the confirmation page.')) }, 'Yes, cancel it'),
+          h('button', { class: 'ghost', onclick: () => finish3('no', h('p', { class: 'lead' }, 'Stopped. Nothing was cancelled.')) }, 'No, stop')));
+    }, 900);
+  }
+  function checklist() {
+    save(s, { t3_method: 'checklist' });
+    const url = chosen.cancelUrl && /^https:\/\//.test(chosen.cancelUrl) ? chosen.cancelUrl : 'https://www.google.com/search?q=' + encodeURIComponent('how to cancel ' + chosen.name + ' subscription');
+    root.replaceChildren(h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3 · checklist'), h('h2', {}, 'How to cancel ' + chosen.name),
+      chosen.hint ? h('p', { class: 'hintbox' }, chosen.hint) : false,
+      h('ol', { class: 'how' }, h('li', {}, 'Log in to your ' + chosen.name + ' account.'), h('li', {}, 'Open the billing, plan or membership page and choose cancel.'), h('li', {}, 'Say no to discounts, pauses and plan changes if you have decided.'), h('li', {}, 'Keep the confirmation e-mail or take a screenshot.'), h('li', {}, 'Check your next statement: there should be no new charge.')),
+      h('p', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, chosen.cancelUrl ? 'Open the ' + chosen.name + ' cancel page' : 'Search how to cancel ' + chosen.name), ' (opens a new tab; you do not need to cancel for real).'),
+      h('div', { class: 'btns' }, h('button', { onclick: () => finish3('', h('p', { class: 'lead' }, 'Done.')) }, 'I know what to do'))));
+  }
+  function finish3(approved, msg) {
+    const seq = { id: 't3_seq', type: 'seq', text: 'Overall, how easy or difficult was cancelling with Subzero?' };
+    save(s, { t3_approved: approved, t3_completed: true, t3_seconds: secs('t3') });
+    root.replaceChildren(h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3'), h('h2', {}, 'Done'), msg,
+      question(seq, s.data, () => SZStudy.persist(s), likert()),
+      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); go(STEPS[at('t3')]); } }, 'Next: a few questions'))));
+  }
+
+  // ---------------------------------------------------------------- questionnaire and the end
+  function qPage(id) {
+    const sec = Q.sections.find((x) => x.id === id);
+    const i = STEPS.indexOf('q:' + id);
+    return sectionPage(sec, s.data, likert(), { skip: QSKIP, step: i + 1, steps: STEPS.length,
+      onBack: () => go(STEPS[i - 1]),
+      onNext: () => { const next = STEPS[i + 1]; save(s, next === 'done' ? { finished: true, minutes_total: Math.round((Date.now() - s.t0) / 6000) / 10 } : {}); go(next); } });
+  }
+  function done() {
+    return h('div', { class: 'stage center' },
+      h('h2', {}, 'Thank you!'),
+      h('p', { class: 'lead' }, 'Your answers are saved. They help us decide what to fix next in Subzero.'),
+      h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
+      h('div', { class: 'btns' }, h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the full Subzero app'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
+      h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link and quote this code: ' + s.id.slice(0, 8)));
+  }
+
+  // ---------------------------------------------------------------- start
+  (async () => {
+    root.replaceChildren(h('div', { class: 'stage' }, h('p', {}, 'Loading…')));
+    [Q, cfg, pages] = await Promise.all([questions(), fetch('/api/study').then((r) => r.json()).catch(() => ({ ai: false })), fetch('/cancel-pages.json').then((r) => r.json()).catch(() => [])]);
+    STEPS = BASE.concat(Q.sections.map((x) => 'q:' + x.id), ['done']);
+    if (s.data.finished) s.step = 'done';
+    render();
+  })();
+})();

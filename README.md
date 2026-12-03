@@ -4,6 +4,11 @@ MVP to test the **technical feasibility** and **operating cost** of an agent tha
 
 Part of the CS-500 AI Product Management project (Group 11). The fake-door site and pricing test live in a separate project; this repository only holds the agent.
 
+## Pilot study and on-device anonymizer (December 2026)
+- **Statements are anonymized on the user's device** before anything is sent: `public/anonymizer.js` (CSV and PDF), review screen in `public/privacy.js`. What is removed, the layouts studied and the accuracy: `docs/ANONYMIZER.md`.
+- **Pilot test + questionnaire** for design partners and anyone with the link (no account, no code): `/pilot` (10 minutes, 3 tasks, then questions), `/survey` (questions only). Answers go to a Google Sheet with a live Summary tab. Plan, thresholds and setup: `docs/STUDY.md`.
+- Run locally: `npm run dev` then http://localhost:8790/pilot (also `/survey`, `/preview`, `/study-results`).
+
 ## Scope (agreed)
 - Services: Netflix, Spotify, Disney+, GitHub
 - Scripted flow per service, with an AI fallback (page text first, screenshots only if that fails)

@@ -14,7 +14,9 @@
     "serve": "node --env-file-if-exists=.env --import tsx src/serve.ts",
     "wait": "node --import tsx scripts/wait-for-click.mts",
     "stripe:setup": "node --import tsx scripts/stripe-setup.mts",
-    "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts"
+    "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts",
+    "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.mts",
+    "study:report": "node --import tsx scripts/study-report.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "pdfjs-dist": "^6.5.438",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"

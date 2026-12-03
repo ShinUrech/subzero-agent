@@ -1,0 +1,88 @@
+{
+  "likert": ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
+  "sections": [
+    {
+      "id": "about",
+      "title": "About you",
+      "intro": "So we can see which kinds of people Subzero works for.",
+      "questions": [
+        { "id": "occupation", "type": "single", "text": "What do you do?", "options": [["student", "Student (Bachelor or Master)"], ["phd", "PhD or researcher"], ["employed_ft", "Employed full-time"], ["employed_pt", "Employed part-time"], ["self", "Self-employed"], ["looking", "Looking for work"], ["other", "Other"]] },
+        { "id": "age", "type": "single", "text": "Your age", "options": [["u18", "Under 18"], ["18_24", "18 to 24"], ["25_34", "25 to 34"], ["35_44", "35 to 44"], ["45_54", "45 to 54"], ["55p", "55 or older"]] },
+        { "id": "country", "type": "single", "text": "Where do you live?", "options": [["ch", "Switzerland"], ["eu", "EU / EEA"], ["uk", "United Kingdom"], ["na", "USA or Canada"], ["other", "Elsewhere"]] },
+        { "id": "banks", "type": "multi", "text": "Which banks do you use? (all that apply)", "options": [["ubs", "UBS"], ["postfinance", "PostFinance"], ["raiffeisen", "Raiffeisen"], ["cantonal", "ZKB or another cantonal bank"], ["revolut", "Revolut"], ["neobank_ch", "Neon, Yuh, Zak or another Swiss app bank"], ["wise", "Wise"], ["foreign", "A bank outside Switzerland"], ["other", "Other"]] },
+        { "id": "subs_count", "type": "single", "text": "How many paid subscriptions do you have?", "options": [["0", "None"], ["1_2", "1 to 2"], ["3_5", "3 to 5"], ["6_10", "6 to 10"], ["11p", "More than 10"]] },
+        { "id": "subs_spend", "type": "single", "text": "Roughly how much do they cost you per month in total?", "options": [["lt20", "Under CHF 20"], ["20_50", "CHF 20 to 50"], ["50_100", "CHF 50 to 100"], ["100_200", "CHF 100 to 200"], ["gt200", "Over CHF 200"], ["dk", "No idea"]] },
+        { "id": "tracking", "type": "multi", "text": "How do you keep track of them today? (all that apply)", "options": [["none", "I don't"], ["bank_app", "I look at my bank app or statement"], ["sheet", "Spreadsheet or notes"], ["calendar", "Calendar reminders"], ["app", "A budgeting or subscription app"], ["other", "Other"]] },
+        { "id": "unwanted_charge", "type": "single", "text": "When did you last pay for a subscription you no longer wanted?", "options": [["month", "In the last month"], ["quarter", "1 to 3 months ago"], ["year", "3 to 12 months ago"], ["older", "More than a year ago"], ["never", "Never"]] },
+        { "id": "cancel_time", "type": "single", "text": "How long did your last cancellation take?", "options": [["never", "I never cancelled one"], ["lt5m", "Under 5 minutes"], ["lt30m", "5 to 30 minutes"], ["lt2h", "30 minutes to 2 hours"], ["gt2h", "More than 2 hours"], ["days", "Several days (a letter, a reply)"]] }
+      ]
+    },
+    {
+      "id": "ease",
+      "title": "Using Subzero",
+      "intro": "How far do you agree?",
+      "questions": [
+        { "id": "l_easy", "type": "likert", "text": "Subzero was easy to use." },
+        { "id": "l_understand", "type": "likert", "text": "I understood what Subzero was doing at each step." },
+        { "id": "l_accurate", "type": "likert", "text": "The subscriptions Subzero found were correct." },
+        { "id": "l_needs", "type": "likert", "text": "Subzero does what I would need it to do." },
+        { "id": "l_again", "type": "likert", "text": "I would use Subzero again with my next statement." }
+      ]
+    },
+    {
+      "id": "cancel",
+      "title": "One-click cancellation",
+      "intro": "Subzero can do the cancellation steps for you and stop before the final click, so you confirm.",
+      "questions": [
+        { "id": "l_cancel_important", "type": "likert", "text": "Having Subzero cancel for me is important to me." },
+        { "id": "l_agent_trust", "type": "likert", "text": "I would let Subzero cancel a real subscription for me, as long as it asks before the final click." },
+        { "id": "cancel_pref", "type": "single", "text": "How should Subzero cancel?", "options": [["auto", "Fully automatic, no question asked"], ["confirm", "Do the steps, ask me before the final click"], ["guide", "Just give me the link and the steps"], ["self", "I'd rather do it all myself"]] },
+        { "id": "cancel_worry", "type": "multi", "max": 2, "text": "What would worry you most? (up to 2)", "options": [["wrong", "It cancels the wrong thing"], ["password", "It needs my password for that service"], ["stuck", "It gets stuck halfway"], ["offer", "I miss a discount the service would have offered"], ["nothing", "Nothing worries me"]] }
+      ]
+    },
+    {
+      "id": "privacy",
+      "title": "Your bank statement",
+      "intro": "Subzero reads the statement on your device and removes your personal data before anything is sent.",
+      "questions": [
+        { "id": "l_priv_understand", "type": "likert", "text": "I understand which data from my statement leaves my device." },
+        { "id": "l_priv_trust", "type": "likert", "text": "I trust that my name, IBAN and other private details stay on my device." },
+        { "id": "l_priv_see", "type": "likert", "text": "Seeing exactly what is shared makes me more comfortable using Subzero." },
+        { "id": "l_keep_list", "type": "likert", "text": "I'm fine with Subzero keeping the cleaned-up list (names, prices, dates) to remind me before renewals." },
+        { "id": "data_pref", "type": "single", "text": "How would you prefer to give Subzero your payments?", "options": [["statement", "Upload a statement, cleaned on my device (as now)"], ["bank_link", "Connect my bank account directly"], ["email", "Forward my receipt e-mails"], ["manual", "Type my subscriptions in myself"], ["none", "I would not share this at all"]] }
+      ]
+    },
+    {
+      "id": "price",
+      "title": "Price, free version and ads",
+      "intro": "Subzero is free with ads. Premium removes the ads and lets Subzero cancel for you.",
+      "questions": [
+        { "id": "plan_choice", "type": "single", "text": "If Subzero launched today, what would you pick?", "options": [["free_ads", "Free, with ads"], ["premium_290", "Premium, CHF 2.90 a month (no ads, Subzero cancels for you)"], ["one_time", "A one-time clean-up for CHF 19"], ["none", "I would not use it"]] },
+        { "id": "price_bargain", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would Premium be a bargain?" },
+        { "id": "price_too_much", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would it be too expensive to consider?" },
+        { "id": "ads_ok", "type": "single", "text": "In the free version, how many short (15 s) ads per visit would you accept?", "options": [["0", "None, I'd rather pay"], ["1", "1"], ["2", "2"], ["3p", "3 or more"], ["never_ads", "I would not use an app with ads"]] },
+        { "id": "ad_format", "type": "multi", "text": "Which kinds of ads are acceptable to you? (all that apply)", "options": [["video", "A short video before results"], ["banner", "A banner on the page"], ["offers", "Offers for cheaper plans of services I use"], ["none", "None"]] },
+        { "id": "premium_features", "type": "multi", "max": 3, "text": "Which would you pay for? (up to 3)", "options": [["agent", "Subzero cancels for me"], ["no_ads", "No ads"], ["reminders", "Reminders before renewals and trial ends"], ["price_alerts", "Alerts when a price goes up"], ["multi_bank", "Several banks and cards at once"], ["family", "Shared and family subscriptions"], ["none", "None of these"]] }
+      ]
+    },
+    {
+      "id": "overall",
+      "title": "Overall",
+      "questions": [
+        { "id": "pmf", "type": "single", "text": "How would you feel if you could no longer use Subzero?", "options": [["very", "Very disappointed"], ["somewhat", "Somewhat disappointed"], ["not", "Not disappointed"]] },
+        { "id": "nps", "type": "nps", "text": "How likely are you to recommend Subzero to a friend?" },
+        { "id": "open_one_thing", "type": "text", "max": 200, "optional": true, "text": "Optional: what one thing would make you use Subzero regularly?" },
+        { "id": "open_worry", "type": "text", "max": 200, "optional": true, "text": "Optional: did anything confuse or worry you?" }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "Stay in touch (optional)",
+      "questions": [
+        { "id": "email", "type": "email", "text": "Your e-mail, if you want us to reach you" },
+        { "id": "followup_ok", "type": "check", "text": "You may contact me for a 15-minute follow-up chat." },
+        { "id": "launch_ok", "type": "check", "text": "Tell me when Subzero launches." }
+      ]
+    }
+  ]
+}
