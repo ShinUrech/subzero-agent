@@ -1,0 +1,686 @@
+// Subzero statement anonymizer. Runs ON THE USER'S DEVICE (browser), never sends anything anywhere.
+//
+// Input: a bank statement as CSV text (any bank layout we could study) or as text lines from a PDF.
+// Output: only what Subzero needs to find subscriptions, in a small CSV ("Date,Description,Amount,Currency"):
+//   - only spending that repeats at a regular rhythm (weekly ... yearly) at about the same price;
+//   - descriptions with names, IBANs, card numbers, e-mails, phone numbers and reference codes cut out;
+//   - nothing from the statement header (name, address, account number, balances) and no other column.
+// Plus a report of everything that was removed, for the privacy screen.
+//
+// Pure functions, no DOM, no network. Works in the browser (window.SZAnon) and in Node tests (globalThis.SZAnon).
+(function (root) {
+  'use strict';
+
+  // ---------------------------------------------------------------- text and numbers
+  const fold = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+  /** Bytes -> text. UTF-8 first; banks like PostFinance still export Windows-1252, so fall back to it (umlauts survive). */
+  function decode(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b.subarray(2));
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^﻿/, ''); }
+    catch { return new TextDecoder('windows-1252').decode(b); }
+  }
+
+  /** "1'234.50", "1.234,50", "-18.90", "18.90-", "(18.90)", "CHF -18.90", "18,90 €", "9 408,58", "12.00 CR" -> number, else NaN. */
+  function parseAmount(raw) {
+    let t = String(raw == null ? '' : raw).trim();
+    if (!t || !/\d/.test(t)) return NaN;
+    if (/[a-z]{4,}/i.test(t.replace(/\b(CHF|EUR|USD|GBP|SGD|CAD|AUD|INR|SEK|NOK|DKK|PLN|CZK|HUF|JPY|CR|DR)\b/gi, ''))) return NaN;   // words: not an amount
+    t = t.replace(/[−–‒]/g, '-');
+    let neg = /^\(.*\)$/.test(t) || /^-|-\s*$|^[^\d-]*-\s*\d|\bDR\b/i.test(t);
+    if (/\bCR\b/i.test(t)) neg = false;
+    t = t.replace(/[^\d.,'   ]/g, '').replace(/[ '  ]/g, '');
+    if (!t) return NaN;
+    const lastDot = t.lastIndexOf('.'), lastCom = t.lastIndexOf(',');
+    if (lastCom > lastDot) t = t.replace(/\./g, '').replace(',', '.');
+    else if (lastDot > lastCom && lastCom >= 0) t = t.replace(/,/g, '');
+    else if (lastCom < 0 && (t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
+    else t = t.replace(/,/g, '');
+    const n = Number(t);
+    return Number.isFinite(n) ? (neg ? -n : n) : NaN;
+  }
+
+  const MONTHS = {
+    jan: 1, january: 1, januar: 1, janvier: 1, janv: 1, januari: 1, gennaio: 1, gen: 1, enero: 1, ene: 1, 'jän': 1, jaen: 1,
+    feb: 2, february: 2, februar: 2, fevrier: 2, fevr: 2, fev: 2, februari: 2, febbraio: 2, febrero: 2,
+    mar: 3, march: 3, maerz: 3, marz: 3, mars: 3, maart: 3, mrt: 3, marzo: 3, mär: 3,
+    apr: 4, april: 4, avril: 4, avr: 4, aprile: 4, abril: 4, abr: 4,
+    may: 5, mai: 5, mei: 5, maggio: 5, mag: 5, mayo: 5,
+    jun: 6, june: 6, juni: 6, juin: 6, giugno: 6, giu: 6, junio: 6,
+    jul: 7, july: 7, juli: 7, juillet: 7, juil: 7, luglio: 7, lug: 7, julio: 7,
+    aug: 8, august: 8, aout: 8, augustus: 8, agosto: 8, ago: 8,
+    sep: 9, sept: 9, september: 9, septembre: 9, settembre: 9, set: 9, septiembre: 9,
+    oct: 10, october: 10, oktober: 10, octobre: 10, okt: 10, ottobre: 10, ott: 10, octubre: 10,
+    nov: 11, november: 11, novembre: 11, noviembre: 11,
+    dec: 12, december: 12, dezember: 12, decembre: 12, dez: 12, dicembre: 12, dic: 12, diciembre: 12,
+  };
+  const monthOf = (w) => MONTHS[fold(w).replace(/\.$/, '')] || 0;
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (y, m, d) => y + '-' + pad(m) + '-' + pad(d);
+  const valid = (y, m, d) => { if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1990 && y <= 2100)) return false; const x = new Date(Date.UTC(y, m - 1, d)); return x.getUTCMonth() === m - 1; };
+  const y4 = (y) => (y < 100 ? 2000 + y : y);
+
+  /**
+   * One date string -> {y,m,d} (y may be 0 when the text has no year). `order` is 'dmy' or 'mdy' for 01/02/2026-style dates.
+   * Accepts ISO, 20260131, dd.mm.yyyy, dd/mm/yy, mm/dd/yyyy, "02 janv. 25", "1 mei", "Jan 12, 2026", "12-Jan-2026", with a time after it.
+   */
+  function parseDateParts(raw, order) {
+    const t = fold(raw).replace(/\s+/g, ' ').replace(/,/g, ' ');
+    if (!t.trim()) return null;
+    const out = (m, y, mo, d) => ({ y, m: mo, d, len: m[0].replace(/\s+$/, '').length });
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?=[ t]|$)/.exec(t);
+    if (m) return out(m, +m[1], +m[2], +m[3]);
+    m = /^(\d{4})(\d{2})(\d{2})(?= |$)/.exec(t);
+    if (m) return out(m, +m[1], +m[2], +m[3]);
+    m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?=[^\d]|$)/.exec(t);
+    if (m) { const a = +m[1], b = +m[2]; const mdy = order === 'mdy' ? a <= 12 : a <= 12 && b > 12; return mdy ? out(m, y4(+m[3]), a, b) : out(m, y4(+m[3]), b, a); }
+    m = /^(\d{4})[./](\d{1,2})[./](\d{1,2})/.exec(t);
+    if (m) return out(m, +m[1], +m[2], +m[3]);
+    m = /^(\d{1,2})[./](\d{1,2})\.?(?= |$)/.exec(t);   // 01.05 or 01/05: no year
+    if (m) { const a = +m[1], b = +m[2]; return order === 'mdy' ? out(m, 0, a, b) : out(m, 0, b, a); }
+    m = /^(\d{1,2})\.?[ -]([a-zäû]{3,10})\.?(?:[ -](\d{4}|\d{2})(?![\d.,]))?(?= |$)/.exec(t);
+    if (m && monthOf(m[2])) return out(m, m[3] ? y4(+m[3]) : 0, monthOf(m[2]), +m[1]);
+    m = /^([a-z]{3,10})\.? +(\d{1,2}) *(?: +(\d{4}))?(?= |$)/.exec(t);
+    if (m && monthOf(m[1])) return out(m, m[3] ? +m[3] : 0, monthOf(m[1]), +m[2]);
+    return null;
+  }
+  function toIsoDate(raw, order, refYear) {
+    const p = parseDateParts(raw, order);
+    if (!p) return null;
+    const y = p.y || refYear || 0;
+    return y && valid(y, p.m, p.d) ? iso(y, p.m, p.d) : null;
+  }
+  const days = (a, b) => (Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5;
+
+  // ---------------------------------------------------------------- CSV
+  function parseCsv(text, sep) {
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; continue; }
+      if (c === '"' && cell.trim() === '') { cell = ''; q = true; }
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.map((r) => r.map((x) => x.trim()));
+  }
+  /** The separator that gives the most lines with the same (>1) number of fields. */
+  function detectSep(text) {
+    const head = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 60).join('\n');
+    let best = ',', bestScore = -1;
+    for (const sep of [';', ',', '\t', '|']) {
+      const counts = parseCsv(head, sep).map((r) => r.length).filter((n) => n > 1);
+      if (!counts.length) continue;
+      const freq = new Map(); for (const n of counts) freq.set(n, (freq.get(n) || 0) + 1);
+      const [mode, hits] = [...freq.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+      const score = hits * Math.log2(mode + 1);
+      if (score > bestScore) { bestScore = score; best = sep; }
+    }
+    return best;
+  }
+
+  // Column names, many languages. Checked on the folded (lower case, no accents) header cell.
+  const R = {
+    balance: /saldo|balance|solde|kontostand|running|closing|guthaben/,
+    dateGood: /^(date|datum|data|fecha|dato|dat\.?|day)$|book|buchung|transaction date|trans\.? ?date|transaktion|started|post(ing|ed)? ?date|abschluss|booked|operation|operazione|transactie|tag|time ?stamp|date de|data contabile|fecha (de )?operacion|datum transactie/,
+    dateWeak: /completed|valu|wertstellung|interest|rente|process|settle|date|datum|fecha|data/,
+    merchant: /merchant|payee|beneficiar|empfang|empf\.|zahlungsempfanger|counterpart|tegenrekening naam|naam|^name$|opposing|commercant|haendler|handler|recipient|destinatario|esercente|creditor name|partner ?name|gegenpartei/,
+    text: /desc|beschreib|buchungstext|^text|texte|details?|libell|avis|verwendung|zahlungszweck|narrat|omschrijving|mededeling|causale|concepto|motivo|particulars|transaction$|memo|zweck|subject/,
+    notText: /ref|nummer|number|\bnr\b|\bno\.?$|\bid\b|iban|bic|swift|account|konto|rekening|compte|conto|card|karte|mandat|e2e|end.?to|category|kategorie|tag|emoji|receipt|address|adresse|locality|ort|city|currency|wahrung|devise/,
+    amount: /amount|betrag|montant|importo|importe|bedrag|valeur|summe|umsatz|einzelbetrag|kwota|belopp|beløb|value|^\$|^chf$|^eur$|^usd$|^gbp$/,
+    amountBad: /original|local|foreign|fremd|exchange|fee|gebuhr|frais|tax|steuer|wechsel/,
+    debit: /debit|soll|belastung|lastschrift|ausgang|withdrawal|paid out|money out|charges?\b|cheques? et debits|addebit|cargo|uitgaven|outflow|spent|ausgabe|outgoing|\bout\b/,
+    credit: /credit|haben|gutschrift|eingang|deposit|paid in|money in|depots|accredit|abono|inflow|received|incoming|\bin\b/,
+    currency: /currency|wahrung|^whg|devise|ccy|moneda|^valuta$|munt/,
+    type: /^type$|transaction type|transaktionstyp|buchungsart|bewegungstyp|activity type|art der|tipo|soort|operation type|^product$/,
+    state: /^state$|^status$|^etat$|^zustand$/,
+    iban: /iban|account|konto|rekening|compte|conto|cuenta|bic|swift|sort ?code|card|karte|kaart|carte/,
+    person: /name|holder|inhaber|payer|auftraggeber|titulaire|naam|owner|zahlungspflichtig|sender|recipient|empf/,
+    ref: /ref|\bid\b|nummer|number|\bnr\b|mandat|creditor|glaubiger|e2e|end.?to|receipt|notes?|memo|tags?|emoji|address|adresse|locality|category|kategorie|label|spaces|wise|transaction id/,
+  };
+  const INDICATOR = /^(d|c|dr|cr|dbit|crdt|debit|credit|af|bij|s|h|soll|haben|-|\+|debet|credito|debito|in|out)$/i;
+  /** Payment processors: the real merchant is in the next description field. */
+  const PROCESSOR = /^(paypal|stripe|klarna|google pay|apple pay|sumup|adyen|payrexx|datatrans|twint)\b/i;
+
+  // Bank-side words for money that is not spending on a service: transfers, cash, top-ups, salary, refunds, taxes.
+  const TRANSFER = /\b(dauerauftrag|standing order|ordre permanent|ordine permanente|virement|uberweisung|ueberweisung|transfer|overboeking|overschrijving|bijschrijving|payment to|payment from|zahlung an|zahlung von|paynow|tikkie|betaalverzoek|zelle|venmo|bizum|interac|e-?transfer|sepa credit|sepa-gutschrift|gutschrift|salary|salaris|lohn|salaire|gehalt|stipend|e-?banking order|kontouebertrag|kontoubertrag|ausgleich|exchanged? to|exchange|change en|wechsel|top.?up|recharge|aufladung|vers le compte|from savings|to savings|pocket|vault|refund|ruckerstattung|remboursement|rimborso|reversal|storno|interest|zinsen|interets|dividend|tax refund|internal transfer|own account|eigenubertrag|personal transfer)\b/;
+  const TWINT_P2P = /\btwint\b.*\b(an|von|to|from|a|de|send|sent|received|erhalten|gesendet)\b/;
+  const CASH = /\b(atm|cash|bargeld|geldautomat|geldbezug|bancomat|retrait|withdrawal|distributeur|gab\b|cajero|pinautomaat|geldautomaat|bargeldbezug)\b/;
+  const TYPE_OUT = /transfer|topup|top.?up|exchange|atm|cash|card_refund|refund|reward|interest|fee|tax|incoming|income|gutschrift|uberweisung|virement|dauerauftrag|salary|deposit|withdrawal|outgoing transfer|incoming transfer|credit transfer|twint/;
+  const TYPE_KEEP = /card|kart|purchase|payment|direct debit|lastschrift|debit|lsv|e-?bill|ebill|subscription|abo|mastercard|visa|maestro|einkauf|achat/;
+  const BAD_STATE = /revert|declin|fail|pending|cancel|annul|storn|refus|rejected/;
+
+  /** Common given names (CH, DE, FR, IT, EN, ES, PT, NL, Nordic, Balkan, Turkish, Arabic, South Asian, East Asian romanised). */
+  const GIVEN = new Set(('anna laura sarah lea lena julia nina lisa sara maria elena sofia sophie emma mia lara alina jana jasmin vanessa nicole sandra andrea claudia barbara monika ursula daniela petra sabine katharina christina eva martina simone stefanie melanie michelle jessica jennifer emily olivia charlotte amelia ella grace chloe lucy hannah zoe isabel isabelle camille manon chloé léa clara marie louise juliette alice ines giulia francesca chiara valentina martina alessia federica paola lucia carmen ana marta paula irene beatriz ines joana mariana ingrid astrid karin kristina helena hanna noor fatima aisha amina yasmin leila mariam zeynep elif ayse emine priya ananya divya pooja neha aisha mei li ying xin yan jing wei hui yuki sakura aiko hana min ji seo '
+    + 'hans peter thomas michael daniel andreas martin stefan christian markus marco luca lukas jonas leon noah elias david simon jan tim tom ben paul felix max moritz nico nils fabian florian julian sebastian tobias patrick dominik philipp matthias alexander benjamin samuel adrian oliver james john robert william richard joseph charles george henry jack harry oscar ethan liam lucas mason logan jacob pierre jean louis nicolas antoine julien hugo theo mathieu francois olivier guillaume alessandro giuseppe giovanni francesco matteo lorenzo andrea davide stefano carlos juan jose luis miguel pedro pablo diego javier sergio joao tiago rui bruno erik lars sven anders mikael johan nikola marko stefan ivan dragan milan mehmet ahmet mustafa ali emre murat burak mohammed mohamed ahmed omar youssef hassan karim rahul amit arjun vikram rohan sanjay raj wei jun hao ming chen kenji hiroshi takashi minh duc hung kevin brian jason ryan eric steven mark chris andrew matthew justin brandon tyler shin vincent axel shinnosuke sebastian'
+  ).split(' '));
+  const BUSINESS = /\.(com|ch|de|net|io|co|tv|fr|it|app)\b|\b(ag|gmbh|sa|sarl|ltd|inc|llc|bv|nv|ab|plc|co|club|studio|shop|store|fitness|gym|verlag|media|digital|online|services?|cloud|music|plus|premium|pro|tv|games?|apotheke|bank|versicherung|insurance)\b|[&*+@0-9]/i;
+  /** "Anna Keller", "KELLER ANNA", "Hans Muster Miete": a person, not a service. */
+  function looksLikePerson(text) {
+    const words = fold(text).replace(/[^a-z\- ]/g, ' ').split(/\s+/).filter(Boolean);
+    if (!words.length || words.length > 4 || BUSINESS.test(text)) return false;
+    return words.slice(0, 2).some((w) => GIVEN.has(w));
+  }
+
+  // ---------------------------------------------------------------- scrubbing descriptions
+  const CARD_PREFIX = /\b(card payment|card purchase|card transaction of|issued by|carte|kartenzahlung|kartenkauf|einkauf|kauf|achat|paiement|payment|purchase|debit card|debitkarte|kreditkarte|visa debit|visa|mastercard|maestro|pos|ec|lastschrift|sepa direct debit|sepa lastschrift|direct debit|basislastschrift|e-?commerce|online|shopping|dienstleistung|zahlung|paiement par carte|acquisto|compra|betaling|betaalautomaat|sepa|lsv|e-?rechnung|ebill|debit|karten?|nr|vom|du|am|le|on|at|chf|eur|usd|gbp|giro|post|e-?finance|belastung|bezug|transaction|transaktion|einzug|recurring|abo|subscription|kontoauszug|twint)\b/g;
+
+  /** Cuts personal tokens out of one description. `names` are full name phrases of the account holder. `tally` counts what was cut. */
+  function scrub(text, names, tally) {
+    let s = ' ' + String(text || '') + ' ';
+    const cut = (re, key) => { s = s.replace(re, () => { if (tally) tally[key] = (tally[key] || 0) + 1; return ' '; }); };
+    for (const n of names || []) if (n.length >= 5) cut(new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '\\b', 'gi'), 'names');
+    cut(/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi, 'ibans');
+    cut(/\b(?:karten?|cards?|cartes?|kaart|carta)\s*(?:nr\.?|no\.?|number|nummer|n°)?\s*[:#]?\s*[\dXx*•.]{4,}[\d]*/gi, 'cards');
+    cut(/\b\d{4}[ -]?(?:[Xx*•]{4}|\d{4})[ -]?(?:[Xx*•]{4}|\d{4})[ -]?\d{4}\b/g, 'cards');
+    cut(/[Xx*•]{3,}[ -]?\d{2,4}\b/g, 'cards');
+    cut(/[\w.+-]+@[\w-]+(\.[\w-]+)*/g, 'emails');   // also UPI handles (name@bank)
+    cut(/https?:\/\/\S+/gi, 'refs');
+    cut(/(?:\+|00)\d[\d ()/.-]{7,}\d/g, 'phones');
+    cut(/\b0\d{2}[ /.-]?\d{3}[ .-]?\d{2}[ .-]?\d{2}\b/g, 'phones');
+    cut(/\b(?:ref(?:erence|erenz)?|mandat(?:e|sreferenz)?|end-?to-?end|e2e|trx|tx|txn|auth|beleg|transaction|transaktions?-?nr|order|bestellung|invoice|rechnung|kunden-?nr|customer|contract|vertrag|id)\b\.?\s*(?:nr\.?|no\.?|id)?\s*[:#]?\s*[A-Z0-9][A-Z0-9/._-]{3,}/gi, 'refs');
+    cut(/\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g, 'refs');
+    cut(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, 'refs');
+    cut(/\b(?=[A-Z0-9]*\d[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}\b/gi, 'refs');
+    cut(/\b\d{4,}\b/g, 'refs');
+    s = s.replace(/\s*[,;:|#]\s*(?=[,;:|#]|\s*$)/g, ' ').replace(/^\s*[,;:|#/-]+/, '').replace(/[,;:|#/-]+\s*$/, '');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+  /** Grouping key for a merchant: lower case, no numbers, no payment-method words. */
+  function merchantKey(text) {
+    return fold(text).replace(CARD_PREFIX, ' ').replace(/\b(nr|no|ref|www|com|ch|de|net|org|co|uk|eu|fr|it|ag|gmbh|sa|ltd|inc|llc|bv|nv|ab|sarl|plc|zurich|zuerich|bern|basel|geneve|geneva|lausanne|luzern|dublin|london|amsterdam|stockholm|luxembourg|los gatos|san francisco|berlin|munchen|paris|cork|ireland|irl|gbr|che|deu|lux|nld|swe|usa)\b/g, ' ')
+      .replace(/[0-9]+/g, ' ').replace(/[^a-z+& ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 4).join(' ');
+  }
+
+  // ---------------------------------------------------------------- personal data in the statement header
+  const HOLDER_LABEL = /^(name|account ?holder|kontoinhaber(in)?|inhaber(in)?|titulaire|titular|intestatario|rekeninghouder|customer|kunde|client|cliente|owner|account name|kontobezeichnung|beneficiary)\b/;
+  const NOT_A_NAME = /\b(bank|banque|banca|statement|auszug|releve|rekeningafschrift|account|konto|compte|summary|page|seite|balance|saldo|solde|period|zeitraum|periode|branch|division|retail|private|personal|current|savings|checking|business|premier|currency|iban|bic|total|date|datum|opening|closing|deposits?|transactions?|details?|overview|information|switzerland|schweiz|suisse|netherlands|singapore|canada|the|for|and|your|our|with|ltd|inc|ag|gmbh|sa|nv|bv|pte|limited)\b/i;
+  /** Phrases that look like a person's name ("Jean Morin", "SANNE HENDRIKS") in header lines, to cut from descriptions. */
+  function namePhrases(lines) {
+    const out = new Set();
+    lines.forEach((cells, i) => {
+      const joined = cells.filter(Boolean);
+      for (let k = 0; k < joined.length; k++) {
+        const label = fold(joined[k]).replace(/[:.]$/, '');
+        if (HOLDER_LABEL.test(label)) {
+          const v = (joined[k].split(':')[1] || joined[k + 1] || ((lines[i + 1] || [])[0]) || '').trim();
+          if (v && !/\d/.test(v) && v.length <= 60) out.add(v.replace(/^(herr|frau|mr\.?|mrs\.?|ms\.?|m\.|mme|madame|monsieur|dr\.?)\s+/i, ''));
+        }
+      }
+      for (const c of joined) {
+        const v = c.trim();
+        if (v.length > 4 && v.length <= 40 && /^[A-Za-zÀ-ɏ'.-]+(?: [A-Za-zÀ-ɏ'.-]+){1,3}$/.test(v) && !NOT_A_NAME.test(v) && v.split(' ').every((w) => /^[A-ZÀ-Þ]/.test(w))) out.add(v.replace(/^(herr|frau|mr\.?|mrs\.?|ms\.?|dr\.?)\s+/i, ''));
+      }
+    });
+    return [...out].filter((n) => n.split(/\s+/).length >= 2).slice(0, 12);
+  }
+
+  // ---------------------------------------------------------------- reading a CSV into transactions
+  function roleOf(name) {
+    const f = fold(name).replace(/[\s_]+/g, ' ');
+    if (!f) return 'empty';
+    if (R.balance.test(f)) return 'balance';
+    if (R.state.test(f)) return 'state';
+    if (R.currency.test(f) && !/date|datum/.test(f)) return 'currency';
+    const hasD = R.debit.test(f), hasC = R.credit.test(f);
+    if (R.amount.test(f) && !R.amountBad.test(f) && !/date/.test(f)) return hasD && !hasC ? 'debit' : hasC && !hasD ? 'credit' : 'amount';
+    if (/date|datum|fecha|data\b|dat\b|^tag$|time|valuta|booked|completed|started/.test(f) && !R.amountBad.test(f) && !/type|art$|name|desc/.test(f)) return 'date';
+    if (hasD && hasC) return 'indicator?';
+    if (hasD && !R.text.test(f)) return 'debit';
+    if (hasC && !R.text.test(f)) return 'credit';
+    if (R.type.test(f)) return 'type';
+    if (R.merchant.test(f) && !R.notText.test(f.replace(/name/, ''))) return 'merchant';
+    if (R.text.test(f) && !R.notText.test(f)) return 'text';
+    return 'other';
+  }
+  function dropKind(name) {
+    const f = fold(name);
+    if (R.balance.test(f)) return 'balance';
+    if (R.iban.test(f)) return 'account';
+    if (R.person.test(f)) return 'names';
+    if (R.ref.test(f)) return 'references';
+    return 'other';
+  }
+
+  /** dmy or mdy, decided by the values (13/02 can only be dmy, 02/13 only mdy). */
+  function dateOrder(values) {
+    let dmy = 0, mdy = 0;
+    for (const v of values) { const m = /^(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}/.exec(String(v).trim()); if (m) { if (+m[1] > 12) dmy++; if (+m[2] > 12) mdy++; } }
+    return mdy > dmy ? 'mdy' : 'dmy';
+  }
+
+  function readCsv(text) {
+    const sep = /^sep=(.)\s*$/im.test(text.slice(0, 20)) ? text.slice(4, 5) : detectSep(text);
+    const body = text.replace(/^sep=.\s*\r?\n/i, '');
+    const rows = parseCsv(body, sep).filter((r) => r.some((c) => c !== ''));
+    if (rows.length < 2) throw new Error('This file has no transactions we can read.');
+
+    // Header row: the line with the most column names we know, followed by lines that start with a date in that column.
+    let best = null;
+    for (let i = 0; i < Math.min(rows.length - 1, 80); i++) {
+      const roles = rows[i].map(roleOf);
+      const nDate = roles.filter((r) => r === 'date').length, nAmt = roles.filter((r) => r === 'amount' || r === 'debit' || r === 'credit').length;
+      const nText = roles.filter((r) => r === 'text' || r === 'merchant').length;
+      if (!nDate || !nAmt || rows[i].some((c) => Number.isFinite(parseAmount(c)) && /\d[.,]\d{2}\b/.test(c))) continue;
+      const di = roles.indexOf('date');
+      const follow = rows.slice(i + 1, i + 6).filter((r) => r.length >= rows[i].length - 1 && parseDateParts(r[di] || '', 'dmy')).length;
+      const score = nDate + nAmt * 2 + nText * 2 + follow * 3;
+      if (follow && (!best || score > best.score)) best = { i, score };
+    }
+    let header, names, roles, start, pre;
+    if (best) {
+      start = best.i + 1; header = rows[best.i]; pre = rows.slice(0, best.i);
+      names = header;
+      roles = header.map(roleOf);
+    } else {
+      // No header row (Wells Fargo, TD, ABN AMRO...): guess the columns from the values.
+      const n = mostCommon(rows.map((r) => r.length));
+      const data = rows.filter((r) => r.length === n);
+      if (!data.length || n < 2) throw new Error('Could not find the date, description and amount columns in this file.');
+      start = rows.indexOf(data[0]); pre = rows.slice(0, start);
+      roles = guessRoles(data, n);
+      names = roles.map((r, i) => 'Column ' + (i + 1));
+      header = names;
+    }
+    const data = rows.slice(start).filter((r) => r.length >= Math.max(2, header.length - 2));
+    // Columns named "Valuta" are a currency in Dutch/Italian and a date in German: the values decide. Same for "?" indicator columns.
+    roles = roles.map((r, i) => {
+      const vals = data.slice(0, 40).map((x) => x[i] || '').filter(Boolean);
+      if (!vals.length) return r === 'date' ? 'other' : r;
+      if (r === 'date' && vals.filter((v) => /^[A-Z]{3}$/.test(v)).length > vals.length / 2) return 'currency';
+      if (vals.every((v) => INDICATOR.test(v.trim()))) return 'indicator';
+      if (r === 'indicator?') return 'amount';
+      if ((r === 'other' || r === 'type') && vals.filter((v) => /^[A-Z]{3}$/.test(v)).length > vals.length * 0.8 && /cur|w|dev|valuta|ccy|munt/i.test(fold(names[i]))) return 'currency';
+      return r;
+    });
+    const pick = (role) => roles.map((r, i) => (r === role ? i : -1)).filter((i) => i >= 0);
+    const dateCols = pick('date');
+    const di = dateCols.sort((a, b) => dateRank(names[b]) - dateRank(names[a]))[0];
+    const textCols = [...pick('merchant'), ...pick('text')];
+    const amountCols = pick('amount'), debitCol = pick('debit')[0], creditCol = pick('credit')[0];
+    const ai = amountCols.sort((a, b) => fillRate(data, b) - fillRate(data, a))[0];
+    if (di == null || (ai == null && debitCol == null)) throw new Error('Could not find the date and amount columns in this file.');
+    if (!textCols.length) { const o = roles.map((r, i) => i).filter((i) => roles[i] === 'other' && textRate(data, i) > 0.5); if (o.length) textCols.push(o.sort((a, b) => textLen(data, b) - textLen(data, a))[0]); }
+    if (!textCols.length) throw new Error('Could not find a description column in this file.');
+    const ci = pick('currency')[0], ti = pick('type')[0], si = pick('state')[0], ii = pick('indicator')[0];
+    const order = dateOrder(data.map((r) => r[di]));
+    const used = new Set([di, ...textCols, ai, debitCol, creditCol, ci, ti, si, ii].filter((x) => x != null));
+    const dropped = header.map((h, i) => (used.has(i) || !String(h).trim() ? null : { name: h, kind: roles[i] === 'balance' ? 'balance' : dropKind(h) })).filter(Boolean);
+    // Account owner names that sit in a column ("Account name", "Kontoinhaber"): cut those phrases from descriptions too.
+    const ownerCols = header.map((h, i) => (/account ?name|holder|inhaber|owner|titulaire/.test(fold(h)) ? i : -1)).filter((i) => i >= 0);
+    const owners = new Set(); for (const i of ownerCols) for (const r of data.slice(0, 50)) if (r[i] && !/\d/.test(r[i])) owners.add(r[i]);
+
+    const tx = [];
+    let unreadable = 0;
+    for (const r of data) {
+      const date = toIsoDate(r[di] || '', order);
+      let amount = NaN, side = null;
+      if (ii != null && ai != null) {
+        const n = Math.abs(parseAmount(r[ai])); const ind = fold(r[ii]);
+        if (Number.isFinite(n)) { amount = /^(d|dr|dbit|debit|af|s|soll|debet|debito|-|out)$/.test(ind) ? -n : n; side = 'ind'; }
+      } else if (debitCol != null || creditCol != null) {
+        const d = debitCol != null ? parseAmount(r[debitCol]) : NaN, c = creditCol != null ? parseAmount(r[creditCol]) : NaN;
+        if (Number.isFinite(d) && d !== 0) { amount = -Math.abs(d); side = 'dc'; }
+        else if (Number.isFinite(c) && c !== 0) { amount = Math.abs(c); side = 'dc'; }
+        else if (ai != null) amount = parseAmount(r[ai]);
+      } else amount = parseAmount(r[ai]);
+      let text = '';
+      for (const k of textCols) { const v = (r[k] || '').trim(); if (v) { text = text ? text + ' ' + v : v; if (!PROCESSOR.test(text) && text.length > 3) break; } }
+      const full = textCols.map((k) => (r[k] || '').trim()).filter(Boolean).join(' | ');
+      if (!date || !Number.isFinite(amount) || !text) { if (r.some((c) => c)) unreadable++; continue; }
+      tx.push({ date, text, full, amount, currency: ci != null ? String(r[ci] || '').toUpperCase().slice(0, 3) : '', type: ti != null ? r[ti] : '', state: si != null ? r[si] : '', side });
+    }
+    return { format: 'csv', sep, tx, unreadable, headerLines: pre.length, droppedColumns: dropped, names: [...namePhrases(pre), ...owners], columns: { date: names[di], text: textCols.map((i) => names[i]), amount: ai != null ? names[ai] : null, debit: debitCol != null ? names[debitCol] : null, credit: creditCol != null ? names[creditCol] : null } };
+  }
+  const dateRank = (n) => { const f = fold(n); return R.dateGood.test(f) && !/valu|wertstell|interest|rente|completed|process/.test(f) ? 3 : /completed|process/.test(f) ? 2 : 1; };
+  const fillRate = (data, i) => data.filter((r) => Number.isFinite(parseAmount(r[i]))).length;
+  const textRate = (data, i) => data.filter((r) => /[a-z]{3}/i.test(r[i] || '')).length / data.length;
+  const textLen = (data, i) => new Set(data.map((r) => r[i])).size;
+  function mostCommon(xs) { const f = new Map(); for (const x of xs) f.set(x, (f.get(x) || 0) + 1); return [...f.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0]; }
+  function guessRoles(data, n) {
+    const roles = Array(n).fill('other');
+    const sample = data.slice(0, 60);
+    const rate = (i, f) => sample.filter((r) => f(r[i] || '')).length / sample.length;
+    const dates = [...Array(n).keys()].map((i) => [i, rate(i, (v) => !!parseDateParts(v, 'dmy') && !/^\d+([.,]\d+)?$/.test(v.trim()))]).filter(([, x]) => x > 0.8);
+    if (dates.length) roles[dates[0][0]] = 'date';
+    const nums = [...Array(n).keys()].filter((i) => roles[i] === 'other' && rate(i, (v) => v === '' || (Number.isFinite(parseAmount(v)) && /\d[.,]\d{2}$/.test(v.replace(/\s/g, '')))) > 0.9 && rate(i, (v) => v !== '') > 0.3);
+    // Two number columns that are never filled together: debit and credit. A column that is always filled and never negative after an amount: balance.
+    if (nums.length >= 2 && sample.every((r) => !(r[nums[0]] && r[nums[1]]))) { roles[nums[0]] = 'debit'; roles[nums[1]] = 'credit'; if (nums[2] != null) roles[nums[2]] = 'balance'; }
+    else if (nums.length) { roles[nums[0]] = 'amount'; for (const k of nums.slice(1)) roles[k] = 'balance'; }
+    const texts = [...Array(n).keys()].filter((i) => roles[i] === 'other' && rate(i, (v) => /[a-z]{3}/i.test(v)) > 0.5).sort((a, b) => textLen(data, b) - textLen(data, a));
+    if (texts.length) roles[texts[0]] = 'text';
+    return roles;
+  }
+
+  // ---------------------------------------------------------------- reading PDF text lines into transactions
+  /** pdf.js text items ({str, x, y, w, page}) -> lines of items sorted left to right. */
+  function groupPdfItems(items) {
+    const lines = [];
+    const sorted = items.filter((it) => it.str && it.str.trim()).sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x);
+    for (const it of sorted) {
+      const l = lines.length && lines[lines.length - 1];
+      if (l && l.page === it.page && Math.abs(l.y - it.y) <= 2.5) l.items.push(it); else lines.push({ page: it.page, y: it.y, items: [it] });
+    }
+    for (const l of lines) l.items.sort((a, b) => a.x - b.x);
+    return lines;
+  }
+  const AMOUNT_TOKEN = /^[-+(]?\s?(?:[A-Z]{3}\s?|[$€£]\s?)?-?\d{1,3}(?:[ '.,  ]\d{3})*(?:[.,]\d{2})\s?(?:[$€£]|[A-Z]{3}|CR|DR|-)?\)?$/;
+  /** Joins pdf.js items into tokens: "9" + "408,58" -> "9 408,58", "-218,55" + "€" -> "-218,55 €", split words of one phrase. */
+  function tokens(line) {
+    const out = [];
+    for (const it of line.items) {
+      const s = it.str.replace(/\s+/g, ' ').trim(), x = it.x, r = it.x + (it.w || s.length * 4.5);
+      const prev = out[out.length - 1];
+      const gap = prev ? x - prev.r : 99;
+      if (prev && gap < 9 && /^-?\d{1,3}$/.test(prev.s) && /^\d{3}(?:[.,]\d{2})?\b/.test(s)) { prev.s += ' ' + s; prev.r = r; continue; }   // thousands split by a space
+      if (prev && gap < 9 && /^[$€£]$|^(CHF|EUR|USD|GBP|CAD|SGD|CR|DR)$/.test(s) && AMOUNT_TOKEN.test(prev.s)) { prev.s += ' ' + s; prev.r = r; continue; }
+      if (prev && gap < 4 && !AMOUNT_TOKEN.test(prev.s) && !AMOUNT_TOKEN.test(s)) { prev.s += (gap > 0.8 ? ' ' : '') + s; prev.r = r; continue; }
+      out.push({ s, x, r });
+    }
+    return out;
+  }
+  const PDF_DATE_LABEL = /^(date|datum|data|fecha|post date|trans\.? date|transaction date|booking date|buchungsdatum|valuta|value date|date valeur|details|detalles|dettagli|interest date)\b/;
+  function pdfHeaderRoles(toks) {
+    const roles = toks.map((t) => {
+      const f = fold(t.s);
+      if (R.balance.test(f)) return 'balance';
+      if (/withdraw|paid out|money out|debit|belastung|lastschrift|soll|cheques|charges|uitgaven|ausgang|addebit|cargo/.test(f)) return 'debit';
+      if (/deposit|paid in|money in|credit|gutschrift|haben|depots|eingang|accredit|abono/.test(f)) return 'credit';
+      if (/amount|betrag|montant|importo|importe|bedrag|^\$|^(chf|eur|usd)$/.test(f)) return 'amount';
+      if (PDF_DATE_LABEL.test(f) || /^(date|datum)/.test(f)) return 'date';
+      if (/desc|text|detail|libell|beschreib|counterparty|tegenpartij|merchant|payee|transaction|avis|omschrijving|particulars|narrat/.test(f)) return 'text';
+      return null;
+    });
+    const has = (k) => roles.includes(k);
+    return has('date') && (has('amount') || has('debit') || has('credit')) ? toks.map((t, i) => ({ role: roles[i], x: t.x, r: t.r, c: (t.x + t.r) / 2 })).filter((h) => h.role) : null;
+  }
+
+  function readPdfLines(lines) {
+    // Year and day/month order for dates printed without them.
+    const allText = lines.map((l) => l.items.map((i) => i.str).join(' ')).join('\n');
+    const full = []; let dmyVotes = 0, mdyVotes = 0;
+    for (const m of allText.matchAll(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})\b/g)) { if (+m[1] > 12) dmyVotes++; if (+m[2] > 12) mdyVotes++; }
+    const order = mdyVotes > dmyVotes || (!dmyVotes && /\$|USD/.test(allText) && !/CAD|SGD|AUD/.test(allText)) ? 'mdy' : 'dmy';
+    for (const m of allText.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{4}|\d{1,2}\.? [A-Za-zà-û]{3,9}\.? \d{4}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\b/g)) { const d = toIsoDate(m[0], order); if (d) full.push(d); }
+    const ref = full.sort().pop() || null, refYear = ref ? +ref.slice(0, 4) : new Date().getFullYear();
+    const yearFor = (p) => { if (p.y) return p.y; if (!ref) return refYear; const cand = iso(refYear, p.m, p.d); return days(ref, cand) > 40 ? refYear - 1 : refYear; };
+
+    /** The date at the start of a line, and how many tokens it used; text glued to the date ("02 janv. 25 SKIP") is kept. */
+    const lineDate = (toks) => {
+      if (!toks.length || AMOUNT_TOKEN.test(toks[0].s) || !/^\d|^[a-z]{3}/i.test(toks[0].s)) return null;
+      const s = toks.slice(0, 3).map((t) => t.s).join(' ');
+      const p = parseDateParts(s, order);
+      if (!p) return null;
+      const y = yearFor(p);
+      if (!valid(y, p.m, p.d)) return null;
+      let pos = 0, used = 0, rest = '';
+      for (const t of toks.slice(0, 3)) {
+        const end = pos + t.s.length;
+        if (end <= p.len) { used++; pos = end + 1; continue; }
+        if (pos < p.len) { used++; rest = t.s.slice(p.len - pos).trim(); }
+        break;
+      }
+      return { date: iso(y, p.m, p.d), used, rest };
+    };
+    // Pass 1: what is each line? A column header, a transaction (date + amount), a text line, or something else.
+    const items = [];
+    let header = null, firstHeaderAt = -1, unreadable = 0;
+    const spaced = (toks) => toks.map((t) => t.s).join(' ').split(' ').filter((w) => w.length <= 2).length >= 0.6 * toks.map((t) => t.s).join(' ').split(' ').length;
+    lines.forEach((line, li) => {
+      const toks = tokens(line);
+      if (!toks.length) return;
+      const h = pdfHeaderRoles(toks.map((t) => ({ ...t, s: spaced([t]) && t.s.split(' ').length >= 3 ? t.s.replace(/ /g, '') : t.s })));
+      if (h) { header = h; if (firstHeaderAt < 0) firstHeaderAt = li; items.push({ kind: 'header', page: line.page, y: line.y }); return; }
+      const descMin = header ? Math.min(...header.filter((x) => x.role === 'text' || x.role === 'date').map((x) => x.x)) : 0;
+      const amtMin = header ? Math.min(...header.filter((x) => /amount|debit|credit|balance/.test(x.role)).map((x) => x.x)) - 40 : Infinity;
+      const descX = header ? (header.find((x) => x.role === 'text') || { x: descMin }).x : descMin;
+      const d = lineDate(toks);
+      if (d) {
+        let rest = toks.slice(d.used);
+        if (d.rest) rest.unshift({ s: d.rest, x: toks[d.used - 1].x + 1, r: toks[d.used - 1].r });
+        // A second date (value or interest date) right after the first: under a date column, or "01.05" before the real amount.
+        const dateCols = header ? header.filter((x) => x.role === 'date') : [];
+        if (rest[0] && /^\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\.?$|^\d{4}-\d{2}-\d{2}$/.test(rest[0].s) && parseDateParts(rest[0].s, order)
+          && (dateCols.some((c) => Math.abs(c.x - rest[0].x) < 25) || rest.filter((t) => AMOUNT_TOKEN.test(t.s)).length > 1 || !AMOUNT_TOKEN.test(rest[0].s))) rest = rest.slice(1);
+        const amounts = rest.filter((t) => AMOUNT_TOKEN.test(t.s) && /\d[.,]\d{2}/.test(t.s));
+        const words = rest.filter((t) => !amounts.includes(t) && t.x < Math.max(amtMin, (amounts[0] || { x: Infinity }).x));
+        if (!amounts.length) { unreadable++; items.push({ kind: 'other', page: line.page, y: line.y }); return; }
+        let amount = NaN;
+        if (header && header.some((x) => x.role === 'debit' || x.role === 'credit' || x.role === 'balance')) {
+          for (const a of amounts) {
+            const col = header.filter((x) => /amount|debit|credit|balance/.test(x.role)).sort((p, q) => Math.min(Math.abs(p.r - a.r), Math.abs(p.c - (a.x + a.r) / 2)) - Math.min(Math.abs(q.r - a.r), Math.abs(q.c - (a.x + a.r) / 2)))[0];
+            const n = parseAmount(a.s);
+            if (!col || col.role === 'balance' || !Number.isFinite(n)) continue;
+            amount = col.role === 'debit' ? -Math.abs(n) : col.role === 'credit' ? Math.abs(n) : n;
+            break;
+          }
+        } else amount = parseAmount(amounts[0].s);
+        if (!Number.isFinite(amount)) { unreadable++; items.push({ kind: 'other', page: line.page, y: line.y }); return; }
+        items.push({ kind: 'tx', page: line.page, y: line.y, parts: [{ y: line.y, s: words.map((t) => t.s).join(' ').trim() }],
+          t: { date: d.date, text: '', amount, currency: '', type: '', state: '', side: header && header.some((x) => x.role === 'debit' || x.role === 'credit') ? 'dc' : null } });
+        return;
+      }
+      const hasAmount = toks.some((t) => AMOUNT_TOKEN.test(t.s) && /\d[.,]\d{2}/.test(t.s));
+      const s = toks.filter((t) => t.x < amtMin).map((t) => t.s).join(' ').trim();
+      // Text in the description column, not a letter-spaced watermark ("S Y N T H E T I C").
+      if (header && !hasAmount && toks[0].x >= descX - 6 && s && s.length < 80 && !spaced(toks)) items.push({ kind: 'text', page: line.page, y: line.y, s });
+      else items.push({ kind: 'other', page: line.page, y: line.y });
+    });
+
+    // Pass 2: multi-line descriptions. Usually the lines under a transaction belong to it; some banks centre the date in a tall row,
+    // so text also sits ABOVE its date line: then each text line goes to the nearest transaction.
+    const centred = items.some((it, i) => it.kind === 'text' && items.slice(0, i).reverse().find((x) => x.page === it.page && x.kind !== 'text')?.kind === 'header');
+    items.forEach((it, i) => {
+      if (it.kind !== 'text') return;
+      let prev = null, next = null;
+      for (let k = i - 1; k >= 0 && items[k].page === it.page; k--) { if (items[k].kind === 'tx') { prev = items[k]; break; } if (items[k].kind !== 'text') break; }
+      for (let k = i + 1; k < items.length && items[k].page === it.page; k++) { if (items[k].kind === 'tx') { next = items[k]; break; } if (items[k].kind !== 'text') break; }
+      const to = centred ? (prev && next ? (Math.abs(prev.y - it.y) <= Math.abs(next.y - it.y) ? prev : next) : prev || next) : prev;
+      if (to && to.parts.length < 5) to.parts.push({ y: it.y, s: it.s });
+    });
+    const tx = items.filter((it) => it.kind === 'tx').map((it) => ({ ...it.t, text: it.parts.sort((a, b) => b.y - a.y).map((p) => p.s).filter(Boolean).join(' ').trim() }));
+    const pre = lines.slice(0, Math.max(firstHeaderAt, 0)).map((l) => tokens(l).map((t) => t.s));
+    if (!tx.length) throw new Error('Could not find transactions in this PDF. If it is a scan (a picture), export a CSV from your e-banking instead.');
+    return { format: 'pdf', tx, unreadable, headerLines: pre.length, droppedColumns: header ? header.filter((x) => x.role === 'balance').map(() => ({ name: 'Balance', kind: 'balance' })) : [], names: namePhrases(pre), columns: { dateOrder: order } };
+  }
+
+  // ---------------------------------------------------------------- what may leave: regular spending only
+  const CYCLES = [['week', 5, 9], ['month', 26, 35], ['2 months', 55, 66], ['quarter', 84, 100], ['half-year', 170, 195], ['year', 350, 380]];
+  const cycleOf = (gap) => (CYCLES.find(([, a, b]) => gap >= a && gap <= b) || [null])[0];
+  /** Does a run of dates repeat at a steady rhythm? Missing one charge (a double gap) is allowed. */
+  function rhythm(dates) {
+    const gaps = dates.slice(1).map((d, i) => days(dates[i], d)).filter((g) => g > 0);
+    if (!gaps.length) return null;
+    const sorted = [...gaps].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+    const c = cycleOf(med);
+    if (!c) return null;
+    const [, lo, hi] = CYCLES.find((x) => x[0] === c);
+    const fits = gaps.filter((g) => (g >= lo && g <= hi) || (g >= 2 * lo && g <= 2 * hi)).length;
+    return fits >= Math.max(1, Math.ceil(gaps.length * 0.6)) ? c : null;
+  }
+  /**
+   * Splits one merchant's charges by price: Amazon Prime 8.90 among other Amazon purchases, or two Apple subscriptions.
+   * First near-identical prices (3%, card charges in a foreign currency wobble a little); then a group that FOLLOWS another
+   * in time at a price within 30% is the same subscription after a price rise (Netflix 15.90 then 18.90).
+   */
+  function priceGroups(list) {
+    const s = [...list].sort((a, b) => Math.abs(a.amount) - Math.abs(b.amount));
+    let groups = [];
+    for (const t of s) {
+      const g = groups[groups.length - 1], last = g && Math.abs(g[g.length - 1].amount);
+      if (g && Math.abs(t.amount) <= last * 1.03 + 0.02) g.push(t); else groups.push([t]);
+    }
+    const span = (g) => { const d = g.map((t) => t.date).sort(); return [d[0], d[d.length - 1]]; };
+    const mid = (g) => { const a = g.map((t) => Math.abs(t.amount)).sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+    const near = (a, b) => Math.abs(mid(a) - mid(b)) <= mid(a) * 0.3;
+    // A group of 2+ charges at one price may take ONE neighbour before it (the old price) and ONE after it (the new price).
+    const bases = groups.filter((g) => g.length >= 2).sort((x, y) => y.length - x.length);
+    const taken = new Set();
+    for (const b of bases) {
+      if (taken.has(b)) continue;
+      const [bS, bE] = span(b);
+      const before = groups.filter((g) => g !== b && !taken.has(g) && span(g)[1] < bS && days(span(g)[1], bS) <= 70 && near(b, g)).sort((x, y) => (span(y)[1] < span(x)[1] ? -1 : 1))[0];
+      const after = groups.filter((g) => g !== b && !taken.has(g) && span(g)[0] > bE && days(bE, span(g)[0]) <= 70 && near(b, g)).sort((x, y) => (span(x)[0] < span(y)[0] ? -1 : 1))[0];
+      for (const g of [before, after]) if (g) { b.push(...g); taken.add(g); }
+    }
+    return groups.filter((g) => !taken.has(g));
+  }
+
+  /**
+   * The whole job on transactions already read from a file. Returns what may be shared and the report of what was removed.
+   * opts.today (ISO) only for tests.
+   */
+  function minimise(read) {
+    const removed = { incoming: 0, transfers: 0, cash: 0, notCompleted: 0, oneOff: 0, irregular: 0, unreadable: read.unreadable || 0 };
+    const tally = {};
+    const nonzero = read.tx.filter((t) => t.amount !== 0);
+    // Which sign is spending: negative on normal accounts, positive on credit-card exports (most rows are purchases).
+    const negShare = nonzero.filter((t) => t.amount < 0).length / Math.max(1, nonzero.length);
+    const spendSign = nonzero.some((t) => t.side) || negShare >= 0.3 ? -1 : 1;
+    const spending = [];
+    for (const t of read.tx) {
+      if (t.state && BAD_STATE.test(fold(t.state))) { removed.notCompleted++; continue; }
+      if (!t.amount || Math.sign(t.amount) !== spendSign) { removed.incoming++; continue; }
+      const ft = fold(t.full || t.text), ty = fold(t.type);
+      if (CASH.test(ft) || /atm|cash/.test(ty)) { removed.cash++; continue; }
+      if ((ty && TYPE_OUT.test(ty) && !TYPE_KEEP.test(ty)) || TRANSFER.test(ft) || TWINT_P2P.test(ft) || (t.full || t.text).split(' | ').some(looksLikePerson)) { removed.transfers++; continue; }
+      spending.push(t);
+    }
+    // Group by merchant, then by price, then keep only steady rhythms.
+    const byKey = new Map();
+    for (const t of spending) {
+      const clean = scrub(t.text, read.names, null);
+      const k = merchantKey(clean) || merchantKey(t.text);
+      if (!k) { removed.oneOff++; continue; }
+      (byKey.get(k) || byKey.set(k, []).get(k)).push({ ...t, clean });
+    }
+    const series = [];
+    for (const [key, list] of byKey) {
+      if (list.length < 2) { removed.oneOff += list.length; continue; }
+      for (const g of priceGroups(list)) {
+        const byDate = [...g].sort((a, b) => (a.date < b.date ? -1 : 1));
+        const dedup = byDate.filter((t, i) => !i || t.date !== byDate[i - 1].date || t.amount !== byDate[i - 1].amount);
+        // Same service, same price: 2 charges within 1% (a coincidence otherwise), 3 within 10%, 4 or more within 25% of the median (one price rise).
+        const amts = dedup.map((t) => Math.abs(t.amount)).sort((a, b) => a - b), mid = amts[Math.floor(amts.length / 2)];
+        const tol = dedup.length === 2 ? 0.01 : dedup.length === 3 ? 0.1 : 0.25;
+        const steady = amts.every((a) => Math.abs(a - mid) <= mid * tol + 0.01);
+        let cycle = dedup.length >= 2 && steady ? rhythm(dedup.map((t) => t.date)) : null;
+        if (dedup.length === 2 && cycle && !/^(month|quarter|year)$/.test(cycle)) cycle = null;
+        if (!cycle) { removed[g.length < 2 ? 'oneOff' : 'irregular'] += g.length; continue; }
+        // The label shown and shared: the most common scrubbed description, scrubbed again with counting.
+        const labels = new Map(); for (const t of dedup) labels.set(t.clean, (labels.get(t.clean) || 0) + 1);
+        const raw = [...labels.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        const label = scrub(dedup[0].text, read.names, tally) || raw;
+        for (const t of dedup.slice(1)) scrub(t.text, read.names, tally);
+        const amounts = dedup.map((t) => Math.abs(t.amount)).sort((a, b) => a - b);
+        series.push({
+          id: 's' + series.length, key, label: label.slice(0, 60), cycle, count: dedup.length,
+          amount: Math.round(Math.abs(dedup[dedup.length - 1].amount) * 100) / 100,
+          median: amounts[Math.floor(amounts.length / 2)],
+          first: dedup[0].date, last: dedup[dedup.length - 1].date,
+          currency: dedup[0].currency || '',
+          rows: dedup.map((t) => ({ date: t.date, amount: Math.round(Math.abs(t.amount) * 100) / 100 })),
+        });
+      }
+    }
+    series.sort((a, b) => (a.label < b.label ? -1 : 1));
+    series.forEach((s, i) => { s.id = 's' + i; });
+    const dates = read.tx.map((t) => t.date).sort();
+    return {
+      format: read.format,
+      period: dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null,
+      rowsRead: read.tx.length + (read.unreadable || 0),
+      transactions: read.tx.length,
+      series,
+      rowsKept: series.reduce((n, s) => n + s.count, 0),
+      removed: {
+        ...removed,
+        headerLines: read.headerLines || 0,
+        columns: read.droppedColumns || [],
+        holderNameFound: (read.names || []).length > 0,
+        scrubbed: { names: tally.names || 0, ibans: tally.ibans || 0, cards: tally.cards || 0, emails: tally.emails || 0, phones: tally.phones || 0, refs: tally.refs || 0 },
+      },
+      columns: read.columns,
+    };
+  }
+
+  /** What is sent: one CSV of the series the user left ticked. Amounts as spending (negative), the same as on a statement. */
+  function toCsv(result, excluded) {
+    const skip = new Set(excluded || []);
+    const q = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const lines = ['Date,Description,Amount,Currency'];
+    const rows = [];
+    for (const s of result.series) if (!skip.has(s.id)) for (const r of s.rows) rows.push([r.date, s.label, (-r.amount).toFixed(2), s.currency || '']);
+    rows.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    for (const r of rows) lines.push(r.map(q).join(','));
+    return lines.join('\n');
+  }
+  /** Several statements (other months, other accounts): merged before the rhythm check, identical rows counted once. */
+  function anonymise(files) {
+    const reads = files.map((f, i) => {
+      try { return f.lines ? readPdfLines(f.lines) : readCsv(f.text); }
+      catch (e) { const err = new Error((files.length > 1 ? (f.name || 'File ' + (i + 1)) + ': ' : '') + e.message); err.file = i; throw err; }
+    });
+    const seen = new Set(), tx = [];
+    for (const r of reads) for (const t of r.tx) { const k = t.date + '|' + t.text + '|' + t.amount; if (!seen.has(k)) { seen.add(k); tx.push(t); } }
+    const merged = {
+      format: [...new Set(reads.map((r) => r.format))].join('+'), tx,
+      unreadable: reads.reduce((n, r) => n + (r.unreadable || 0), 0),
+      headerLines: reads.reduce((n, r) => n + (r.headerLines || 0), 0),
+      droppedColumns: reads.flatMap((r) => r.droppedColumns || []).filter((c, i, a) => a.findIndex((x) => x.name === c.name) === i),
+      names: [...new Set(reads.flatMap((r) => r.names || []))],
+      columns: reads[0].columns,
+    };
+    const out = minimise(merged);
+    out.files = files.length;
+    return out;
+  }
+
+  // ---------------------------------------------------------------- local subscription finder (no AI): names the series that look like subscriptions
+  const NOT_SUB = /\b(rent|miete|mietzins|loyer|affitto|huur|landlord|verwaltung|immobilien|insurance|versicherung|assurance|assicurazione|verzekering|krankenkasse|helsana|css|swica|sanitas|visana|concordia|kpt|groupe mutuel|axa|allianz|mobiliar|zurich insurance|generali|tax|steuer|impot|imposte|serafe|billag|loan|kredit|leasing|hypothek|mortgage|darlehen|electricity|strom|ewz|bkw|romande energie|vattenfall|eneco|gas|water|wasser|nebenkosten|coop|migros|denner|aldi|lidl|spar|volg|manor|jumbo|albert heijn|tesco|sainsbury|rewe|edeka|carrefour|kiosk|k kiosk|valora|restaurant|cafe|starbucks|mcdonald|burger king|bakery|backerei|boulangerie|uber trip|uber eats|taxi|sbb mobile|sbb cff|tpg|vbz|bvb|parking|parkhaus|tankstelle|shell|bp|esso|avia|socar|migrol|apotheke|pharmacie|pharmacy|amavita|sunstore|dm drogerie|zalando|h&m|ikea|galaxus|digitec|interdiscount|media markt|tikkie|twint)\b/;
+  function titled(s) { return s.toLowerCase().replace(/(^|[\s.+&/-])([a-z])/g, (m, a, b) => a + b.toUpperCase()); }
+  /** pages: the cancel-pages.json list ({name, match}). Returns [{name, amount, cycle, lastCharge, known, seriesId}]. */
+  function findSubscriptions(result, pages, excluded) {
+    const skip = new Set(excluded || []);
+    const out = [];
+    for (const s of result.series) {
+      if (skip.has(s.id)) continue;
+      const page = (pages || []).find((p) => { try { return new RegExp(p.match, 'i').test(s.label); } catch { return false; } });
+      if (!page && NOT_SUB.test(fold(s.label))) continue;
+      let amount = s.amount, cycle = s.cycle;
+      if (cycle === 'week') { amount = Math.round(amount * 52 / 12 * 100) / 100; cycle = 'month'; }
+      else if (cycle === '2 months') { amount = Math.round(amount / 2 * 100) / 100; cycle = 'month'; }
+      else if (cycle === 'quarter') { amount = Math.round(amount / 3 * 100) / 100; cycle = 'month'; }
+      else if (cycle === 'half-year') { amount = Math.round(amount * 2 * 100) / 100; cycle = 'year'; }
+      const name = page ? page.name : titled(merchantKey(s.label) || s.label).slice(0, 40);
+      if (out.some((o) => o.name === name && o.cycle === cycle)) continue;
+      out.push({ name, amount, cycle, lastCharge: s.last, known: !!page, seriesId: s.id, cancelUrl: page ? page.url || null : null, how: page ? page.how || null : null, hint: page ? page.hint || null : null });
+    }
+    return out.sort((a, b) => (b.cycle === 'year' ? b.amount / 12 : b.amount) - (a.cycle === 'year' ? a.amount / 12 : a.amount));
+  }
+
+  /** Plain-language lines for the privacy screen. */
+  function describeRemoved(result) {
+    const r = result.removed, s = r.scrubbed, out = [];
+    const n = (x, one, many) => x + ' ' + (x === 1 ? one : many);
+    if (r.headerLines || r.holderNameFound) out.push('Your name, address, account number and balances at the top of the statement');
+    const kinds = new Set(r.columns.map((c) => c.kind));
+    const colNames = r.columns.map((c) => c.name).filter((x) => !/^Column \d+$/.test(x)).slice(0, 8);
+    if (r.columns.length) out.push(n(r.columns.length, 'column', 'columns') + ' you do not need to share' + (colNames.length ? ' (' + colNames.join(', ') + (r.columns.length > colNames.length ? ', …' : '') + ')' : '') + (kinds.has('balance') ? ', including your balance' : ''));
+    if (r.incoming) out.push(n(r.incoming, 'incoming payment', 'incoming payments') + ' (salary, refunds, money from people)');
+    if (r.transfers) out.push(n(r.transfers, 'transfer', 'transfers') + ' to or from people and your own accounts');
+    if (r.cash) out.push(n(r.cash, 'cash withdrawal', 'cash withdrawals'));
+    if (r.oneOff + r.irregular) out.push(n(r.oneOff + r.irregular, 'purchase', 'purchases') + ' that do not repeat at a steady rhythm (shops, restaurants, travel…)');
+    if (r.notCompleted) out.push(n(r.notCompleted, 'payment', 'payments') + ' that were declined, reverted or still pending');
+    const cut = [s.names && n(s.names, 'name', 'names'), s.ibans && n(s.ibans, 'IBAN', 'IBANs'), s.cards && n(s.cards, 'card number', 'card numbers'), s.emails && n(s.emails, 'e-mail address', 'e-mail addresses'), s.phones && n(s.phones, 'phone number', 'phone numbers'), s.refs && n(s.refs, 'reference code', 'reference codes')].filter(Boolean);
+    if (cut.length) out.push('Cut from the descriptions that remain: ' + cut.join(', '));
+    return out;
+  }
+
+  const api = { decode, parseAmount, parseDateParts, toIsoDate, parseCsv, detectSep, readCsv, groupPdfItems, readPdfLines, scrub, merchantKey, minimise, anonymise, toCsv, findSubscriptions, describeRemoved, rhythm };
+  root.SZAnon = api;
+})(typeof window !== 'undefined' ? window : globalThis);
