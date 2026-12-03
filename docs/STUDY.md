@@ -51,6 +51,7 @@ Written before the first participant. Thresholds below are fixed; change them on
 ## Setting up the Google Sheet (what only you can do, about 10 minutes)
 1. Create a Google Sheet (any name, e.g. "Subzero pilot"). Share it with the team.
 2. In the sheet: **Extensions → Apps Script**. Replace the code in `Code.gs` with `scripts/google-sheets/Code.gs`. Add a file **Metrics** (`+` → Script) and paste `scripts/study/metrics.cjs` into it. Save.
+   To copy a file to the clipboard on Windows: `Get-Content scripts\google-sheets\Code.gs -Raw -Encoding UTF8 | Set-Clipboard` (both files are plain ASCII, but keep `-Encoding UTF8`: without it Windows PowerShell 5.1 reads files as Windows-1252).
 3. Choose the function **setup** in the toolbar and press **Run**. Allow the permissions (it only touches this sheet). Open **Execution log** and copy the printed **SECRET**.
 4. **Deploy → New deployment → Web app**. Execute as: **Me**. Who has access: **Anyone**. Deploy and copy the **Web app URL** (`https://script.google.com/macros/s/…/exec`).
 5. In Vercel (Project → Settings → Environment Variables) add `SHEETS_WEBHOOK_URL` = that URL and `SHEETS_SECRET` = the secret. Redeploy. For a local run against the sheet, put the same two lines in `.env`.

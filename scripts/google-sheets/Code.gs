@@ -75,7 +75,7 @@ function refreshSummary() {
   var m = studyMetrics(rows);   // from Metrics.gs (scripts/study/metrics.cjs)
   var sum = ss.getSheetByName('Summary') || ss.insertSheet('Summary');
   sum.clear();
-  var out = [['Subzero pilot study · ' + m.n + ' participants · updated ' + new Date().toLocaleString(), '', '']];
+  var out = [['Subzero pilot study \u00b7 ' + m.n + ' participants \u00b7 updated ' + new Date().toLocaleString(), '', '']];
   var bold = [1];
   m.sections.forEach(function (s) { out.push(['', '', '']); out.push([s.title, '', '']); bold.push(out.length); s.rows.forEach(function (r) { out.push([String(r[0]), String(r[1]), String(r[2])]); }); });
   sum.getRange(1, 1, out.length, 3).setValues(out).setWrap(true).setVerticalAlignment('top');
