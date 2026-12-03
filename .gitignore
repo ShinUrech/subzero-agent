@@ -33,3 +33,6 @@ coverage/
 
 # One-off exploration scripts
 scratch/
+
+# Local pilot study answers (the live ones are in the Google Sheet)
+data/study/
