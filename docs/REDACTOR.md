@@ -3,6 +3,12 @@
 `public/redactor.js` (rules), `public/redact-io.js` (reading files, OCR), test page `/redact-lab`, command line `npm run redact -- <file>`.
 Not wired into the app or the pilot yet: try it first.
 
+**The person's name is always asked first** (decided Dec 2026). A name has no shape or check digit, so the rules find the holder only
+from context (a label, the postal address under it); a statement that prints the name with neither would send it. The test page
+therefore takes the name before the file (a file dropped first waits for it; joint accounts: both names, comma-separated, or
+"Joe and Jane Smith"), and warns when the typed name does not occur in the text. **When this is wired into the pilot or the app,
+the upload step must ask for the name the same way, before the statement is read.**
+
 ## What it does
 Replaces the account holder's personal identifiers with tags and **keeps everything else exactly as it was**, so the AI reads the
 whole statement (rows, columns, order). CSV and text files come out byte for byte the same except the tagged values; PDFs and scans
@@ -47,8 +53,8 @@ A 2-page scanned statement took about 12 s.
 - The browser self-test on `/redact-lab` draws a scanned page full of personal data and checks none survives OCR + redaction.
 
 ## Limits
-- Some exports never print the holder's name (Raiffeisen, N26, headerless CSVs): then the person types it in ("Your name"), and the
-  page warns when no holder was found.
+- Some exports never print the holder's name (Raiffeisen, N26, headerless CSVs); others print it where only the typed name catches
+  it (in a transfer text). Both are covered by the required name; it must be typed the way the statement prints it.
 - Names of **other people** (TWINT/transfer counterparties, a landlord) are kept: they are not on the list. So are salary, employer,
   shops and places. That is the point (the AI sees the whole statement), but it is more than the old extractor sent.
 - Over-redaction is preferred to a leak: the bank's own address or a "PAYMENT PLAN" in a name field can be tagged too.
@@ -57,4 +63,4 @@ A 2-page scanned statement took about 12 s.
   read as "wei" and the holder above it was missed.
 - How the holder is found, in order: a label ("Account holder", "Karteninhaber" ...), the names above a recognised postal address,
   a name right above a street line in the header (when the postcode line is unreadable), the camt `<Ownr>`, or the typed name.
-  A name printed with none of these (no label, no address under it) is not found: the page then warns and asks for it.
+  A name printed with none of these (no label, no address under it) is found only through the typed name, which is why it is required.

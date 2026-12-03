@@ -23,17 +23,47 @@
     $('counts').textContent = c ? 'Replaced: ' + c : 'Nothing was replaced.';
     $('found').replaceChildren(...res.found.map((f) => { const tr = document.createElement('tr'); const a = document.createElement('td'); a.textContent = KIND[f.type] || f.type; const b = document.createElement('td'); b.textContent = f.value; tr.append(a, b); return tr; }));
     $('warn').replaceChildren();
-    if (!res.holderFound) { const w = document.createElement('div'); w.className = 'warnbox'; w.textContent = 'No account holder name was found on the statement. Many exports never print it: type your name in the field above and drop the file again, or look through the text on the left before this would be sent anywhere.'; $('warn').append(w); }
+    // the typed name is always redacted; say so when it never occurs in the text (printed differently, or misread by OCR)
+    if (r.typed && r.typed.length && !res.counts.name) { const w = document.createElement('div'); w.className = 'warnbox'; w.textContent = 'Your name does not appear in this text as you typed it. If the statement prints it differently (initials, another spelling, or OCR misread it), type it the way it is printed, or look through the text on the left before this would be sent anywhere.'; $('warn').append(w); }
     status(name + ' · ' + r.kind + ' · ' + r.ms + ' ms · ' + res.text.split('\n').length + ' lines');
   }
+  /** "Laura Meier, Marc Meier" or "Joe and Jane Smith" -> each person ("Joe Smith", "Jane Smith"). */
+  function typedNames() {
+    const out = [];
+    for (const part of $('names').value.split(/[,;]/).map((x) => x.trim()).filter(Boolean)) {
+      const pair = part.split(/\s+(?:and|&|\+|und|et|e|y|en)\s+/i);
+      if (pair.length === 2) {
+        const last = pair[1].trim().split(/\s+/);
+        out.push(pair[0].trim().split(/\s+/).length === 1 && last.length >= 2 ? pair[0].trim() + ' ' + last[last.length - 1] : pair[0].trim(), pair[1].trim());
+      } else out.push(part);
+    }
+    return out.filter((n) => /\p{L}.*\p{L}.*\p{L}/u.test(n));
+  }
+  let pending = null, lastFile = null, ranWith = null;
   async function run(file) {
+    const names = typedNames();
+    if (!names.length) {   // the name comes first: without it a name the statement prints with no clue (label, address) would be sent
+      pending = file;
+      status('First type your name (step 1), then press Enter: ' + file.name + ' is ready and will be redacted then.');
+      $('names').setAttribute('aria-invalid', 'true'); $('names').focus();
+      return;
+    }
+    pending = null; lastFile = file; ranWith = $('names').value; $('names').removeAttribute('aria-invalid');
     try {
       status('Reading ' + file.name + ' …');
-      const names = $('names').value.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
       const r = await SZRedactIO.read(file, { forceOcr: $('ocr').checked, names, onProgress: (m) => status(file.name + ': ' + m) });
+      r.typed = names;
       show(r, file.name);
     } catch (e) { status('Could not read ' + file.name + ': ' + (e && e.message ? e.message : e)); }
   }
+  // Enter (or leaving the field) runs the waiting file, or the last one again with the new name
+  const rerun = () => {
+    if (!typedNames().length) return;
+    if (pending) run(pending);
+    else if (lastFile && $('names').value !== ranWith) run(lastFile);   // not twice for one name (Enter, then leaving the field)
+  };
+  $('names').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rerun(); } });
+  $('names').addEventListener('change', rerun);
 
   const drop = $('drop'), input = $('file');
   drop.addEventListener('click', () => input.click());

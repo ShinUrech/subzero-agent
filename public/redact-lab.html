@@ -29,17 +29,18 @@
     <span class="pill">Redaction test page · runs on this device only</span>
   </header>
   <h1>Statement redaction</h1>
-  <p class="total">Drop a statement: CSV, text, PDF, a scanned PDF or a photo. It is read and redacted in this browser; nothing is uploaded.</p>
+  <p class="total">Type your name, then drop a statement: CSV, text, PDF, a scanned PDF or a photo. It is read and redacted in this browser; nothing is uploaded.</p>
   <section class="panel lab">
     <div class="labbar">
-      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a statement"><b>Drop a statement here</b><small>CSV, TXT, PDF, PNG or JPG · or click to choose</small></div>
-      <input type="file" id="file" hidden accept=".csv,.tsv,.txt,.xml,.dat,.sta,.940,.pdf,.png,.jpg,.jpeg,.webp,text/*,application/pdf,image/*">
       <div>
-        <label class="qt sm" for="names" style="display:block;margin:0 0 4px">Your name (optional, so it is surely removed)</label>
-        <input type="text" id="names" class="qin" style="max-width:300px" placeholder="e.g. Laura Meier" autocomplete="off">
+        <label class="qt sm" for="names" style="display:block;margin:0 0 4px">1. Your name, as on the account</label>
+        <input type="text" id="names" class="qin" style="max-width:300px" placeholder="e.g. Laura Meier" autocomplete="off" required aria-describedby="nameshint">
+        <small class="note" id="nameshint" style="display:block;max-width:300px;margin-top:4px">Needed so your name is removed even where the statement gives no clue it is yours. Joint account: both names, separated by a comma.</small>
         <label class="check" style="margin-top:8px"><input type="checkbox" id="ocr"><span>Treat PDFs as scans (force OCR)</span></label>
         <div class="btns" style="margin-top:8px"><button type="button" class="ghost" id="selftest">Test OCR with a made-up scanned page</button></div>
       </div>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a statement"><b>2. Drop a statement here</b><small>CSV, TXT, PDF, PNG or JPG · or click to choose</small></div>
+      <input type="file" id="file" hidden accept=".csv,.tsv,.txt,.xml,.dat,.sta,.940,.pdf,.png,.jpg,.jpeg,.webp,text/*,application/pdf,image/*">
     </div>
     <p class="stat" id="status">No file yet.</p>
     <div id="warn"></div>
