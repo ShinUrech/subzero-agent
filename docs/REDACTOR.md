@@ -1,0 +1,42 @@
+# Statement redactor (on the device)
+
+`public/redactor.js` (rules), `public/redact-io.js` (reading files, OCR), test page `/redact-lab`, command line `npm run redact -- <file>`.
+Not wired into the app or the pilot yet: try it first.
+
+## What it does
+Replaces the account holder's personal identifiers with tags and **keeps everything else exactly as it was**, so the AI reads the
+whole statement (rows, columns, order). CSV and text files come out byte for byte the same except the tagged values; PDFs and scans
+come out as text lines, cells separated by ` | `, pages marked.
+
+| Tag | What | How it is found |
+|---|---|---|
+| `[NAME]` | holder name (and names in direct-debit name fields, `INDN:`) | label ("Kontoinhaber", "Account holder", "Titulaire" …), the names above the postal address in the header, or typed in by the person ("Your name") |
+| `[ADDRESS]` | street and postcode/town of the holder | the address block in the statement header (postcode line, street above it) |
+| `[IBAN]` | any IBAN | label, or the IBAN check digits (mod 97) anywhere |
+| `[ACCOUNT NO]` | account numbers | label (same line, next cell, under a column header such as "Account/plan number"), then every other spelling of the same digits |
+| `[CUSTOMER NO]` | customer, client, contract, member numbers | label |
+| `[CARD NO]` | card numbers | Luhn check digits anywhere, masked forms (`XXXX 1234`), label |
+| `[PHONE]` `[EMAIL]` | phone numbers, e-mail addresses | shape (never an amount or a date) |
+| `[TAX ID]` | AHV/AVS (check digit), US SSN, labelled tax numbers | shape and label |
+| `[DATE OF BIRTH]` | birth date | label, or any full date 16+ years older than the newest date in the statement |
+
+Labels are matched in English, German, French, Italian, Dutch, Spanish, plus letter-spaced headings. No bank layout is coded anywhere.
+
+## Formats
+CSV/TXT/TSV (UTF-8 or Windows-1252), PDF with text (pdf.js), PDF without text and photos (Tesseract OCR in the browser, English,
+German, French and Italian models, ~7 MB, loaded only when needed). OCR of a 14-page statement took about 50 s in a background tab.
+
+## Tested on
+- 13 synthetic CSV layouts (UBS, Raiffeisen, N26, Wise, Chase, header-less …), a plain-text statement, PDF and OCR word positions: `tests/redactor.test.ts`.
+- 8 public synthetic PDF statements (Singapore, US card, Netherlands, Hong Kong, French Canada, India ×3) and a real Bank of America
+  statement (14 pages, text and forced OCR): holder names found in 7 of 9, every printed holder address, every account number;
+  no holder name, address or account number left in the Bank of America output.
+- The browser self-test on `/redact-lab` draws a scanned page full of personal data and checks none survives OCR + redaction.
+
+## Limits
+- Some exports never print the holder's name (Raiffeisen, N26, headerless CSVs): then the person types it in ("Your name"), and the
+  page warns when no holder was found.
+- Names of **other people** (TWINT/transfer counterparties, a landlord) are kept: they are not on the list. So are salary, employer,
+  shops and places. That is the point (the AI sees the whole statement), but it is more than the old extractor sent.
+- Over-redaction is preferred to a leak: the bank's own address or a "PAYMENT PLAN" in a name field can be tagged too.
+- OCR quality decides for scans: a badly misread name cannot be matched. Phone photos at an angle read worse than flat scans.
