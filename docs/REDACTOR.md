@@ -25,6 +25,9 @@ Labels are matched in English, German, French, Italian, Dutch, Spanish, plus let
 ## Formats
 CSV/TXT/TSV (UTF-8 or Windows-1252), PDF with text (pdf.js), PDF without text and photos (Tesseract OCR in the browser, English,
 German, French and Italian models, ~7 MB, loaded only when needed). OCR of a 14-page statement took about 50 s in a background tab.
+Scanned PDFs usually store pages as fax (CCITT) or JBIG2 images: pdf.js decodes those with the WebAssembly modules in
+`public/vendor/pdfjs/wasm` (`wasmUrl`). Without them the page is drawn blank and OCR reads nothing (seen with an eCopy scan; fixed).
+A 2-page scanned statement took about 12 s.
 
 ## Tested on
 - 13 synthetic CSV layouts (UBS, Raiffeisen, N26, Wise, Chase, header-less …), a plain-text statement, PDF and OCR word positions: `tests/redactor.test.ts`.

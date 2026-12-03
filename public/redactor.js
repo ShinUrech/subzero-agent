@@ -98,6 +98,7 @@
   // "London SW1A 1AA", "Montreal QC H1W 3E2".
   const POSTCODE_LINE = [
     /^[A-Za-z][A-Za-z .'-]{1,30}\s+\d{4,6}$/,   // town then postcode: "SINGAPORE 238893"
+    /^[A-Za-z][A-Za-z .'-]{1,40},\s*[A-Za-z][A-Za-z .]{1,20}\s+\d{4,6}(?:-\d{4})?$/,   // town, region or country, postcode: "YOUR CITY, USA 03087"
     /^(?:[A-Za-z][A-Za-z .'-]{1,30},\s*)?(?:hong kong|singapore|switzerland|schweiz|suisse|svizzera|liechtenstein|germany|deutschland|france|italy|italia|austria|osterreich|netherlands|nederland|belgium|belgique|luxembourg|united kingdom|uk|ireland|spain|espana|portugal|usa|united states|canada|india|australia)$/i,   // no postcode: ends in the country
     /^(?:[A-Z]{1,2}[- ])?\d{4,5}\s+[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ .'()/-]{1,40}$/,
     /^\d{4}\s?[A-Z]{2}\s+[A-Za-z][A-Za-z .'-]{1,40}$/,
@@ -185,6 +186,10 @@
       line.segs.forEach((seg, si) => {
         // a name field inside a longer description: US direct debits "... INDN:JANE Q DOE CO ID:...", Chase "IND NAME:JANE DOE"
         for (const mm of seg.text.matchAll(NAME_FIELD)) add('name', mm[2]);
+        // a numbered label in the middle of a line: "Relationship Checking - Account #12345678", "Kartennummer 4521 XXXX ..."
+        for (const mm of seg.text.matchAll(/\b(account|acct|a\/c|konto|compte|conto|rekening|cuenta|card|karte|carte|customer|kunden|client)\s*(?:#|no\.?|nr\.?|number|nummer|n[o°])\s*:?\s*([A-Z]{0,4}[\dX*][\dX* .\/-]{3,30}[\dX*])/gi)) {
+          add(/card|karte|carte/i.test(mm[1]) ? 'card' : /customer|kunden|client/i.test(mm[1]) ? 'customer' : 'account', mm[2]);
+        }
         // label and value in one cell: "IBAN: CH93 ...", "Kontoinhaber: Laura Meier"
         const lv = labelValue(seg.text);
         if (lv) { add(lv[0], lv[1]); return; }

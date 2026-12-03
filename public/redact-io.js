@@ -47,7 +47,9 @@
       items = await ocrImage(file, 1, say); yDown = true;
     } else if (isPdf(file)) {
       const lib = await pdf();
-      const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0 });
+      // wasmUrl: scanners store pages as fax (CCITT) or JBIG2 images, which pdf.js decodes with these modules; without them the
+      // page is drawn blank and OCR reads nothing. standardFontDataUrl: fonts for PDFs that do not embed them (forced OCR).
+      const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs/wasm/', standardFontDataUrl: '/vendor/pdfjs/standard_fonts/' });
       try {
         const doc = await task.promise;
         const n = Math.min(doc.numPages, MAX_PAGES);
