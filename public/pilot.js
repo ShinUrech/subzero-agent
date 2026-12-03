@@ -11,6 +11,7 @@
   const s = SZStudy.session('pilot');
   let cfg = { ai: false, store: true }, Q = null, pages = [];
   let result = null, excluded = [], subs = [], marks = {}, chosen = null, usedSample = false, detected = false, detecting = false;
+  let detectedFor = '', missedAnswer = null, missedText = '', tick = 0;   // kept so that going back and forward again keeps what was done
   const tStart = {};
   const clock = (k) => { tStart[k] = Date.now(); };
   const secs = (k) => (tStart[k] ? Math.round((Date.now() - tStart[k]) / 1000) : null);
@@ -20,7 +21,24 @@
   let STEPS = BASE.concat(['done']);
   const QSKIP = ['occupation', 'subs_count'];   // asked in the warm-up already
   const at = (step) => STEPS.indexOf(step) + 1;
-  const go = (step) => { s.step = step; const rank = (x) => STEPS.indexOf(x); if (rank(step) > rank(s.data.last_step || 'intro')) s.data.last_step = step; SZStudy.persist(s); render(); scrollTo({ top: 0, behavior: 'smooth' }); };
+  // ---- moving between pages. Every page is one entry in the browser history, so the phone's or browser's Back button goes to the
+  // previous page instead of leaving the test. "Back" on a page does the same, and never leaves the site.
+  let hidx = 0;
+  const show = (step) => {
+    s.step = step; const rank = (x) => STEPS.indexOf(x); if (rank(step) > rank(s.data.last_step || 'intro')) s.data.last_step = step; SZStudy.persist(s);
+    if (step === 't1' && result) privacyScreen(true); else render();   // back to task 1 with a statement already read: its privacy screen
+    scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const go = (step) => { history.pushState({ sz: step, i: ++hidx }, ''); show(step); };
+  const backed = () => { s.data.back_count = (s.data.back_count || 0) + 1; SZStudy.persist(s); };
+  const back = () => {
+    if (history.state && history.state.i > 0) return history.back();   // the popstate handler below shows the page
+    backed();
+    const prev = STEPS[Math.max(0, STEPS.indexOf(s.step || 'intro') - 1)];
+    history.replaceState({ sz: prev, i: 0 }, ''); show(prev);
+  };
+  addEventListener('popstate', (e) => { const st = e.state; if (!st || !st.sz) return; if (st.i < hidx) backed(); hidx = st.i; clearInterval(tick); show(st.sz); });
+  const backBtn = (fn) => h('button', { type: 'button', class: 'ghost', onclick: fn || back }, 'Back');
   const likert = () => Q.likert;
   const money = (n) => 'CHF ' + Number(n).toFixed(2);
 
@@ -35,6 +53,7 @@
   // ---------------------------------------------------------------- intro and consent
   function intro() {
     const ok = h('input', { type: 'checkbox', id: 'consent' });
+    ok.checked = !!s.data.variant;   // ticked only when they came back after agreeing (the variant is set when they press Start)
     const err = h('div', { class: 'err' });
     return h('div', { class: 'stage' },
       h('h2', {}, 'Help us test Subzero'),
@@ -60,7 +79,7 @@
       h('h2', {}, 'Before we start'),
       ...['occupation', 'subs_count'].map((id) => question(qs.find((q) => q.id === id), s.data, () => SZStudy.persist(s), likert())),
       question(comfort, s.data, () => SZStudy.persist(s), likert()),
-      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); clock('t1'); go('t1'); } }, 'Next')));
+      h('div', { class: 'btns' }, backBtn(), h('button', { onclick: () => { save(s); if (!tStart.t1) clock('t1'); go('t1'); } }, 'Next')));
   }
 
   // ---------------------------------------------------------------- task 1: add a statement
@@ -93,7 +112,7 @@
         result = await SZPrivacy.read(files);
         if (!result.series.length) throw new Error('No payments that repeat at a steady rhythm in ' + (files.length > 1 ? 'these files' : 'this file') + '. A longer period (3 months or more) usually helps.');
         usedSample = false;
-        save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_kind: result.kinds, t1_files: files.length, t1_ms: result.ms, t1_rows_read: result.rowsRead, t1_series: result.series.length });
+        save(s, { t1_choice: 'own', t1_read_ok: true, t1_error: '', t1_sample_reason: '', t1_kind: result.kinds, t1_files: files.length, t1_ms: result.ms, t1_rows_read: result.rowsRead, t1_series: result.series.length });
         privacyScreen();
       } catch (e) {
         const msg = String(e.message || 'Could not read the file.').replace(/^[^:]{1,80}\.(csv|pdf|txt): /i, '');
@@ -125,13 +144,16 @@
       zone, input, err,
       question(bank, s.data, () => SZStudy.persist(s), likert()),
       h('p', { class: 'alt' }, 'Rather not, or no statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); why.hidden = false; why.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 'Use our sample statement')),
-      why);
+      why,
+      h('div', { class: 'btns' }, backBtn()));
   }
 
   // The privacy screen. Variant A ("review"): summary + the list with tick boxes + the exact rows. Variant B ("summary"): the summary only.
-  function privacyScreen() {
-    excluded = [];
+  // keep = true when coming back to it: the boxes the participant unticked stay unticked.
+  function privacyScreen(keep) {
+    if (!keep) excluded = [];
     let opened = false;
+    const toUpload = backBtn(() => { backed(); root.replaceChildren(t1()); scrollTo({ top: 0, behavior: 'smooth' }); });   // same page, the upload part
     const variant = s.data.variant || 'review';
     const cont = h('button', { onclick: () => {
       const sent = result.series.filter((x) => !excluded.includes(x.id)).reduce((n, x) => n + x.count, 0);
@@ -142,13 +164,14 @@
     const stop = usedSample ? false : h('button', { class: 'ghost', onclick: () => {
       save(s, { t1_privacy: 'stopped', t1_opened_rows: opened, t1_seconds: secs('t1') });
       root.replaceChildren(h('div', { class: 'stage' }, h('h2', {}, 'Nothing was sent'), h('p', { class: 'lead' }, 'Thank you, that is useful to know. You can still try the rest of Subzero with our sample statement.'),
-        h('div', { class: 'btns' }, h('button', { onclick: async () => { const text = await fetch('/sample.csv').then((r) => r.text()); result = await SZPrivacy.readText('sample.csv', text); usedSample = true; s.data.t1_sample_reason = 'privacy'; privacyScreen(); } }, 'Continue with the sample'))));
+        h('div', { class: 'btns' }, backBtn(() => { backed(); privacyScreen(true); }), h('button', { onclick: async () => { const text = await fetch('/sample.csv').then((r) => r.text()); result = await SZPrivacy.readText('sample.csv', text); usedSample = true; s.data.t1_sample_reason = 'privacy'; privacyScreen(); } }, 'Continue with the sample'))));
     } }, 'Stop, I don\'t want to share this');
     root.replaceChildren(h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3' + (usedSample ? ' · sample statement' : '')),
       h('h2', {}, 'This is all that would leave your device'),
-      SZPrivacy.panel(result, { variant, onChange: (x) => { excluded = x; cont.disabled = excluded.length === result.series.length; }, onExpand: () => { opened = true; } }),
-      h('div', { class: 'btns' }, cont, stop)));
+      SZPrivacy.panel(result, { variant, excluded, onChange: (x) => { excluded = x; cont.disabled = excluded.length === result.series.length; }, onExpand: () => { opened = true; } }),
+      h('div', { class: 'btns' }, toUpload, cont, stop)));
+    cont.disabled = excluded.length === result.series.length;
   }
 
   function t1q() {
@@ -159,7 +182,13 @@
       h('p', { class: 'kicker' }, 'Task 1 of 3 · two questions'),
       h('h2', {}, 'How did that feel?'),
       question(qa, s.data, () => SZStudy.persist(s), likert()), question(qb, s.data, () => SZStudy.persist(s), likert()),
-      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); subs = []; marks = {}; detected = false; clock("t2"); go("t2"); } }, 'Next: task 2')));
+      h('div', { class: 'btns' }, backBtn(), h('button', { onclick: () => {
+        save(s);
+        // Name the subscriptions again only if the statement or the ticked payments changed; otherwise keep the marks already made.
+        const key = (usedSample ? 'sample:' : 'own:') + result.rowsRead + ':' + excluded.join(',');
+        if (key !== detectedFor) { subs = []; marks = {}; detected = false; missedAnswer = null; missedText = ''; detectedFor = key; clock('t2'); }
+        go('t2');
+      } }, 'Next: task 2')));
   }
 
   // ---------------------------------------------------------------- task 2: check the list
@@ -195,7 +224,9 @@
     const missedBox = h('div', { class: 'missed', hidden: true });
     const missedIn = h('input', { type: 'text', class: 'qin', maxlength: '200', placeholder: 'e.g. Spotify, Zattoo', 'aria-label': 'Names of the subscriptions Subzero missed' });
     missedBox.append(h('div', { class: 'qt sm' }, 'Which ones? (names, separated by commas)'), missedIn);
-    let missed = null;
+    missedIn.value = missedText; missedIn.addEventListener('input', () => { missedText = missedIn.value; });
+    let missed = missedAnswer;
+    missedBox.hidden = missed !== 'yes';
     const err = h('div', { class: 'err', role: 'alert' });
     const draw = () => rows.replaceChildren(...subs.map((x) => h('li', { class: 'frow' },
       h('div', { class: 'fname' }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle + (x.lastCharge ? ' · last ' + new Date(x.lastCharge + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''))),
@@ -208,7 +239,7 @@
       h('p', { class: 'lead' }, usedSample ? 'This is what Subzero found in the sample statement (not yours, so there is no right answer about what you pay). Does each entry look like a subscription to you?' : 'Is each one a subscription you pay for, at that price?'),
       subs.length ? rows : h('p', { class: 'hintbox' }, 'Subzero did not find any subscription in this statement.'),
       h('div', { class: 'q' }, h('div', { class: 'qt' }, usedSample ? 'Is anything missing that looks like a subscription?' : 'Did Subzero miss a subscription that is in this statement?'),
-        h('div', { class: 'chips' }, [['no', 'No'], ['yes', 'Yes']].map(([v, l]) => h('button', { type: 'button', class: 'chip', onclick: (e) => { missed = v; e.currentTarget.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); missedBox.hidden = v !== 'yes'; } }, l))),
+        h('div', { class: 'chips' }, [['no', 'No'], ['yes', 'Yes']].map(([v, l]) => h('button', { type: 'button', class: 'chip' + (missed === v ? ' on' : ''), onclick: (e) => { missed = missedAnswer = v; e.currentTarget.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); missedBox.hidden = v !== 'yes'; } }, l))),
         missedBox),
       question(seq, s.data, () => SZStudy.persist(s), likert()),
       err,
@@ -219,7 +250,8 @@
         const count = (k) => subs.filter((x) => marks[x.k] === k).length;
         save(s, { t2_found: subs.length, t2_correct: count('yes'), t2_not_sub: count('no'), t2_wrong_price: count('price'), t2_missed: missed === 'yes' ? Math.max(1, names.length) : 0, t2_missed_names: names.join(', '), t2_seconds: secs('t2'),
           subs_found: subs.map((x) => x.name + ' ' + Number(x.amount).toFixed(2) + '/' + (x.cycle === 'year' ? 'y' : 'm') + ' ' + ({ yes: '✓', no: '✗', price: '~' })[marks[x.k]]).join('; ') + (usedSample ? ' [sample]' : '') });
-        chosen = null; clock('t3'); go('t3');
+        if (!tStart.t3) clock('t3');
+        go('t3');
       } }, 'Next: task 3')));
   }
 
@@ -227,11 +259,13 @@
   function t3() {
     const list = subs.filter((x) => marks[x.k] !== 'no');
     const pool = (list.length ? list : [{ name: 'Netflix', amount: 18.9, cycle: 'month', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', k: 'demo' }]);
+    if (chosen && !pool.some((x) => x.k === chosen.k)) chosen = null;   // marked "not a subscription" after going back
     if (!chosen) {
       return h('div', { class: 'stage' }, progress(at('t3'), STEPS.length),
         h('p', { class: 'kicker' }, 'Task 3 of 3'), h('h2', {}, 'Cancel one subscription'),
         h('p', { class: 'lead' }, 'Pick one you would like to get rid of (or just pretend). ', h('b', {}, 'This is a simulation: nothing will really be cancelled.')),
-        h('div', { class: 'pick' }, pool.map((x) => h('button', { type: 'button', class: 'pickrow', onclick: () => { chosen = x; save(s, { t3_service: x.name }); render(); } }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle)))));
+        h('div', { class: 'pick' }, pool.map((x) => h('button', { type: 'button', class: 'pickrow', onclick: () => { chosen = x; save(s, { t3_service: x.name }); render(); } }, h('b', {}, x.name), h('small', {}, money(x.amount) + ' per ' + x.cycle)))),
+        h('div', { class: 'btns' }, backBtn()));
     }
     // Which option is on the left is random per participant (and stored), so a preference for the first card can be seen.
     if (s.data.t3_agent_first == null) save(s, { t3_agent_first: Math.random() < 0.5 });
@@ -243,23 +277,27 @@
       h('p', { class: 'kicker' }, 'Task 3 of 3 · ' + chosen.name), h('h2', {}, 'How do you want to cancel ' + chosen.name + '?'),
       h('div', { class: 'cards2' }, cards),
       h('p', { class: 'note' }, 'Simulation: nothing will really be cancelled.'),
-      h('p', { class: 'alt' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); chosen = null; render(); } }, 'Pick another subscription')));
+      h('div', { class: 'btns' }, backBtn(toChoice(true))));
   }
+  /** Back inside task 3: to the two options (pick = false) or to the list of subscriptions (pick = true). */
+  function toChoice(pick) { return () => { backed(); clearInterval(tick); if (pick) chosen = null; render(); scrollTo({ top: 0, behavior: 'smooth' }); }; }
   function agent() {
     save(s, { t3_method: 'agent' });
     const STEPS_A = ['Opened the ' + chosen.name + ' account page', 'Found the membership settings', 'Started the cancellation', 'Said no to the "stay with us" offer', 'Reached the last page and stopped before the final button'];
     const ul = h('ul', { class: 'steps' });
-    const box = h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3 · simulation'), h('h2', {}, 'Cancelling ' + chosen.name + '…'), ul, h('p', { class: 'note' }, 'Simulation. In the product, Subzero does this in a browser on our server; nothing is cancelled until you say so.'));
+    const btns = h('div', { class: 'btns' }, backBtn(toChoice(false)));
+    const box = h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3 · simulation'), h('h2', {}, 'Cancelling ' + chosen.name + '…'), ul, h('p', { class: 'note' }, 'Simulation. In the product, Subzero does this in a browser on our server; nothing is cancelled until you say so.'), btns);
     root.replaceChildren(box);
     let i = 0;
-    const tick = setInterval(() => {
+    clearInterval(tick);
+    tick = setInterval(() => {
       ul.append(h('li', {}, STEPS_A[i++]));
       if (i < STEPS_A.length) return;
       clearInterval(tick);
-      box.append(h('p', { class: 'ask' }, h('b', {}, 'Cancel your ' + chosen.name + ' subscription now?')),
-        h('div', { class: 'btns' },
-          h('button', { onclick: () => finish3('yes', h('p', { class: 'lead' }, chosen.name + ' is cancelled (simulated). In the real product Subzero presses the final button and checks the confirmation page.')) }, 'Yes, cancel it'),
-          h('button', { class: 'ghost', onclick: () => finish3('no', h('p', { class: 'lead' }, 'Stopped. Nothing was cancelled.')) }, 'No, stop')));
+      btns.before(h('p', { class: 'ask' }, h('b', {}, 'Cancel your ' + chosen.name + ' subscription now?')));
+      btns.append(
+        h('button', { onclick: () => finish3('yes', h('p', { class: 'lead' }, chosen.name + ' is cancelled (simulated). In the real product Subzero presses the final button and checks the confirmation page.')) }, 'Yes, cancel it'),
+        h('button', { class: 'ghost', onclick: () => finish3('no', h('p', { class: 'lead' }, 'Stopped. Nothing was cancelled.')) }, 'No, stop'));
     }, 900);
   }
   function checklist() {
@@ -269,14 +307,14 @@
       chosen.hint ? h('p', { class: 'hintbox' }, chosen.hint) : false,
       h('ol', { class: 'how' }, h('li', {}, 'Log in to your ' + chosen.name + ' account.'), h('li', {}, 'Open the billing, plan or membership page and choose cancel.'), h('li', {}, 'Say no to discounts, pauses and plan changes if you have decided.'), h('li', {}, 'Keep the confirmation e-mail or take a screenshot.'), h('li', {}, 'Check your next statement: there should be no new charge.')),
       h('p', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, chosen.cancelUrl ? 'Open the ' + chosen.name + ' cancel page' : 'Search how to cancel ' + chosen.name), ' (opens a new tab; you do not need to cancel for real).'),
-      h('div', { class: 'btns' }, h('button', { onclick: () => finish3('', h('p', { class: 'lead' }, 'Done.')) }, 'I know what to do'))));
+      h('div', { class: 'btns' }, backBtn(toChoice(false)), h('button', { onclick: () => finish3('', h('p', { class: 'lead' }, 'Done.')) }, 'I know what to do'))));
   }
   function finish3(approved, msg) {
     const seq = { id: 't3_seq', type: 'seq', text: 'Overall, how easy or difficult was cancelling with Subzero?' };
     save(s, { t3_approved: approved, t3_completed: true, t3_seconds: secs('t3') });
     root.replaceChildren(h('div', { class: 'stage' }, progress(at('t3'), STEPS.length), h('p', { class: 'kicker' }, 'Task 3 of 3'), h('h2', {}, 'Done'), msg,
       question(seq, s.data, () => SZStudy.persist(s), likert()),
-      h('div', { class: 'btns' }, h('button', { onclick: () => { save(s); go(STEPS[at('t3')]); } }, 'Next: a few questions'))));
+      h('div', { class: 'btns' }, backBtn(toChoice(false)), h('button', { onclick: () => { save(s); go(STEPS[at('t3')]); } }, 'Next: a few questions'))));
   }
 
   // ---------------------------------------------------------------- questionnaire and the end
@@ -284,7 +322,7 @@
     const sec = Q.sections.find((x) => x.id === id);
     const i = STEPS.indexOf('q:' + id);
     return sectionPage(sec, s.data, likert(), { skip: QSKIP, step: i + 1, steps: STEPS.length,
-      onBack: () => go(STEPS[i - 1]),
+      onBack: back,
       onNext: () => { const next = STEPS[i + 1]; save(s, next === 'done' ? { finished: true, minutes_total: Math.round((Date.now() - s.t0) / 6000) / 10 } : {}); go(next); } });
   }
   function done() {
@@ -292,7 +330,7 @@
       h('h2', {}, 'Thank you!'),
       h('p', { class: 'lead' }, 'Your answers are saved. They help us decide what to fix next in Subzero.'),
       h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
-      h('div', { class: 'btns' }, h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the full Subzero app'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
+      h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the full Subzero app'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
       h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link and quote this code: ' + s.id.slice(0, 8)));
   }
 
@@ -302,6 +340,8 @@
     [Q, cfg, pages] = await Promise.all([questions(), fetch('/api/study').then((r) => r.json()).catch(() => ({ ai: false })), fetch('/cancel-pages.json').then((r) => r.json()).catch(() => [])]);
     STEPS = BASE.concat(Q.sections.map((x) => 'q:' + x.id), ['done']);
     if (s.data.finished) s.step = 'done';
+    hidx = history.state && history.state.sz ? history.state.i : 0;
+    history.replaceState({ sz: s.step || 'intro', i: hidx }, '');
     render();
   })();
 })();

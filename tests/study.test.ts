@@ -18,6 +18,9 @@ describe('study records', () => {
     const r = cleanRecord({ source: 'pilot', t1_rows_read: '412', t1_read_ok: true, finished: 'yes', hacker: 'x', l_easy: 4, email: 'not-an-email', banks: ['ubs', 'revolut'] });
     expect(r).toEqual({ source: 'pilot', t1_rows_read: 412, t1_read_ok: true, l_easy: 4, banks: 'ubs, revolut' });
   });
+  it('turns an answer taken back (null or empty) into an empty cell, so the sheet clears it', () => {
+    expect(cleanRecord({ t1_sample_reason: null, t1_error: '', nps: null, unknown_field: null })).toEqual({ t1_sample_reason: '', t1_error: '', nps: '' });
+  });
   it('never lets text become a spreadsheet formula', () => {
     expect(cleanRecord({ open_worry: '=HYPERLINK("http://evil")', t2_missed_names: '+Spotify' })).toEqual({ open_worry: '\'=HYPERLINK("http://evil")', t2_missed_names: "'+Spotify" });
   });

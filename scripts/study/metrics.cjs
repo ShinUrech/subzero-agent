@@ -64,6 +64,7 @@ function studyMetrics(rows) {
     ['Where the link came from', tally(all, 'ref'), ''],
     ['Funnel (pilot)', ['warmup', 't1', 't1q', 't2', 't3'].map(function (s) { return s + ' ' + pilot.filter(function (r) { return reached(r, s); }).length; }).join(' \u2192 ') + ' \u2192 done ' + pilot.filter(function (r) { return yes(r.finished); }).length, 'how many got at least that far'],
     ['Minutes for the whole test (median)', f1(median(pilot.map(function (r) { return num(r.minutes_total); }))), ''],
+    ['Went back a page at least once', share(all.filter(function (r) { return num(r.back_count) > 0; }).length, all.length), 'many going back on the same task points to a confusing step (compare last_step)'],
   ] });
   sections.push({ title: 'Decisions (thresholds fixed before testing)', rows: [
     ['H1 Trust: used their OWN statement', share(own.length, t1.length), verdict(t1.length, ownRate >= T.ownSuccess, ownRate < T.ownFail) + ' \u00b7 success \u2265 ' + pct(T.ownSuccess) + ', failure < ' + pct(T.ownFail)],

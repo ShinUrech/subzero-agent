@@ -21,17 +21,21 @@
     s.key = key;
     return s;
   }
-  const persist = (s) => { try { localStorage.setItem(s.key, JSON.stringify({ id: s.id, t0: s.t0, step: s.step, data: s.data, extra: s.extra })); } catch { /* memory only */ } };
+  const persist = (s) => { try { localStorage.setItem(s.key, JSON.stringify({ id: s.id, t0: s.t0, step: s.step, data: s.data, sent: s.sent })); } catch { /* memory only */ } };
   function reset(s) { try { localStorage.removeItem(s.key); } catch { /* nothing */ } }
 
-  // ---- saving: the whole record each time (the sheet keeps one row per participant), retried on the next save if it fails ----
+  // ---- saving: the whole record each time (the sheet keeps one row per participant), retried on the next save if it fails.
+  // An answer that was saved before and is gone now (taken back, or changed after going back) is sent as null, so the sheet clears it.
   let status = null, saving = Promise.resolve();
   function save(s, patch) {
     Object.assign(s.data, patch || {});
+    const record = { ...s.data };
+    for (const k of s.sent || []) if (!(k in record)) record[k] = null;
+    s.sent = Object.keys(s.data);
     persist(s);
     saving = saving.then(async () => {
       try {
-        const r = await fetch('/api/study', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'save', id: s.id, record: s.data }) });
+        const r = await fetch('/api/study', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'save', id: s.id, record }) });
         setStatus(r.ok ? 'saved' : 'error');
       } catch { setStatus('error'); }
     });

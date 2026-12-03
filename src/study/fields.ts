@@ -17,6 +17,7 @@ const PILOT: Field[] = [
   f('started_at', 'str', 'browser time the session started (ISO)', 30),
   f('last_step', 'str', 'furthest step reached', 20),
   f('finished', 'bool', 'reached the thank-you page'),
+  f('back_count', 'num', 'how often they went back a page (Back button or the browser\'s back)'),
   f('minutes_total', 'num', 'minutes from start to finish'),
   f('device', 'str', 'mobile or desktop', 10),
   f('tried_before', 'str', 'survey only: had they used Subzero before answering', 20),
@@ -78,13 +79,17 @@ const BY_KEY = new Map(FIELDS.map((x) => [x.key, x]));
 /** A string a spreadsheet would run as a formula (=, +, -, @) gets a leading apostrophe. */
 const safe = (s: string) => (/^[=+\-@\t\r]/.test(s) ? "'" + s : s);
 
-/** Browser record -> only known fields, right types, short strings. Unknown keys and bad values are dropped silently. */
+/**
+ * Browser record -> only known fields, right types, short strings. Unknown keys and bad values are dropped silently.
+ * null or '' for a known field means "clear it" (an answer taken back, or a choice changed after going back): it becomes ''.
+ */
 export function cleanRecord(raw: unknown): Record<string, string | number | boolean> {
   const out: Record<string, string | number | boolean> = {};
   if (!raw || typeof raw !== 'object') return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const fd = BY_KEY.get(k);
-    if (!fd || v == null || v === '') continue;
+    if (!fd) continue;
+    if (v == null || v === '') { out[k] = ''; continue; }
     if (fd.kind === 'num') { const n = typeof v === 'number' ? v : Number(v); if (Number.isFinite(n) && Math.abs(n) < 1e9) out[k] = Math.round(n * 100) / 100; }
     else if (fd.kind === 'bool') { if (typeof v === 'boolean') out[k] = v; }
     else if (typeof v === 'string' || Array.isArray(v)) {
