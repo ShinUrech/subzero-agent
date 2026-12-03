@@ -129,6 +129,14 @@ describe('redactor: pieces', () => {
     const out = R.redact({ text: 'Account holder: JIMMY DALE SUGGS\nATHENE DES:INS ID:LL2 INDNJIMMY D SUGGS | CO | -3.11\nSTATE FARM INDN:BENNY MORGAN CO ID:9 PPD | -8.90' }).text;
     expect(out).not.toMatch(/JIMMY|SUGGS|BENNY|MORGAN/);
   });
+  it('a name right above a street line, when OCR could not read the postcode line under it', () => {
+    const t = 'FIRST BANK OF WIKI\n1425 JAMES ST, PO BOX 4000 | CHEQUING ACCOUNT STATEMENT\nJOHN JONES\n1045 DUNDAS Tw APT 27 | 2003-10-09 to 2003-11-08\nTORONTO ON wei\n2003-10-14 | Payroll Deposit HOTEL | 694.81 | 695.36';
+    const r = R.redact({ text: t });
+    expect(r.holderFound).toBe(true);
+    expect(r.text).not.toMatch(/JOHN|JONES|DUNDAS|TORONTO/);
+    expect(r.text).toContain('Payroll Deposit HOTEL');
+    expect(r.text).toContain('FIRST BANK OF WIKI');
+  });
   it('joint holders above the address ("Joe and Jane Smith"), and each of them alone elsewhere', () => {
     const t = 'Hometown Bank\n123 Main Street\nHometown, USA 10000\n\nJoe and Jane Smith\n100 Elm Street\nHometown, USA 10000\nAccount Number:  123 456 789\nDate | Description | Amount\n1/5/18 | Transfer to Jane Smith savings | 112.89';
     const r = R.redact({ text: t });

@@ -205,7 +205,7 @@
     };
     const lines = m.lines;
     // where the transactions start: the first line with a date and an amount (the header region is above it)
-    let firstTx = lines.findIndex((l) => l.segs.some((s) => isDate(s.text) || /^\d{1,2}[./]\d{1,2}\.?$/.test(s.text)) && l.segs.some((s) => isAmount(s.text)));
+    let firstTx = lines.findIndex((l) => l.segs.some((s) => isDate(s.text) || /^\d{1,2}[./]\d{1,2}\.?$|^\d{1,2}[./-]\d{1,2}[./-]\d{2}$/.test(s.text)) && l.segs.some((s) => isAmount(s.text) || /^-?\d+(?:[.,]\d{1,2})?$/.test(s.text)));
     if (firstTx < 0) firstTx = Math.min(lines.length, 60);
     /** A table's header row: 3+ cells and not one digit in them ("Date | Description | Account number | Amount"). */
     const headerRow = (line) => line.segs.filter((s) => s.text).length >= 3 && !line.segs.some((s) => /\d/.test(s.text));
@@ -265,6 +265,22 @@
         if (/\b(p\.?o\.? box|postfach|case postale)\b/i.test(block[0].text) && !names.length) continue;   // the bank's own postal address
         for (const b of block) add('address', b.text);
         for (const n of names) add('name', n);
+      }
+    }
+    // Still no holder: a name right above a street line in the header, even when the town/postcode line under it could not be read
+    // (OCR of a small picture: "TORONTO ON M6K 1V2" -> "TORONTO ON wei"). The street and the line under it are the address.
+    // Only above the first transaction: a counterparty and its address inside the rows is not the holder.
+    if (!found.some((f) => f.type === 'name')) {
+      for (let li = 1; li < firstTx; li++) {
+        for (const seg of lines[li].segs) {
+          if (!STREET.test(seg.text) || isAmount(seg.text) || isDate(seg.text) || /\b(p\.?o\.? box|postfach|case postale)\b/i.test(seg.text)) continue;
+          let k = li - 1; while (k >= 0 && li - k <= 2 && !near(lines[k], seg.x, m)) k--;
+          const up = k >= 0 && near(lines[k], seg.x, m);
+          if (!up || !nameLike(up.text)) continue;
+          add('name', up.text); add('address', seg.text);
+          const down = near(lines[li + 1], seg.x, m);
+          if (down && down.text.length <= 40 && !isAmount(down.text) && !isDate(down.text) && !labelType(down.text) && !/^-+\s*page/i.test(down.text)) add('address', down.text);
+        }
       }
     }
     return found;
@@ -357,7 +373,8 @@
   /** Positioned words ({ str, x, y, w, page }; y up as in PDF, or yDown: true for OCR) -> lines of cells with their page position. */
   function layout(items, opts = {}) {
     const down = !!opts.yDown;
-    const words = items.filter((it) => it.str && it.str.trim()).sort((a, b) => a.page - b.page || (down ? a.y - b.y : b.y - a.y) || a.x - b.x);
+    // OCR reads table borders and rules as words ("|", "—", "[") : they are dropped, so they do not split or glue cells
+    const words = items.filter((it) => it.str && it.str.trim() && !(down && /^[|[\]{}—–_=~‘’'"]+$/.test(it.str.trim()))).sort((a, b) => a.page - b.page || (down ? a.y - b.y : b.y - a.y) || a.x - b.x);
     const rows = [];
     for (const it of words) {
       const l = rows[rows.length - 1], tol = Math.max(2.5, (it.h || 8) * 0.45);

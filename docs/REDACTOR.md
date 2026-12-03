@@ -53,3 +53,8 @@ A 2-page scanned statement took about 12 s.
   shops and places. That is the point (the AI sees the whole statement), but it is more than the old extractor sent.
 - Over-redaction is preferred to a leak: the bank's own address or a "PAYMENT PLAN" in a name field can be tagged too.
 - OCR quality decides for scans: a badly misread name cannot be matched. Phone photos at an angle read worse than flat scans.
+  Small pictures (screenshots ~700 px wide) are scaled up to ~2400 px before OCR; without that a postcode such as "M6K 1V2" was
+  read as "wei" and the holder above it was missed.
+- How the holder is found, in order: a label ("Account holder", "Karteninhaber" ...), the names above a recognised postal address,
+  a name right above a street line in the header (when the postcode line is unreadable), the camt `<Ownr>`, or the typed name.
+  A name printed with none of these (no label, no address under it) is not found: the page then warns and asks for it.

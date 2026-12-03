@@ -29,8 +29,23 @@
     }
     return worker;
   }
+  /**
+   * Small pictures (screenshots, ~700 px wide) have letters a few pixels high, which OCR misreads ("M6K 1V2" -> "wei"). They are
+   * scaled up first so a line of text is ~2400 px wide, as on a page scanned at 300 dpi.
+   */
+  async function enlarge(img) {
+    if (typeof createImageBitmap !== 'function' || img instanceof HTMLCanvasElement) return img;
+    const bmp = await createImageBitmap(img);
+    const scale = Math.min(4, 2400 / bmp.width);
+    if (scale <= 1.2) { bmp.close(); return img; }
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return c;
+  }
   /** OCR of one image (canvas, blob or file) -> words with positions (y grows downwards). */
   async function ocrImage(img, page, onProgress) {
+    img = await enlarge(img);
     const w = await ocrWorker(onProgress);
     const { data } = await w.recognize(img, {}, { blocks: true });
     const items = [];

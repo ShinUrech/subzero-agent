@@ -14,7 +14,7 @@ const PORT = Number(process.env.PORT ?? 8790);
 const FILE = process.env.STUDY_FILE ?? 'data/study/responses.jsonl';
 const vercel = JSON.parse(await readFile('vercel.json', 'utf8')) as { headers?: { headers: { key: string; value: string }[] }[] };
 const HEADERS = Object.fromEntries((vercel.headers ?? []).flatMap((x) => x.headers).map((x) => [x.key, x.value]));
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.csv': 'text/csv; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.pfb': 'application/x-font-type1', '.gz': 'application/gzip', '.pdf': 'application/pdf' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.csv': 'text/csv; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.pfb': 'application/x-font-type1', '.gz': 'application/gzip', '.pdf': 'application/pdf' };
 const deps = studyDepsFromEnv(process.env);
 const metricsMod = await import(new URL('./study/metrics.cjs', import.meta.url).href) as { studyMetrics?: (rows: Record<string, unknown>[]) => unknown; default?: { studyMetrics: (rows: Record<string, unknown>[]) => unknown } };
 const studyMetrics = metricsMod.studyMetrics ?? metricsMod.default!.studyMetrics;
@@ -35,7 +35,7 @@ createServer(async (req, res) => {
     if (path.includes('..')) { res.writeHead(400); res.end(); return; }
     if (!path) path = 'index.html';
     // Local only: /samples/demo-statement-ubs.csv etc., synthetic statements to try the anonymizer with.
-    let file = /^samples[/\\][\w.-]+\.(csv|pdf)$/.test(path) ? join(process.cwd(), path) : join(ROOT, path);
+    let file = /^samples[/\\][\w.-]+\.(csv|pdf|png|jpe?g)$/.test(path) ? join(process.cwd(), path) : join(ROOT, path);
     if (!extname(file) && !(await stat(file).catch(() => null))?.isFile()) file += '.html';
     const data = await readFile(file).catch(() => null);
     if (!data) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
