@@ -69,8 +69,8 @@ function doPost(e) {
 function refreshSummary() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName('responses');
-  if (!sh || sh.getLastRow() < 2) return;
-  var values = sh.getDataRange().getValues(), header = values[0];
+  // No rows (or no tab) still rebuilds the Summary, with 0 participants, so deleted test rows disappear from it.
+  var values = sh && sh.getLastRow() > 0 ? sh.getDataRange().getValues() : [[]], header = values[0];
   var rows = values.slice(1).map(function (r) { var o = {}; header.forEach(function (h, i) { o[h] = r[i]; }); return o; });
   var m = studyMetrics(rows);   // from Metrics.gs (scripts/study/metrics.cjs)
   var sum = ss.getSheetByName('Summary') || ss.insertSheet('Summary');
