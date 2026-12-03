@@ -38,7 +38,7 @@ const SCHEMA = {
 /** The model backends, by plain fetch (no SDK: smaller function, same on any host). */
 export function defaultCall(env: HostedEnv): ModelCall | null {
   if (env.ANTHROPIC_API_KEY) {
-    const model = env.AUDIT_MODEL ?? 'claude-sonnet-5-5';
+    const model = env.AUDIT_MODEL || 'claude-sonnet-5-5';
     return async (system, user) => {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', signal: AbortSignal.timeout(55_000),

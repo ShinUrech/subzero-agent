@@ -102,10 +102,75 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
     expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
     expect(await p.locator('input[name=too_expensive]').count()).toBe(0);   // the old pre-payment questions are gone
-    await p.locator('input[name=price_feel][value=fair]').check(); await p.locator('input[name=reason][value=ads]').check();
+    expect(await p.locator('input[name=price_feel]').count()).toBe(0);      // replaced by the two price questions
+    await p.locator('#s-bargain').fill('2,5'); await p.locator('#s-dear').fill('5.50');   // a comma works too
+    await p.locator('input[name=reason][value=ads]').check();
     await p.locator('#s-comment').fill('Add PDF upload');
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ price_feel: 'fair', reason: 'ads', comment: 'Add PDF upload' });
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ paid: true, bargain_chf: 2.5, too_expensive_chf: 5.5, reason: 'ads', comment: 'Add PDF upload' });
+    await p.context().close();
+  });
+
+  it('the price questions check their input; the options fit inside the white window', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
+    await p.locator('a.offer').click();
+    await p.waitForURL(/checkout=success/);
+    await p.locator('#s-bargain').waitFor({ timeout: 15_000 });
+    await p.locator('#s-bargain').fill('abc'); await p.getByRole('button', { name: 'Send' }).click();
+    expect(await p.locator('.modal .err').innerText()).toContain('Enter a price in CHF');
+    await p.locator('#s-bargain').fill('6'); await p.locator('#s-dear').fill('4'); await p.getByRole('button', { name: 'Send' }).click();
+    expect(await p.locator('.modal .err').innerText()).toContain('should be lower');
+    expect(types(m)).not.toContain('survey');
+    // every option sits inside the window (the screenshot bug: the last option stuck out on the right)
+    const box = await p.locator('.modal').boundingBox(); const radios = await p.locator('.radio').all();
+    expect(radios.length).toBe(4);
+    for (const r of radios) { const b = (await r.boundingBox())!; expect(b.x + b.width).toBeLessThanOrEqual(box!.x + box!.width); expect(b.x).toBeGreaterThanOrEqual(box!.x); }
+    await p.context().close();
+  });
+
+  it('someone who leaves the checkout without paying gets the two price questions too', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.goto(base + '/?checkout=cancel');
+    await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
+    expect(await p.locator('.radio').count()).toBe(0);            // no "what made you pay": they did not pay
+    await p.locator('#s-bargain').fill('2'); await p.locator('#s-dear').fill('4');
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ paid: false, comment: '', bargain_chf: 2, too_expensive_chf: 4 });
+    expect(types(m)).toContain('checkout_cancelled');
+    await p.context().close();
+  });
+
+  it('four questions about subscriptions: offered under the list, validated, sent once, and then not offered again', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.getByText('4 quick questions about your subscriptions').waitFor();
+    await p.getByRole('button', { name: 'Answer' }).click();
+    await p.locator('#h-subs').fill('5.5'); await p.getByRole('button', { name: 'Send' }).click();
+    expect(await p.locator('.err').innerText()).toContain('whole number');
+    await p.locator('#h-subs').fill('4'); await p.locator('#h-unused').fill('6'); await p.getByRole('button', { name: 'Send' }).click();
+    expect(await p.locator('.err').innerText()).toContain('more unused');
+    await p.locator('#h-unused').fill('1'); await p.locator('#h-total').fill('45,5');
+    await p.getByLabel('In the last month').check(); await p.locator('#h-amount').fill('19.90');
+    await p.getByLabel('5 to 30 minutes').check();
+    const radios = await p.locator('#modal .radio').all(), box = (await p.locator('#modal').boundingBox())!;
+    for (const r of radios) { const b = (await r.boundingBox())!; expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width); }   // every option sits inside the white window
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'habits')?.props).toEqual({ subs_count: 4, monthly_chf: 45.5, unused_count: 1, surprise: 'month', surprise_chf: 19.9, cancel_time: 'lt30m' });
+    expect(await p.locator('#habits').isHidden()).toBe(true);
+    expect(await p.evaluate(() => localStorage.getItem('sz-habits-ada@example.org'))).toBe('1');   // answered once on this device: not asked again
+    await p.context().close();
+  });
+
+  it('the subscription questions can be skipped, or postponed with "Not now"', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.getByRole('button', { name: 'Not now' }).click();
+    expect(await p.locator('#habits').isHidden()).toBe(true);
+    expect(types(m)).not.toContain('habits');                              // nothing is sent for "not now"
     await p.context().close();
   });
 
@@ -116,7 +181,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);
     await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15_000 });
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true });
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true, paid: true });
     await p.context().close();
   });
 

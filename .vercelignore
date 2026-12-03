@@ -1,6 +1,7 @@
 # Never upload secrets, saved logins or local-only files when deploying from this folder
 .env
 .env.*
+*.env
 sessions/
 scratch/
 recon/

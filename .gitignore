@@ -1,6 +1,7 @@
 # Secrets and sessions: never commit these
 .env
 .env.*
+*.env
 !.env.example
 secrets/
 sessions/
@@ -33,3 +34,4 @@ coverage/
 
 # One-off exploration scripts
 scratch/
+.vercel

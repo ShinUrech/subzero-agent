@@ -9,7 +9,7 @@
 
   // ---- state ----
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false;
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false;
   const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
   const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
@@ -47,7 +47,7 @@
     if (!me) { a.replaceChildren(); return; }
     a.replaceChildren(...[me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : null, h('span', { class: 'who' }, me.email), h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')].filter(Boolean));
   }
-  function logout() { track('logout'); SZAuth.signOut(); me = null; subs = []; picked = []; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  function logout() { track('logout'); SZAuth.signOut(); me = null; habitsHidden = false; subs = []; picked = []; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
 
   // ---- account ----
   async function startSession(contactOk) {
@@ -59,7 +59,7 @@
     stage = subs.length ? 'list' : 'empty';
     render(); foot();
     const q = new URLSearchParams(location.search).get('checkout');
-    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); }
+    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') { track('checkout_cancelled'); openSurvey(false); } }
   }
   async function afterCheckout() {
     show(h('h2', {}, 'Thank you'), h('p', {}, 'Checking your payment…'));
@@ -143,20 +143,87 @@
     location.href = r.data.url;
   }
 
-  // After a paid (test) checkout: ads are off, then a few optional questions.
-  function openSurvey() {
-    const ask = (name, text, options) => h('fieldset', { class: 'fs' }, h('legend', {}, text),
-      h('div', { class: 'opts' }, ...options.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l)))));
+  // After a paid (test) checkout, or when someone leaves the checkout without paying: two price questions (what would be a bargain, what would be too expensive), all optional.
+  function openSurvey(paid = true) {
+    const price = (id, label) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: 'CHF', autocomplete: 'off', maxlength: '7', 'aria-label': label });
+    const bargain = price('s-bargain', 'Price per month that would be a bargain, in CHF'), dear = price('s-dear', 'Price per month that would be too expensive, in CHF');
+    const q = (text, input) => h('div', { class: 'qrow' }, h('label', { for: input.id }, text), input);
     const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : 'skipped'; };
+    const reasons = [['ads', 'The ads annoyed me'], ['use', 'I use Subzero a lot'], ['support', 'To support the project'], ['curious', 'To see the checkout']];
     const note = h('input', { type: 'text', id: 's-comment', maxlength: '280', placeholder: 'Optional: what would make Subzero worth more to you?', autocomplete: 'off', 'aria-label': 'Comment' });
-    show(h('h2', {}, 'Thank you, ads are off'),
-      h('p', {}, 'This was a test payment, so nothing was charged. Three quick optional questions:'),
-      ask('price_feel', 'How did the price feel?', [['cheap', 'A bargain'], ['fair', 'Fair'], ['high', 'A bit high'], ['too_high', 'Too high']]),
-      ask('reason', 'What made you pay?', [['ads', 'The ads annoyed me'], ['use', 'I use Subzero a lot'], ['support', 'To support the project'], ['curious', 'To see the checkout']]),
-      h('div', { style: 'margin-top:12px' }, note),
-      h('div', { class: 'btns' },
-        h('button', { onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { price_feel: val('price_feel'), reason: val('reason'), comment: note.value.trim().slice(0, 280) } }); close(); } }, 'Send'),
-        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { skipped: true } }); close(); } }, 'Skip')));
+    const err = h('div', { class: 'err' });
+    const num = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
+    const send = async () => {
+      const b = num(bargain.value), d = num(dear.value);
+      if (b.bad || d.bad) { err.textContent = 'Enter a price in CHF, for example 3.50.'; return; }
+      if (b.n != null && d.n != null && b.n > d.n) { err.textContent = 'The bargain price should be lower than the too-expensive price.'; return; }
+      const props = { paid, comment: note.value.trim().slice(0, 280) };
+      if (b.n != null) props.bargain_chf = b.n;
+      if (d.n != null) props.too_expensive_chf = d.n;
+      if (paid) props.reason = val('reason');
+      await api('/api/event', 'POST', { type: 'survey', props }); close();
+    };
+    modal.classList.remove('wide');
+    show(h('h2', {}, paid ? 'Thank you, ads are off' : 'No problem'),
+      h('p', {}, paid ? 'This was a test payment, so nothing was charged. Two quick optional questions about the price (CHF per month):' : 'Nothing was charged. Two quick optional questions help us find a fair price (CHF per month):'),
+      q('At what monthly price would Subzero without ads be a bargain?', bargain),
+      q('At what monthly price would it be too expensive?', dear),
+      paid ? h('fieldset', { class: 'fs' }, h('legend', {}, 'What made you pay?'), h('div', { class: 'opts grid' }, ...reasons.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'reason', value: v }), h('span', {}, l))))) : false,
+      h('div', { style: 'margin-top:12px' }, note), err,
+      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'),
+        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { skipped: true, paid } }); close(); } }, 'Skip')));
+    modal.classList.add('wide');
+  }
+
+  // Four short questions about people's subscriptions (course research). Offered once per account on this device, below the list; all answers optional.
+  let habitsHidden = false;
+  const habitsKey = () => 'sz-habits-' + (me ? me.email : '');
+  const habitsDone = () => { try { return localStorage.getItem(habitsKey()) === '1'; } catch { return false; } };
+  const habitsMark = () => { try { localStorage.setItem(habitsKey(), '1'); } catch { /* blocked storage: it may be offered again */ } };
+  function renderHabits() {
+    const host = $('habits');
+    if (!host) return;
+    const on = stage === 'list' && me && !habitsHidden && !habitsDone();
+    host.hidden = !on;
+    host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '4 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Nothing from your statement is sent.')),
+      h('div', { class: 'btns' }, h('button', { onclick: openHabits }, 'Answer'), h('button', { class: 'ghost', onclick: () => { habitsHidden = true; renderHabits(); } }, 'Not now'))] : []));
+  }
+  function openHabits() {
+    const input = (id, label, ph) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: ph, autocomplete: 'off', maxlength: '7', 'aria-label': label });
+    const subsN = input('h-subs', 'Number of subscriptions you pay for', 'How many'), total = input('h-total', 'Monthly total in CHF', 'CHF / month'), unusedN = input('h-unused', 'Number you no longer use', 'How many'), amount = input('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
+    const radios = (name, opts) => h('div', { class: 'opts grid' }, ...opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l))));
+    const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : null; };
+    const pair = (a, b) => h('div', { class: 'two' }, a, b);
+    const err = h('div', { class: 'err' });
+    const whole = (v) => { const t = v.trim(); if (!t) return { empty: true }; const n = Number(t); return Number.isInteger(n) && n >= 0 && n <= 200 ? { n } : { bad: true }; };
+    const chf = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
+    const send = async () => {
+      const s = whole(subsN.value), u = whole(unusedN.value), t = chf(total.value), a = chf(amount.value);
+      if (s.bad || u.bad) { err.textContent = 'Enter a whole number, for example 4.'; return; }
+      if (t.bad || a.bad) { err.textContent = 'Enter an amount in CHF, for example 45.50.'; return; }
+      if (s.n != null && u.n != null && u.n > s.n) { err.textContent = 'You cannot have more unused subscriptions than subscriptions.'; return; }
+      const props = {}, when = val('surprise'), took = val('cancel');
+      if (s.n != null) props.subs_count = s.n;
+      if (t.n != null) props.monthly_chf = t.n;
+      if (u.n != null) props.unused_count = u.n;
+      if (when) props.surprise = when;
+      if (a.n != null && when !== 'never') props.surprise_chf = a.n;
+      if (took) props.cancel_time = took;
+      await api('/api/event', 'POST', { type: 'habits', props: Object.keys(props).length ? props : { skipped: true } });
+      habitsMark(); close(); renderHabits();
+    };
+    show(h('h2', {}, 'About your subscriptions'), h('p', {}, 'Four short questions, all optional. Your best guess is fine.'),
+      h('div', { class: 'qrow' }, h('label', { for: 'h-subs' }, '1. How many subscriptions do you pay for, and what is the monthly total?'), pair(subsN, total)),
+      h('div', { class: 'qrow' }, h('label', { for: 'h-unused' }, '2. How many of them do you no longer use?'), unusedN),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '3. When was your last surprise charge (one you did not expect), and how much was it?'),
+        radios('surprise', [['never', 'I never had one'], ['month', 'In the last month'], ['quarter', '1 to 3 months ago'], ['year', '3 to 12 months ago'], ['older', 'More than a year ago']]),
+        h('div', { class: 'qrow' }, h('label', { for: 'h-amount' }, 'Amount (CHF)'), amount)),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '4. How long did your last cancellation take?'),
+        radios('cancel', [['never', 'I never cancelled one'], ['lt5m', 'Under 5 minutes'], ['lt30m', '5 to 30 minutes'], ['lt2h', '30 minutes to 2 hours'], ['gt2h', 'More than 2 hours'], ['days', 'Several days (a reply, a letter)']])),
+      err,
+      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'),
+        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'habits', props: { skipped: true } }); habitsMark(); close(); renderHabits(); } }, 'Skip')));
+    modal.classList.add('wide');
   }
 
   // ---- uploading ----
@@ -176,6 +243,11 @@
   }
 
   function render() {
+    renderMain();
+    if (window.SZInsights) SZInsights.render($('insights'), stage === 'list' ? subs : [], { money, currency });
+    renderHabits();
+  }
+  function renderMain() {
     const panel = $('list');
     if (stage === 'boot') { $('total').textContent = ''; panel.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Loading…'))); return; }
     if (stage === 'auth') return renderAuth(panel);
@@ -247,15 +319,60 @@
     saveSubs(); render(); foot();
   }
 
-  // ---- cancelling: Subzero does not click for you here. It asks, then shows where to cancel and what to watch for. ----
+  // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before the last click), or a checklist. ----
   function confirmCancel(s) {
     track('cancel_confirm_opened', { service: s.name });
+    const later = async () => { await playAd('checklist'); openChecklist(s); };
     show(h('h2', {}, 'Cancel ' + s.name + '?'),
       h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount) + ' per ' + s.cycle + ')?'),
-      h('p', { class: 'note' }, 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'),
+      h('p', { class: 'note' }, agentOn ? 'Subzero can do it for you: its agent opens the account page and goes through the steps, then stops and asks you before the final click. Or you can do it yourself with a short checklist.' : 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'),
       h('div', { class: 'btns' },
-        h('button', { onclick: async () => { await playAd('checklist'); openChecklist(s); } }, 'Yes, show me how'),
+        agentOn ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
+  }
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function runAgent(s) {
+    track('agent_started', { service: s.name });
+    const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null, how: s.how || null });
+    await playAd('agent');                                   // an account without ad-free sees an ad while the agent gets going
+    const r = await started;
+    if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); return render(); }
+    if (!r.ok || !r.data.id) return agentStopped(s, 'The agent is not available right now.', r.data.error);
+    pollAgent(s, r.data.id);
+  }
+  async function pollAgent(s, id) {
+    const stopped = () => show(h('h2', {}, 'Stopped'), h('p', {}, 'Nothing was cancelled. ' + s.name + ' is still active.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'OK')));
+    for (let i = 0; i < 240; i++) {                          // up to about 4 minutes
+      const g = await api('/api/agent?id=' + encodeURIComponent(id));
+      if (!g.ok) return agentStopped(s, 'The agent stopped working.', g.data.error);
+      const d = g.data, steps = h('ul', { class: 'steps' }, (d.steps || []).map((t) => h('li', {}, t)));
+      if (d.status === 'running') {
+        locked = true;
+        show(h('h2', {}, 'Cancelling ' + s.name + '…'), steps, h('p', { class: 'note' }, 'The agent is working. Nothing is cancelled until you say so.'),
+          h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'stop', id }); track('agent_declined', { service: s.name }); locked = false; close(); } }, 'Stop')));
+        await nap(1000); continue;
+      }
+      locked = false;
+      if (d.status === 'awaiting_approval') {
+        return show(h('h2', {}, 'One click before cancelling'), steps, h('p', {}, 'The agent stopped on the last page. It will only press the final button if you agree.'),
+          h('p', { class: 'ask' }, 'Cancel your ' + s.name + ' subscription now?'),
+          h('div', { class: 'btns' },
+            h('button', { onclick: async () => { locked = true; show(h('h2', {}, 'Cancelling…'), h('p', {}, 'One moment.')); await api('/api/agent', 'POST', { action: 'decision', id, approve: true }); track('agent_confirmed', { service: s.name }); pollAgent(s, id); } }, 'Yes, cancel it'),
+            h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'decision', id, approve: false }); track('agent_declined', { service: s.name }); stopped(); } }, 'No, stop')));
+      }
+      if (d.status === 'done') {
+        s.cancelled = true; track('marked_cancelled', { service: s.name, via: 'agent' }); saveSubs(); render();
+        return show(h('h2', {}, s.name + ' is cancelled'), steps, h('p', {}, d.message || 'The agent pressed the last button and saw the confirmation.'), h('p', { class: 'note' }, 'Keep the confirmation email, and check your next statement: there should be no new charge.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Done')));
+      }
+      if (d.status === 'declined') return stopped();
+      return agentStopped(s, d.status === 'needs_human' ? s.name + ' needs a step from you.' : 'The agent could not finish.', d.message, d.hint || s.hint);
+    }
+    return agentStopped(s, 'The agent took too long.');
+  }
+  function agentStopped(s, title, detail, hint) {
+    locked = false;
+    show(h('h2', {}, title), detail ? h('p', {}, detail) : false, hint ? h('p', { class: 'hintbox' }, hint) : false, h('p', { class: 'note' }, 'You can still do it yourself with the checklist.'),
+      h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: close }, 'Close')));
   }
   function openChecklist(s) {
     track('checklist_opened', { service: s.name, how: s.how || 'unknown' });
@@ -334,6 +451,7 @@
     fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
     fetch('/ads.json').then((r) => r.json()).then((a) => { ads = a; }).catch(() => {});
     const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+    agentOn = cfg.agent === true;
     if (!cfg.firebaseApiKey) { stage = 'auth'; authErr = 'The site is not set up yet. Please try again later.'; return render(); }
     SZAuth.init(cfg.firebaseApiKey);
     if (await SZAuth.restore()) return startSession(false);

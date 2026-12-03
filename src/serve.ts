@@ -31,7 +31,7 @@ createApp({
     // AGENT_MODE=session: the server does NOT start the agent. It waits (GET /api/pending) for the Claude session running the demo.
     // Statement reader. AUDIT_BACKEND=api: Messages API with ANTHROPIC_API_KEY (hosted); otherwise the local `claude` command.
     ...(process.env.AUDIT_BACKEND === 'api'
-      ? { audit: apiRunner({ model: process.env.AUDIT_MODEL }) }
+      ? { audit: apiRunner({ model: process.env.AUDIT_MODEL || undefined }) }
       : process.env.AI_AGENT === 'off' ? {} : { audit: claudeRunner({ bin: process.env.CLAUDE_BIN ?? 'claude', model: process.env.AI_AGENT_MODEL ?? 'sonnet' }) }),
     // AUDIT_PUBLIC=1: let other computers upload statements (hosted site), limited per IP and per day.
     ...(process.env.AUDIT_PUBLIC === '1' ? { auditPublic: { perIpPerHour: Number(process.env.AUDIT_PER_IP_HOUR ?? 5), perDay: Number(process.env.AUDIT_PER_DAY ?? 200) } } : {}),

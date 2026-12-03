@@ -36,7 +36,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'logout', 'client_error']);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'habits', 'logout', 'client_error']);
 const cleanProps = (p: unknown): EventProps | null => {
   if (p == null) return {};
   if (typeof p !== 'object' || Array.isArray(p)) return null;
@@ -46,7 +46,9 @@ const cleanProps = (p: unknown): EventProps | null => {
   for (const [k, v] of entries) {
     if (!/^[a-z_]{1,32}$/.test(k)) return null;
     if (typeof v === 'string') out[k] = v.slice(0, k === 'comment' ? 280 : 80);   // one free-text answer is allowed to be longer
-    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === 'number' && Number.isFinite(v)) {   // price answers: 0 to 1000 CHF, counts: whole numbers 0 to 200, otherwise ignored
+      if (k.endsWith('_chf')) { if (v >= 0 && v <= 1000) out[k] = v; } else if (k.endsWith('_count')) { if (Number.isInteger(v) && v >= 0 && v <= 200) out[k] = v; } else out[k] = v;
+    }
     else if (typeof v === 'boolean' || v === null) out[k] = v;
     else return null;
   }
@@ -126,7 +128,7 @@ export async function handleCheckout(request: Request, d: Deps): Promise<Respons
   const key = d.env.STRIPE_SECRET_KEY, price = d.env[`STRIPE_PRICE_${user.arm.toUpperCase()}`];
   if (!key || !price) return json({ error: 'Payments are not set up yet.' }, 503);
   if (key.startsWith('sk_live') && d.env.ALLOW_LIVE_PAYMENTS !== 'yes') return json({ error: 'Live payments are switched off for this experiment.' }, 503);
-  const origin = d.env.SITE_URL ?? new URL(request.url).origin;
+  const origin = d.env.SITE_URL || new URL(request.url).origin;
   const form = new URLSearchParams({
     mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, customer_email: user.email,
     success_url: `${origin}/?checkout=success`, cancel_url: `${origin}/?checkout=cancel`, 'metadata[uid]': who.uid, 'metadata[arm]': user.arm,
@@ -159,6 +161,22 @@ export async function handleWebhook(request: Request, d: Deps): Promise<Response
 
 const distinct = (evs: { uid: string; type: string }[], type: string) => new Set(evs.filter((e) => e.type === type).map((e) => e.uid));
 const pct = (k: number, n: number) => ({ k, n, ...wilson(k, n) });
+const prices = (evs: { props: EventProps }[], key: string) => evs.map((e) => e.props[key]).filter((v): v is number => typeof v === 'number');
+const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return { n: a.length, median: a.length ? (a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2) : null }; };
+
+/** The four "about your subscriptions" questions, over everybody (not per price group). One answer per person: the latest. */
+function habitsSummary(events: { uid: string; type: string; ts: number; props: EventProps }[]) {
+  const last = new Map<string, { ts: number; props: EventProps }>();
+  for (const e of events) if (e.type === 'habits' && e.props.skipped !== true) { const p = last.get(e.uid); if (!p || e.ts >= p.ts) last.set(e.uid, e); }
+  const ans = [...last.values()], num = (key: string) => prices(ans, key);
+  const withMean = (xs: number[]) => ({ ...median(xs), mean: xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null });
+  const tally = (key: string) => ans.reduce<Record<string, number>>((acc, e) => { const v = e.props[key]; if (typeof v === 'string') acc[v] = (acc[v] ?? 0) + 1; return acc; }, {});
+  const unused = num('unused_count'), surprise = ans.filter((e) => e.props.surprise !== 'never').map((e) => e.props.surprise_chf).filter((v): v is number => typeof v === 'number');
+  return {
+    answers: ans.length, subs: withMean(num('subs_count')), monthly: withMean(num('monthly_chf')), unused: { ...withMean(unused), any: unused.filter((v) => v > 0).length },
+    surpriseWhen: tally('surprise'), surpriseAmount: withMean(surprise), cancelTime: tally('cancel_time'),
+  };
+}
 
 /** GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. */
 export async function handleResults(request: Request, d: Deps): Promise<Response> {
@@ -179,12 +197,19 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
       clickedOffer: pct(clicked.size, saw.size), reachedCheckout: pct(checkout.size, saw.size), paidTest: pct(paid, saw.size),
       usage: {
         readStatement: distinct(ev, 'statement_read').size, avgSubsFound: reads.length ? reads.reduce((s, e) => s + Number(e.props.subs ?? 0), 0) / reads.length : 0,
-        addedManually: distinct(ev, 'subs_added_manual').size, openedChecklist: distinct(ev, 'checklist_opened').size, markedCancelled: distinct(ev, 'marked_cancelled').size,
+        addedManually: distinct(ev, 'subs_added_manual').size, agentStarted: distinct(ev, 'agent_started').size, agentConfirmed: distinct(ev, 'agent_confirmed').size, openedChecklist: distinct(ev, 'checklist_opened').size, markedCancelled: distinct(ev, 'marked_cancelled').size,
         adsStarted: ev.filter((e) => e.type === 'ad_started').length, adsFinished: ev.filter((e) => e.type === 'ad_finished').length,
       },
-      survey: { priceFeel: tally('price_feel'), reason: tally('reason'), comments: survey.map((e) => e.props.comment).filter((c): c is string => typeof c === 'string' && c.trim() !== '') },
+      survey: { answers: survey.filter((e) => e.props.skipped !== true).length, declined: survey.filter((e) => e.props.paid === false && e.props.skipped !== true).length, bargain: median(prices(survey, 'bargain_chf')), tooExpensive: median(prices(survey, 'too_expensive_chf')), reason: tally('reason'), comments: survey.map((e) => e.props.comment).filter((c): c is string => typeof c === 'string' && c.trim() !== '') },
     };
   });
   const sizes = arms.map((a) => a.accounts);
-  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms });
+  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, habits: habitsSummary(events) });
+}
+
+/** /api/agent: the cancel agent (same for free and ad-free accounts). A browser agent needs a worker with Chrome; none is connected to the hosted site yet, so say so. */
+export async function handleAgent(request: Request, d: Deps): Promise<Response> {
+  const who = await authenticate(request, d.verify);
+  if (!who) return json({ error: 'Please log in.' }, 401);
+  return json({ error: 'The cancel agent is not connected to this site yet. Use the checklist instead.', code: 'agent_unavailable' }, 503);
 }

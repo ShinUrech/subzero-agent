@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ARMS, PRICE_CHF } from '../src/experiment/plans.js';
-import { cleanSubs, handleAuditAuthed, handleCheckout, handleEvent, handleResults, handleSession, handleSubs, handleWebhook, type Deps } from '../src/experiment/handlers.js';
+import { cleanSubs, handleAgent, handleAuditAuthed, handleCheckout, handleEvent, handleResults, handleSession, handleSubs, handleWebhook, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
 import { wilson } from '../src/experiment/stats.js';
 import { verifyStripeSignature } from '../src/experiment/stripe.js';
@@ -55,9 +55,28 @@ describe('POST /api/event', () => {
     expect((await handleEvent(post({ type: 'logout' }, null), deps)).status).toBe(401);
     expect(store.events).toHaveLength(1);
     // the post-payment survey: a long comment is allowed for the one free-text field, every other value is clipped
-    await handleEvent(post({ type: 'survey', props: { price_feel: 'fair', reason: 'x'.repeat(200), comment: 'y'.repeat(400) } }), deps);
+    await handleEvent(post({ type: 'survey', props: { bargain_chf: 2.5, too_expensive_chf: 99999, reason: 'x'.repeat(200), comment: 'y'.repeat(400) } }), deps);
     const s = store.events.at(-1)!.props;
-    expect(String(s.reason)).toHaveLength(80); expect(String(s.comment)).toHaveLength(280); expect(s.price_feel).toBe('fair');
+    expect(String(s.reason)).toHaveLength(80); expect(String(s.comment)).toHaveLength(280); expect(s.bargain_chf).toBe(2.5); expect(s.too_expensive_chf).toBeUndefined();   // an absurd price answer is dropped
+  });
+
+  it('the subscription questions: counts are whole numbers up to 200, and the results sum them up over everybody', async () => {
+    const { deps, store } = mk({ ADMIN_CODE: 'team-code' });
+    for (let i = 0; i < 3; i++) await handleSession(post({}, `tok-u${i}`), deps);
+    const ev = (i: number, props: Record<string, unknown>) => handleEvent(post({ type: 'habits', props }, `tok-u${i}`), deps);
+    await ev(0, { subs_count: 5.5, unused_count: 999, monthly_chf: 5000, surprise: 'never' });
+    expect(store.events.at(-1)!.props).toEqual({ surprise: 'never' });   // a fraction, a huge count and a huge amount are all dropped
+    await ev(0, { subs_count: 6, monthly_chf: 80, unused_count: 2, surprise: 'month', surprise_chf: 20, cancel_time: 'lt30m' });
+    await ev(1, { subs_count: 4, monthly_chf: 40, unused_count: 0, surprise: 'never', surprise_chf: 99, cancel_time: 'days' });
+    await ev(2, { skipped: true });
+    const out = await (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'team-code' } }), deps)).json() as { habits: { answers: number; subs: { median: number; mean: number }; monthly: { median: number }; unused: { median: number; any: number; n: number }; surpriseWhen: Record<string, number>; surpriseAmount: { n: number; median: number }; cancelTime: Record<string, number> } };
+    expect(out.habits.answers).toBe(2);                                    // the skip is not an answer; the earlier answer of u0 was replaced by the later one
+    expect(out.habits.subs).toMatchObject({ median: 5, mean: 5 });
+    expect(out.habits.monthly.median).toBe(60);
+    expect(out.habits.unused).toMatchObject({ median: 1, any: 1, n: 2 });
+    expect(out.habits.surpriseWhen).toEqual({ month: 1, never: 1 });
+    expect(out.habits.surpriseAmount).toMatchObject({ n: 1, median: 20 });   // "never had one" does not count an amount
+    expect(out.habits.cancelTime).toEqual({ lt30m: 1, days: 1 });
   });
 });
 
@@ -162,7 +181,8 @@ describe('GET /api/results', () => {
     for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
     await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(1, 'checkout_started');
     await store.setAdFree('u1', true);
-    await ev(1, 'survey', { price_feel: 'fair', reason: 'ads', comment: 'cheaper please' });
+    await ev(1, 'survey', { paid: true, bargain_chf: 2, too_expensive_chf: 6, reason: 'ads', comment: 'cheaper please' });
+    await ev(0, 'survey', { paid: false, bargain_chf: 3, too_expensive_chf: 5 });
     const get = (code: string | null) => new Request('http://x/api/results', { headers: code ? { 'x-admin-code': code } : {} });
     expect((await handleResults(get(null), deps)).status).toBe(401);
     expect((await handleResults(get('nope'), deps)).status).toBe(401);
@@ -173,8 +193,12 @@ describe('GET /api/results', () => {
     expect(out.arms.reduce((s, a) => s + a.accounts, 0)).toBe(6);
     expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(2);
     expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
-    const surveys = (out.arms as unknown as { arm: string; survey: { priceFeel: Record<string, number>; reason: Record<string, number>; comments: string[] } }[]).find((a) => a.arm === armOf(1))!.survey;
-    expect(surveys.priceFeel).toEqual({ fair: 1 }); expect(surveys.reason).toEqual({ ads: 1 }); expect(surveys.comments).toEqual(['cheaper please']);
+    type Sv = { arm: string; survey: { answers: number; declined: number; bargain: { n: number; median: number | null }; tooExpensive: { n: number; median: number | null }; reason: Record<string, number>; comments: string[] } };
+    const surveys = (out.arms as unknown as Sv[]).find((a) => a.arm === armOf(1))!.survey;
+    expect(surveys.bargain).toEqual({ n: armOf(0) === armOf(1) ? 2 : 1, median: armOf(0) === armOf(1) ? 2.5 : 2 });
+    expect(surveys.tooExpensive.n).toBe(armOf(0) === armOf(1) ? 2 : 1);
+    expect(surveys.declined).toBe(armOf(0) === armOf(1) ? 1 : 0);
+    expect(surveys.reason).toEqual({ ads: 1 }); expect(surveys.comments).toEqual(['cheaper please']);
     const a0 = out.arms.find((a) => a.arm === armOf(0))!;
     expect(a0.clickedOffer.n).toBe(a0.sawOffer);
     expect(a0.clickedOffer.lo).toBeLessThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);
@@ -188,3 +212,14 @@ describe('GET /api/results', () => {
     expect(wilson(40, 40).hi).toBe(1);
   });
 });
+
+describe('cancel agent endpoint', () => {
+  it('needs a login, and says clearly that no agent worker is connected yet', async () => {
+    const { deps } = mk({});
+    expect((await handleAgent(new Request('http://x/api/agent', { method: 'POST' }), deps)).status).toBe(401);
+    const r = await handleAgent(new Request('http://x/api/agent', { method: 'POST', headers: { authorization: 'Bearer tok-u1' } }), deps);
+    expect(r.status).toBe(503);
+    expect((await r.json() as { code: string }).code).toBe('agent_unavailable');
+  });
+});
+
