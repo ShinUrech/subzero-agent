@@ -227,19 +227,38 @@
   }
 
   // ---- uploading ----
-  // Several statements can be added (other months, accounts or banks): up to 5 files, 1 MB each, 3 MB together.
-  const MAX_FILES = 5, MAX_FILE = 1_000_000, MAX_TOTAL = 3_000_000;
+  // Several statements can be added (other months, accounts or banks), CSV or PDF. They are read ON THIS DEVICE by the
+  // anonymizer (anonymizer.js, privacy.js); only the regular payments the user leaves ticked are sent.
+  const MAX_FILES = 5, MAX_TOTAL = 15_000_000;
   async function pick(list) {
     auditErr = '';
     for (const f of Array.from(list || [])) {
-      if (!/\.csv$/i.test(f.name) && !/^(text\/csv|application\/vnd\.ms-excel)$/.test(f.type)) { auditErr = f.name + ' is not a CSV file.'; continue; }
-      if (f.size > MAX_FILE) { auditErr = f.name + ' is too large (1 MB max). Remove columns or older months and try again.'; continue; }
+      const bad = SZPrivacy.check(f);
+      if (bad) { auditErr = bad; continue; }
       if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
       if (picked.length >= MAX_FILES) { auditErr = 'You can add up to ' + MAX_FILES + ' files.'; break; }
-      if (picked.reduce((n, p) => n + p.size, 0) + f.size > MAX_TOTAL) { auditErr = 'Those files are too large together (3 MB at most).'; break; }
-      picked.push({ name: f.name, size: f.size, text: await f.text() });
+      if (picked.reduce((n, p) => n + p.size, 0) + f.size > MAX_TOTAL) { auditErr = 'Those files are too large together.'; break; }
+      picked.push({ name: f.name, size: f.size, file: f });
     }
     render();
+  }
+  /** Reads the statements here, shows what will leave the device, and sends only that. */
+  async function reviewPrivacy(sample) {
+    auditErr = '';
+    show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
+    let r;
+    try { r = sample ? await SZPrivacy.readText('sample.csv', sample) : await SZPrivacy.read(picked.map((p) => p.file)); }
+    catch (e) { close(); auditErr = e.message || 'Could not read that file.'; return render(); }
+    if (!r.series.length) { close(); auditErr = 'No payments that repeat at a steady rhythm were found in ' + (picked.length > 1 ? 'these files' : 'this file') + '. Try a longer period (3 months or more), or enter your subscriptions by hand.'; return render(); }
+    let excluded = [], opened = false;
+    const send = h('button', { onclick: () => {
+      track('privacy_review', { rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });
+      close(); picked = []; readStatement([SZAnon.toCsv(r, excluded)]);
+    } }, 'Find my subscriptions');
+    show(h('h2', {}, 'This is all that leaves your device'),
+      SZPrivacy.panel(r, { variant: 'review', onChange: (x) => { excluded = x; send.disabled = excluded.length === r.series.length; }, onExpand: () => { opened = true; } }),
+      h('div', { class: 'btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { stopped: true, sample: !!sample }); close(); } }, 'Stop, send nothing')));
+    modal.classList.add('wide');
   }
 
   function render() {
@@ -259,8 +278,8 @@
     }
     if (stage === 'empty') {
       $('total').textContent = 'Find out what you pay for every month.';
-      const input = h('input', { type: 'file', accept: '.csv,text/csv', multiple: '', hidden: true, id: 'f-file', onchange: (e) => pick(e.target.files) });
-      const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Upload one or more bank statements as CSV files',
+      const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,text/csv,application/pdf', multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
+      const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Choose one or more bank statements, CSV or PDF',
         onclick: () => input.click(),
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
@@ -268,17 +287,17 @@
         ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); pick(e.dataTransfer.files); } },
         picked.length
           ? [h('b', {}, picked.length === 1 ? '1 statement added' : picked.length + ' statements added'), h('small', {}, 'click or drop to add more · up to ' + MAX_FILES + ' files')]
-          : [h('b', {}, 'Drop your CSV files here'), h('small', {}, 'or click to choose · one or several statements, 1 MB each')]);
+          : [h('b', {}, 'Drop your bank statement here'), h('small', {}, 'CSV or PDF · or click to choose · 3 months or more works best')]);
       const fileList = picked.length ? h('ul', { class: 'files' }, picked.map((f) => h('li', {}, h('span', { class: 'fname' }, f.name), h('small', {}, (f.size / 1024).toFixed(1) + ' KB'), h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + f.name, onclick: (e) => { e.preventDefault(); picked = picked.filter((x) => x !== f); auditErr = ''; render(); } }, 'Remove')))) : false;
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
-        h('p', {}, 'Upload one or more CSV statements from your bank and Subzero finds every recurring charge, or enter your subscriptions by hand. Only the date, description and amount of repeating spending are sent to an AI model, and the files are not kept.'),
+        h('p', {}, 'Subzero reads your statement on this device and removes your name, IBAN, balance and every payment that does not repeat. You see exactly what is left before anything is sent.'),
         zone, input, fileList,
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
-          h('button', { disabled: !picked.length, onclick: () => readStatement(picked.map((f) => f.text)) }, 'Find my subscriptions'),
-          h('button', { class: 'ghost', onclick: openAnonymise }, 'Anonymise the data'),
+          h('button', { disabled: !picked.length, onclick: () => reviewPrivacy() }, 'Read my statement'),
+          h('button', { class: 'ghost', onclick: openAnonymise }, 'How is my data protected?'),
           h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
-        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then((t) => readStatement([t])); } }, 'Use a sample statement'),
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then((t) => reviewPrivacy(t)); } }, 'Use a sample statement'),
           subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
@@ -424,26 +443,19 @@
     name.focus();
   }
 
-  // Instructions for preparing a statement by hand, so the file has no personal data and Subzero can read it without trouble.
+  // What happens to a statement, in plain words (replaces the old "prepare the file by hand" instructions: the anonymizer does it now).
   function openAnonymise() {
     const step = (title, text) => h('li', {}, h('b', {}, title), text ? h('span', {}, ' ' + text) : false);
-    show(h('h2', {}, 'Anonymise your statement'),
-      h('p', {}, 'Do this in Excel, Numbers or Google Sheets before you upload. It takes about five minutes.'),
+    show(h('h2', {}, 'How your statement is protected'),
       h('ol', { class: 'how' },
-        step('Export a CSV from your bank,', 'covering at least 3 months (12 if you want yearly subscriptions found).'),
-        step('Open it in a spreadsheet and keep only three columns:', 'Date, Description and Amount. Delete everything else, such as IBAN, account number, balance, name, address and reference.'),
-        step('Name those three columns in the first row', 'exactly Date, Description, Amount, and delete any lines above that row (account name, period, totals).'),
-        step('Delete the rows you do not want to share:', 'salary and other incoming money, transfers to people, rent. Keep card payments and direct debits.'),
-        step('Clean the Description column:', 'remove card numbers, IBANs, names and reference numbers. "NETFLIX.COM" is enough.'),
-        step('Put spending in one Amount column,', 'as plain numbers like -13.90 (no currency text). If your bank has separate Debit and Credit columns, keep only Debit.'),
-        step('Save as CSV (UTF-8),', 'comma or semicolon separated. In Excel: Save As, "CSV UTF-8".')),
-      h('p', { class: 'note' }, 'This is what a finished file looks like:'),
-      h('pre', {}, 'Date,Description,Amount\n2026-09-03,NETFLIX.COM,-18.90\n2026-10-03,NETFLIX.COM,-18.90\n2026-09-09,SPOTIFY,-12.95\n2026-10-09,SPOTIFY,-12.95'),
-      h('p', { class: 'note' }, 'Subzero also removes IBANs, card digits and one-off payments automatically, but it cannot know what is personal to you, so check the file before you upload it.'),
+        step('Read on your device.', 'The file is opened by this page in your browser. It is not uploaded.'),
+        step('Personal data removed on your device.', 'Your name, address, IBAN, account and card numbers, balance, salary, transfers to people, cash withdrawals and every purchase that does not repeat are removed. Names, e-mails, phone and reference numbers are cut out of what remains.'),
+        step('You check what is left.', 'You see the list of regular payments and can untick any of them, or stop.'),
+        step('Only that list is sent.', 'Date, cleaned-up name and amount of each regular payment go to our server and an AI model, which names the subscriptions. The statement itself is never sent or stored.')),
+      h('p', { class: 'note' }, 'The removal is automatic and careful, but no tool knows what is personal to you. That is why you see the list before anything is sent.'),
       h('div', { class: 'btns' }, h('button', { onclick: close }, 'Got it')));
     modal.classList.add('wide');
   }
-
 
   // ---- start ----
   (async () => {

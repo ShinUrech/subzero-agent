@@ -15,7 +15,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', headless: true });
 });
 afterAll(async () => { await browser.close(); server.close(); });
 
@@ -50,6 +50,12 @@ const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = 
   await p.getByRole('button', { name: 'Create account' }).click();
 };
 const types = (m: Mock) => m.events.map((e) => e.type);
+/** The sample statement goes through the on-device privacy review, like a real one. */
+const sample = async (p: Page) => {
+  await p.getByRole('link', { name: 'Use a sample statement' }).click();
+  await p.locator('.pv').waitFor();
+  await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+};
 
 describe('experiment page: account, ads, offer, cancel', () => {
   it('needs an account first: consent is required, contact is optional and passed on', async () => {
@@ -63,7 +69,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     expect(await p.locator('.err').innerText()).toContain('8 characters');
     await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
     await p.getByRole('button', { name: 'Create account' }).click();
-    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     expect(m.signups[0]).toMatchObject({ email: 'ada@example.org', returnSecureToken: true });
     expect(m.sessionBodies[0]).toEqual({ contactOk: true });
     expect(await p.locator('#acct').innerText()).toContain('ada@example.org');
@@ -73,7 +79,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('a statement is read behind an ad that carries the offer, and the ad cannot be closed early', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(p);
     await p.locator('.adframe').waitFor();
     expect(await p.locator('a.offer').innerText()).toBe('Remove ads for CHF 3.90 a month');
     await p.keyboard.press('Escape'); await p.mouse.click(5, 5);
@@ -92,7 +98,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('the offer goes straight to checkout; the questions come after the payment, then no more ads', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(p);
     await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));   // "after paying" (Stripe is mocked)
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);                      // no questionnaire in between: straight to checkout
@@ -102,27 +108,27 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
     expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
     expect(await p.locator('input[name=too_expensive]').count()).toBe(0);   // the old pre-payment questions are gone
-    await p.locator('input[name=price_feel][value=fair]').check(); await p.locator('input[name=reason][value=ads]').check();
+    await p.locator('#s-bargain').fill('2,50'); await p.locator('#s-dear').fill('6'); await p.locator('input[name=reason][value=ads]').check();   // the live site asks two prices now
     await p.locator('#s-comment').fill('Add PDF upload');
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ price_feel: 'fair', reason: 'ads', comment: 'Add PDF upload' });
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ paid: true, bargain_chf: 2.5, too_expensive_chf: 6, reason: 'ads', comment: 'Add PDF upload' });
     await p.context().close();
   });
 
   it('the questions after payment can be skipped, and the skip is recorded', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(p);
     await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);
     await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15_000 });
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true });
+    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true, paid: true });
     await p.context().close();
   });
 
   it('cancel: the question first, then an ad, then the checklist; "I cancelled it" is saved; ad-free accounts skip the ad', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByRole('button', { name: 'Cancel' }).first().click();
     expect(await p.locator('#modal').innerText()).toContain('Do you really want to cancel your Netflix subscription (CHF 18.90 per month)?');
@@ -137,7 +143,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
 
     const free = await openApp({ loggedIn: true, adFree: true });
-    await free.p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(free.p);
     await free.p.locator('.row').first().waitFor();              // no ad at all
     expect(await free.p.locator('.adframe').count()).toBe(0);
     expect(await free.p.locator('#acct').innerText()).toMatch(/ad-free/i);
@@ -150,14 +156,14 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('an expired login sends the user back to log in; log out clears the saved login', async () => {
     const { p } = await openApp({ loggedIn: true, auditStatus: 401 });
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#a-email').waitFor();
     expect(await p.locator('.err').innerText()).toContain('session ended');
     await p.context().close();
 
     const b = await openApp({ loggedIn: true });
-    await b.p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
+    await b.p.getByRole('button', { name: 'Read my statement' }).waitFor();
     await b.p.getByRole('link', { name: 'Log out' }).click();
     await b.p.locator('#a-email').waitFor();
     expect(await b.p.evaluate(() => localStorage.getItem('sz-rt'))).toBeNull();
@@ -178,40 +184,67 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
   const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
+  /** Netflix on the given days: the on-device anonymizer needs a payment that repeats to keep anything. */
+  const nf = (...dates: string[]) => 'Date,Description,Amount\n' + dates.map((d) => d + ',NETFLIX.COM,-18.90').join('\n') + '\n';
+  const read = async (p: Page) => { await p.getByRole('button', { name: 'Read my statement' }).click(); await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); };
 
-  it('several statements: add, remove, refuse a non-CSV and a duplicate, then send them together', async () => {
+  it('several statements: add, remove, refuse a non-statement and a duplicate; read on the device, only the anonymized list is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
-    await p.locator('#f-file').setInputFiles([csv('january.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n'), csv('february.csv', 'Date,Description,Amount\n2026-02-14,NETFLIX,-18.90\n'), { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }]);
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('february.csv', nf('2026-02-14')), { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('png') }]);
     await p.locator('.files li').nth(1).waitFor();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv']);
-    expect(await p.locator('.err').innerText()).toContain('notes.txt is not a CSV file');
+    expect(await p.locator('.err').innerText()).toContain('photo.png is not a CSV or PDF file');
     expect(await p.locator('.drop b').innerText()).toBe('2 statements added');
-    await p.locator('#f-file').setInputFiles([csv('january.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n'), csv('march.csv', 'Date,Description,Amount\n2026-03-14,NETFLIX,-18.90\n')]);
+    const march = 'Datum;Buchungstext;Betrag;Saldo\n14.02.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1200.00\n14.03.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1181.10\n20.03.2026;LOHN ACME AG;5400.00;6581.10\n';
+    await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('march.csv', march)]);
     await p.locator('.files li').nth(2).waitFor();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv', 'march.csv']);   // the duplicate was not added twice
     await p.getByRole('link', { name: 'Remove february.csv' }).click();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'march.csv']);
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.pv').waitFor();
+    expect(m.audits).toHaveLength(0);                                    // nothing is sent while the review is open
+    expect(await p.locator('.pv').innerText()).toContain('NETFLIX.COM');
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    expect(m.audits[0]!.csvs).toHaveLength(2);
-    expect(m.audits[0]!.csvs![0]).toContain('2026-01-14'); expect(m.audits[0]!.csvs![1]).toContain('2026-03-14');
+    expect(m.audits[0]!.csvs).toHaveLength(1);                           // both files, merged into one anonymized list
+    const sent = m.audits[0]!.csvs![0]!;
+    expect(sent.split('\n')[0]).toBe('Date,Description,Amount,Currency');
+    expect(sent).toContain('2026-01-14'); expect(sent).toContain('2026-03-14');
+    expect(sent).not.toMatch(/4521|1234|LOHN|ACME|1181|Saldo/);
+    expect(types(m)).toContain('privacy_review');
     await p.context().close();
   });
 
-  it('at most 5 files, and an unreadable file is named by its file name', async () => {
+  it('the user can stop (nothing is sent) or untick a payment (it is not sent)', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
-    await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, `Date,Description,Amount\n2026-0${i + 1}-14,NETFLIX,-18.90\n`)));
+    await p.locator('#f-file').setInputFiles([csv('a.csv', 'Date,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.pv').waitFor();
+    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
+    expect(m.audits).toHaveLength(0);
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.pv-list label', { hasText: 'SPOTIFY' }).locator('input').uncheck();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs![0]).toContain('NETFLIX'); expect(m.audits[0]!.csvs![0]).not.toContain('SPOTIFY');
+    await p.context().close();
+  });
+
+  it('at most 5 files, and an unreadable file is named by its file name before anything is sent', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, i === 1 ? 'just some text\nnothing to read here\n' : nf(`2026-0${i + 1}-14`))));
     await p.locator('.files li').nth(4).waitFor();
     expect(await p.locator('.files li').count()).toBe(5);
     expect(await p.locator('.err').innerText()).toContain('up to 5 files');
-    m.auditReply = { status: 400, body: { error: 'File 2: Could not find a table with date, description and amount columns. Nothing was sent.', file: 2 } };
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await passAd(p);
+    await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.err').waitFor();
-    expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: Could not find a table/);
+    expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: Could not find/);
+    expect(m.audits).toHaveLength(0);
     expect(await p.locator('.files li').count()).toBe(5);   // the files are still there to fix and retry
     await p.context().close();
   });
@@ -223,9 +256,9 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: 'Add', exact: true }).click();
     await p.getByRole('button', { name: 'Upload statements' }).click();
     expect(await p.getByRole('link', { name: 'Back to my list' }).count()).toBe(1);
-    await p.locator('#f-file').setInputFiles([csv('a.csv', 'Date,Description,Amount\n2026-01-14,NETFLIX,-18.90\n')]);
+    await p.locator('#f-file').setInputFiles([csv('a.csv', nf('2025-12-14', '2026-01-14'))]);
     await p.locator('.files li').first().waitFor();
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await read(p);
     await passAd(p);
     await p.locator('.row').nth(2).waitFor();
     expect((await p.locator('.row .name').allInnerTexts()).map((t) => t.split('\n')[0])).toEqual(['Netflix', 'Equinox', 'Gym Lausanne']);
@@ -235,9 +268,9 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await passAd(p);
     await p.getByRole('button', { name: 'I cancelled it' }).click();
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([csv('b.csv', 'Date,Description,Amount\n2026-02-14,NETFLIX,-18.90\n')]);
+    await p.locator('#f-file').setInputFiles([csv('b.csv', nf('2026-02-14', '2026-03-14'))]);
     await p.locator('.files li').first().waitFor();
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await read(p);
     await passAd(p);
     await p.locator('.row').nth(2).waitFor();
     expect(await p.locator('.row').first().innerText()).toContain('Cancelled');

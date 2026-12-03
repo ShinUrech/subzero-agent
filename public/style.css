@@ -133,3 +133,23 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .hab .btns { margin-top:0; }
 .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
 .two input { max-width:none; }
+
+/* privacy review: what the on-device anonymizer removed and what will be shared */
+.pv { text-align:left; }
+.pv-head { display:flex; gap:12px; align-items:center; background:#eaf7ef; border-radius:14px; padding:12px 14px; color:var(--ink); }
+.pv-head b { display:block; } .pv-head small { color:var(--ink2); font-size:13px; }
+.pv-lock { font-size:22px; line-height:1; }
+.pv-cols { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+.pv-box { border:1px solid var(--line); border-radius:14px; padding:12px 14px; font-size:14px; color:var(--ink2); }
+.pv-box > b { display:block; color:var(--ink); margin-bottom:6px; font-size:15px; }
+.pv-box ul { margin:0; padding-left:18px; } .pv-box li { margin:0 0 5px; }
+.pv-gone li::marker { content:'✕  '; color:var(--bad); } .pv-gone ul { padding-left:22px; }
+.pv-share { margin:0 0 6px !important; color:var(--ink) !important; } .pv-share b { font-variant-numeric:tabular-nums; }
+.pv-hint { margin:0 !important; font-size:13px; color:var(--ink3) !important; }
+.pv-list { list-style:none; padding:0; margin:12px 0 0; border-top:1px solid var(--line); max-height:290px; overflow:auto; }
+.pv-list li { border-bottom:1px solid var(--line); } .pv-list li.off .pv-name { opacity:.45; text-decoration:line-through; }
+.pv-list label { display:flex; gap:10px; align-items:flex-start; padding:9px 2px; cursor:pointer; }
+.pv-list input { margin-top:3px; width:18px; height:18px; flex:none; }
+.pv-name { font-weight:600; font-size:15px; color:var(--ink); overflow-wrap:anywhere; } .pv-name small { display:block; font-weight:400; color:var(--ink3); font-size:13px; }
+.pv-exact { margin-top:10px; } .pv-exact pre { max-height:220px; }
+@media (max-width:560px) { .pv-cols { grid-template-columns:1fr; } }
