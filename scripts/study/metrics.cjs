@@ -80,7 +80,7 @@ function studyMetrics(rows) {
   var byVariant = ['review', 'summary'].map(function (v) {
     var g = pilot.filter(function (r) { return r.variant === v && r.t1_choice === 'own' && yes(r.t1_read_ok); });
     var cont = g.filter(function (r) { return r.t1_privacy === 'continued'; });
-    return [v === 'review' ? 'A: list + exact rows' : 'B: summary only', share(cont.length, g.length) + ' continued', 'trust (1-5) ' + f1(mean(pilot.filter(function (r) { return r.variant === v; }).map(function (r) { return num(r.trust_device); }))) + ' \u00b7 opened exact rows ' + g.filter(function (r) { return yes(r.t1_opened_rows); }).length + ' \u00b7 unticked something ' + g.filter(function (r) { return num(r.t1_unticked) > 0; }).length];
+    return [v === 'review' ? 'A: list + exact rows' : 'B: summary only', share(cont.length, g.length) + ' continued', 'trust (1-5, own statements) ' + f1(mean(g.map(function (r) { return num(r.trust_device); }))) + ' \u00b7 opened exact rows ' + g.filter(function (r) { return yes(r.t1_opened_rows); }).length + ' \u00b7 unticked something ' + g.filter(function (r) { return num(r.t1_unticked) > 0; }).length];
   });
   var paired = pilot.filter(function (r) { return num(r.comfort_pre) != null && num(r.comfort_post) != null; });
   sections.push({ title: 'Privacy screen (A/B, directional only with small groups)', rows: byVariant.concat([
@@ -92,7 +92,8 @@ function studyMetrics(rows) {
   ]) });
   var Q = [['l_easy', 'Easy to use'], ['l_understand', 'Understood each step'], ['l_accurate', 'Found the right subscriptions'], ['l_needs', 'Does what I need'], ['l_again', 'Would use it again'],
     ['l_cancel_important', 'One-click cancelling is important to me'], ['l_agent_trust', 'Would let Subzero cancel for real (asks first)'],
-    ['l_priv_understand', 'Understand what leaves my device'], ['l_priv_trust', 'Trust private details stay on my device'], ['l_priv_see', 'Seeing what is shared makes me comfortable'], ['l_keep_list', 'OK to keep the cleaned list for reminders'], ['trust_device', '(test) Private details stayed on my device']];
+    ['l_priv_understand', 'Understand what leaves my device'], ['l_priv_trust', 'Trust private details stay on my device'], ['l_priv_see', 'Seeing what is shared makes me comfortable'], ['l_keep_list', 'OK to keep the cleaned list for reminders'], ['trust_own', '(test, own statement) Private details stayed on my device'], ['trust_sample', '(test, sample) Would trust it with my own statement']];
+  all.forEach(function (r) { if (num(r.trust_device) != null) { if (r.t1_choice === 'own' && r.t1_privacy === 'continued') r.trust_own = r.trust_device; else r.trust_sample = r.trust_device; } });
   sections.push({ title: 'Agreement (1 = strongly disagree \u2026 5 = strongly agree)', rows: Q.map(function (q) {
     var xs = all.map(function (r) { return num(r[q[0]]); }).filter(function (x) { return x != null; });
     return [q[1], xs.length ? f1(mean(xs)) : '\u2013', xs.length ? pct(xs.filter(function (x) { return x >= 4; }).length / xs.length) + ' agree \u00b7 ' + xs.length + ' answers' : ''];

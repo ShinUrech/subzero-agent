@@ -152,7 +152,8 @@
   }
 
   function t1q() {
-    const qa = { id: 'trust_device', type: 'likert', text: 'Subzero kept my name, IBAN and other private details on my device.' };
+    // Same column for both groups (t1_choice tells them apart); people who used the sample answer it for their own statement, hypothetically.
+    const qa = { id: 'trust_device', type: 'likert', text: usedSample ? 'If I used my own statement, I trust Subzero would keep my name, IBAN and other private details on my device.' : 'Subzero kept my name, IBAN and other private details on my device.' };
     const qb = { id: 'comfort_post', type: 'scale', text: 'How comfortable would you now be using your real statement with Subzero?', labels: ['Very uncomfortable', 'Uncomfortable', 'Neutral', 'Comfortable', 'Very comfortable'] };
     return h('div', { class: 'stage' }, progress(at('t1q'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3 · two questions'),
@@ -186,7 +187,10 @@
     return t2list();
   }
   function t2list() {
-    const label = { yes: '✓ Yes, I pay this', no: '✗ Not a subscription', price: '~ Price or rhythm wrong' };
+    // With the sample, nobody "pays" anything: they judge whether each entry looks like a subscription. Only own statements count for accuracy.
+    const label = usedSample
+      ? { yes: '✓ Looks like a subscription', no: '✗ Not a subscription', price: '~ Price or rhythm looks wrong' }
+      : { yes: '✓ Yes, I pay this', no: '✗ Not a subscription', price: '~ Price or rhythm wrong' };
     const rows = h('ul', { class: 'found' });
     const missedBox = h('div', { class: 'missed', hidden: true });
     const missedIn = h('input', { type: 'text', class: 'qin', maxlength: '200', placeholder: 'e.g. Spotify, Zattoo', 'aria-label': 'Names of the subscriptions Subzero missed' });
@@ -201,7 +205,7 @@
     return h('div', { class: 'stage' }, progress(at('t2'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 2 of 3' + (usedSample ? ' · sample statement' : '')),
       h('h2', {}, 'Check what Subzero found'),
-      h('p', { class: 'lead' }, usedSample ? 'This is what Subzero found in the sample statement. Does each entry look like a subscription to you?' : 'Is each one a subscription you pay for, at that price?'),
+      h('p', { class: 'lead' }, usedSample ? 'This is what Subzero found in the sample statement (not yours, so there is no right answer about what you pay). Does each entry look like a subscription to you?' : 'Is each one a subscription you pay for, at that price?'),
       subs.length ? rows : h('p', { class: 'hintbox' }, 'Subzero did not find any subscription in this statement.'),
       h('div', { class: 'q' }, h('div', { class: 'qt' }, usedSample ? 'Is anything missing that looks like a subscription?' : 'Did Subzero miss a subscription that is in this statement?'),
         h('div', { class: 'chips' }, [['no', 'No'], ['yes', 'Yes']].map(([v, l]) => h('button', { type: 'button', class: 'chip', onclick: (e) => { missed = v; e.currentTarget.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); missedBox.hidden = v !== 'yes'; } }, l))),

@@ -39,7 +39,7 @@ const PILOT: Field[] = [
   f('t1_opened_rows', 'bool', 'opened "show exactly what will be sent"'),
   f('t1_privacy', 'str', 'continued or stopped on the privacy screen', 10),
   f('t1_seconds', 'num', 'seconds on task 1'),
-  f('trust_device', 'num', '1-5 after the privacy screen: my private details stayed on my device'),
+  f('trust_device', 'num', '1-5 after the privacy screen: own statement = my private details stayed on my device; sample = I would trust it with my own statement (split them by t1_choice)'),
   f('comfort_post', 'num', '1-5 after the privacy screen: comfortable using my real statement with Subzero'),
   // task 2: check the list
   f('t2_engine', 'str', 'who named the subscriptions: ai or local (rules in the browser)', 10),
