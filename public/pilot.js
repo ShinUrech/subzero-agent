@@ -136,7 +136,7 @@
     } }, 'Use the sample');
     const own = h('section', { class: 'choice own', 'aria-labelledby': 'c-own' },
       h('h3', { id: 'c-own' }, 'Your own statement'),
-      h('p', { class: 'sub' }, 'Recommended. Read on this device; you see what would leave it before anything is sent.'),
+      h('p', { class: 'sub' }, 'Read on this device; you see what would leave it before anything is sent.'),
       zone, input, err,
       h('details', { class: 'tips' }, h('summary', {}, 'How do I export my statement?'),
         h('ul', {}, EXPORT_TIPS.map(([b, t]) => h('li', {}, h('b', {}, b + ': '), t))),
