@@ -46,3 +46,24 @@
 .card2:hover { border-color:var(--brand); background:#f5f9fd; } .card2 b { font-size:18px; } .card2 small { color:var(--ink2); font-size:14px; } .card2 .ico { font-size:24px; }
 .ends.lk { display:none; }
 @media (max-width:560px) { .panel.study { padding:20px 16px 24px; } .cards2 { grid-template-columns:1fr; } .scale .pt small { display:none; } .ends.lk { display:flex; } .scale.nps { grid-template-columns:repeat(6,1fr); } }
+
+/* task 1: own statement | or | sample, side by side (stacked on phones) */
+.choose { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:0 18px; margin-top:6px; align-items:stretch; }
+.choice { border:1px solid var(--line); border-radius:18px; padding:18px 18px 16px; min-width:0; }
+.choice.sample { background:var(--soft); border-color:transparent; }
+.choice h3 { margin:0 0 4px; font:700 19px "Space Grotesk",Inter,sans-serif; letter-spacing:-.02em; color:var(--ink); }
+.choice .sub { margin:0 0 10px; color:var(--ink2); font-size:14px; }
+.choice .drop { margin:6px 0 4px; max-width:none; padding:26px 14px; }
+.choice .q { margin-top:16px; }
+.choice .btns { margin-top:14px; }
+.chips.stack { flex-direction:column; } .chips.stack .chip { width:100%; }
+.pickhint { display:block; color:var(--ink3); font-size:12px; margin-top:6px; }
+.or { display:flex; flex-direction:column; align-items:center; color:var(--ink3); font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; }
+.or::before, .or::after { content:''; flex:1; width:1px; background:var(--line); }
+.or span { padding:8px 0; }
+@media (max-width:640px) {
+  .choose { grid-template-columns:1fr; gap:4px 0; }
+  .or { flex-direction:row; margin:8px 0; }
+  .or::before, .or::after { height:1px; width:auto; }
+  .or span { padding:0 10px; }
+}

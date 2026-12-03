@@ -121,30 +121,38 @@
         zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV or PDF'));
       }
     }
+    // The other option, side by side: the sample. Its reason is the data point we want (why not their own statement).
     const reasons = [['privacy', 'I don\'t want to share my statement'], ['no_file', 'I don\'t have one at hand'], ['effort', 'Exporting it is too much effort'], ['format', 'My file did not work'], ['other', 'Other reason']];
     let reason = null;
-    const why = h('div', { class: 'why', hidden: true },
-      h('div', { class: 'qt' }, 'Fine! Quick question first: why the sample?'),
-      h('div', { class: 'chips' }, reasons.map(([v, l]) => h('button', { type: 'button', class: 'chip', onclick: (e) => { reason = v; why.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); go2.disabled = false; } }, l))),
-      h('div', { class: 'btns' }));
+    const hint = h('small', { class: 'pickhint' }, 'Pick a reason to continue.');
+    const reasonChips = h('div', { class: 'chips stack', role: 'radiogroup', 'aria-label': 'Why the sample?' }, reasons.map(([v, l]) => h('button', { type: 'button', role: 'radio', class: 'chip', onclick: (e) => {
+      reason = v; reasonChips.querySelectorAll('.chip').forEach((c) => { c.classList.toggle('on', c === e.currentTarget); c.setAttribute('aria-checked', c === e.currentTarget ? 'true' : 'false'); }); go2.disabled = false; hint.hidden = true;
+    } }, l)));
     const go2 = h('button', { disabled: true, onclick: async () => {
       const text = await fetch('/sample.csv').then((r) => r.text());
       result = await SZPrivacy.readText('sample.csv', text); usedSample = true;
       save(s, { t1_choice: s.data.t1_privacy === 'stopped' ? 'own' : 'sample', t1_sample_reason: reason || (s.data.t1_read_ok === false ? 'format' : 'other'), t1_rows_read: s.data.t1_choice === 'own' ? s.data.t1_rows_read : result.rowsRead });
       privacyScreen();
-    } }, 'Continue with the sample');
-    why.querySelector('.btns').append(go2);
-    return h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
-      h('p', { class: 'kicker' }, 'Task 1 of 3'),
-      h('h2', {}, 'Add a bank statement'),
-      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF, the last 3 to 12 months) and drop it below. Subzero reads it here, on your device, removes your personal data and shows you what would leave it. Nothing is sent before you agree.'),
+    } }, 'Use the sample');
+    const own = h('section', { class: 'choice own', 'aria-labelledby': 'c-own' },
+      h('h3', { id: 'c-own' }, 'Your own statement'),
+      h('p', { class: 'sub' }, 'Recommended. Read on this device; you see what would leave it before anything is sent.'),
+      zone, input, err,
       h('details', { class: 'tips' }, h('summary', {}, 'How do I export my statement?'),
         h('ul', {}, EXPORT_TIPS.map(([b, t]) => h('li', {}, h('b', {}, b + ': '), t))),
         h('p', { class: 'note' }, 'Menus differ between banks and change often. Look for "Export", "Download" or "Statement". A PDF statement works too.')),
-      zone, input, err,
-      question(bank, s.data, () => SZStudy.persist(s), likert()),
-      h('p', { class: 'alt' }, 'Rather not, or no statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); why.hidden = false; why.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 'Use our sample statement')),
-      why,
+      question(bank, s.data, () => SZStudy.persist(s), likert()));
+    const sample = h('section', { class: 'choice sample', 'aria-labelledby': 'c-sample' },
+      h('h3', { id: 'c-sample' }, 'Our sample statement'),
+      h('p', { class: 'sub' }, 'Made-up payments from a Swiss account. Nothing of yours is used.'),
+      h('div', { class: 'qt sm' }, 'Why the sample? (helps us)'),
+      reasonChips,
+      h('div', { class: 'btns' }, go2), hint);
+    return h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
+      h('p', { class: 'kicker' }, 'Task 1 of 3'),
+      h('h2', {}, 'Add a bank statement'),
+      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF; 3 to 12 months is best, several monthly statements at once are fine). Subzero reads it here, on your device, removes your personal data and shows you what would leave it. Nothing is sent before you agree. Or try Subzero with our sample.'),
+      h('div', { class: 'choose' }, own, h('div', { class: 'or', 'aria-hidden': 'true' }, h('span', {}, 'or')), sample),
       h('div', { class: 'btns' }, backBtn()));
   }
 
@@ -205,7 +213,7 @@
   }
   function t2() {
     const wrap = h('div', { class: 'stage' }, progress(at('t2'), STEPS.length), h('p', { class: 'kicker' }, 'Task 2 of 3'), h('h2', {}, 'Check what Subzero found'),
-      h('p', { class: 'lead' }, 'Naming your subscriptions…'), h('div', { class: 'prog' }, h('i', { style: 'width:60%;transition-duration:3s' })));
+      h('p', { class: 'lead' }, 'Naming your subscriptions…'), h('div', { class: 'prog' }, h('i', { style: 'width:60%;transition-duration:3s' })), h('div', { class: 'btns' }, backBtn()));
     if (!detected) {
       if (!detecting) {
         detecting = true;
@@ -243,7 +251,7 @@
         missedBox),
       question(seq, s.data, () => SZStudy.persist(s), likert()),
       err,
-      h('div', { class: 'btns' }, h('button', { onclick: () => {
+      h('div', { class: 'btns' }, backBtn(), h('button', { onclick: () => {
         if (subs.some((x) => !marks[x.k])) { err.textContent = 'Please mark each entry (✓, ✗ or ~).'; return; }
         if (!missed) { err.textContent = 'Please say whether Subzero missed one.'; return; }
         const names = missed === 'yes' ? missedIn.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [];
