@@ -57,7 +57,7 @@
       "title": "Price, free version and ads",
       "intro": "Subzero is free with ads. Premium removes the ads and lets Subzero cancel for you.",
       "questions": [
-        { "id": "plan_choice", "type": "single", "text": "If Subzero launched today, what would you pick?", "options": [["free_ads", "Free, with ads"], ["premium_290", "Premium, CHF 2.90 a month (no ads, Subzero cancels for you)"], ["one_time", "A one-time clean-up for CHF 19"], ["none", "I would not use it"]] },
+        { "id": "plan_choice", "type": "single", "text": "If Subzero launched today, what would you pick?", "options": [["free_ads", "Free, with ads"], ["premium_290", "Premium, a monthly subscription (no ads, Subzero cancels for you)"], ["one_time", "A one-time clean-up, paid once"], ["none", "I would not use it"]] },
         { "id": "price_bargain", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would Premium be a bargain?" },
         { "id": "price_too_much", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would Premium be too expensive to consider?" },
         { "id": "ads_ok", "type": "single", "text": "In the free version, how many short (15 s) ads per visit would you accept?", "options": [["0", "None, I'd rather pay"], ["1", "1"], ["2", "2"], ["3p", "3 or more"], ["never_ads", "I would not use an app with ads"]] },
