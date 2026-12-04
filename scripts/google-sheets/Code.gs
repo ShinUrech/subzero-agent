@@ -93,11 +93,15 @@ function refreshSummary() {
   var rows = values.slice(1).map(function (r) { var o = {}; header.forEach(function (h, i) { o[h] = r[i]; }); return o; });
   var m = studyMetrics(rows);   // from Metrics.gs (scripts/study/metrics.cjs)
   var sum = ss.getSheetByName('Summary') || ss.insertSheet('Summary');
-  sum.clear();
-  var out = [['Subzero pilot study \u00b7 ' + m.n + ' participants \u00b7 updated ' + new Date().toLocaleString(), '', '']];
+  // Never clear the whole tab: only the block (columns A-C) this script wrote last time, so notes typed below it or from column D on stay.
+  var props = PropertiesService.getScriptProperties(), before = Number(props.getProperty('SUMMARY_ROWS')) || 0;
+  var out = [['Subzero pilot study \u00b7 ' + m.n + ' participants \u00b7 updated ' + new Date().toLocaleString(), '', 'Columns A-C are rewritten after every answer: write your own notes in another tab.']];
   var bold = [1];
   m.sections.forEach(function (s) { out.push(['', '', '']); out.push([s.title, '', '']); bold.push(out.length); s.rows.forEach(function (r) { out.push([String(r[0]), String(r[1]), String(r[2])]); }); });
+  if (before > out.length) sum.getRange(out.length + 1, 1, before - out.length, 3).clear();   // a shorter Summary: remove our own old tail only
+  sum.getRange(1, 1, out.length, 3).clear();
   sum.getRange(1, 1, out.length, 3).setValues(out).setWrap(true).setVerticalAlignment('top');
+  props.setProperty('SUMMARY_ROWS', String(out.length));
   bold.forEach(function (i) { sum.getRange(i, 1).setFontWeight('bold').setFontSize(i === 1 ? 13 : 11); });
   sum.setColumnWidth(1, 330); sum.setColumnWidth(2, 260); sum.setColumnWidth(3, 520);
   var verdicts = sum.getRange(1, 3, out.length, 1).getValues();
@@ -106,7 +110,7 @@ function refreshSummary() {
 
 function writeCodebook(ss, header, columns, notes) {
   var cb = ss.getSheetByName('Codebook') || ss.insertSheet('Codebook');
-  cb.clear();
+  // Never clear the whole tab: the column list only grows, so writing rows 1..n of columns A-B replaces only what this script wrote before.
   var rows = [['Column', 'Meaning']].concat(header.map(function (c) { var i = columns.indexOf(c); return [c, i >= 0 ? String(notes[i] || '') : '']; }));
   cb.getRange(1, 1, rows.length, 2).setValues(rows);
   cb.getRange(1, 1, 1, 2).setFontWeight('bold'); cb.setColumnWidth(1, 200); cb.setColumnWidth(2, 640);
