@@ -1,0 +1,30 @@
+# Deploys main on Vercel when a teammate pushes to it.
+# Vercel's free plan blocks Git deploys of commits that the project owner did not make, on a private repo ("Deployment was blocked").
+# This job calls a Vercel Deploy Hook (Vercel > Project > Settings > Git > Deploy Hooks, "github-action-main", branch main),
+# which builds the latest main as production whoever made the commit. It runs on GitHub, so no one's laptop has to be on.
+# Needs the repository secret VERCEL_DEPLOY_HOOK_MAIN = that hook's URL.
+# It can also be started by hand: Actions > Deploy to Vercel > Run workflow.
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: vercel-deploy-main
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # The owner's own commits are already deployed by Vercel's Git integration: skip those to avoid a second build.
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.author.username != 'ShinUrech'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Vercel to build main
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK_MAIN }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "The secret VERCEL_DEPLOY_HOOK_MAIN is not set (Settings > Secrets and variables > Actions)."; exit 1; fi
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Vercel is building main. See https://vercel.com/shinurechs-projects/subzero-agent/deployments"
