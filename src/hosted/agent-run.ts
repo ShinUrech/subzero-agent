@@ -72,8 +72,6 @@ async function expired(kit: AgentKit, r: AgentRun, now: number): Promise<RunView
 /** For GET: the run's view, after ending it as failed if it is too old (so its browser is released). */
 export const expireIfOld = async (kit: AgentKit, r: AgentRun, now: number): Promise<RunView> => (await expired(kit, r, now)) ?? view(r);
 
-/** How long Firestore keeps a run document (TTL on expireAt, docs/HOSTED.md): well over RUN_MAX_MS. */
-export const RUN_KEEP_MS = 24 * 3600_000;
 
 /**
  * Opens a browser. When that fails (all browsers taken, or another error, since Kernel does not document what its concurrency
@@ -103,7 +101,7 @@ export async function startRun(kit: AgentKit, uid: string, input: { service: str
     const run: AgentRun = {
       id: randomUUID(), uid, service, startUrl, bbId: b.id, connectUrl: b.connectUrl, liveUrl: b.liveUrl, status: 'login',
       steps: [`Opened ${new URL(startUrl).hostname}`], messages: '', pending: null, decision: null, turns: 0, costUsd: 0,
-      createdAt: now, updatedAt: now, lockUntil: 0, day, message: null, declined: false, expireAt: new Date(now + RUN_KEEP_MS),
+      createdAt: now, updatedAt: now, lockUntil: 0, day, message: null, declined: false,
     };
     await kit.runs.create(run);
     return view(run);
@@ -180,7 +178,7 @@ async function drive(kit: AgentKit, r: AgentRun, page: Page, budgetMs: number): 
   const messages: Anthropic.MessageParam[] = r.messages ? JSON.parse(r.messages) : [{ role: 'user', content: 'Begin.' }];
   const fail = (message: string) => { r.status = 'failed'; r.message = message; };
   const system = `${genericSystem(r.service, null)}
-The account owner has normally logged in already in the window before you start. If the page still asks for a login or a code, call wait.`;
+The account owner has normally logged in already in the window before you start. If the page still asks for a login or a code (a LOGIN PAGE note, a password field, an e-mail or code form), call wait, even when its heading or button speaks of cancelling.`;
   let acted = false;
   try {
     // A paused click: its tool_use is the last message and has no result yet. Running it again applies the tester's answer.
@@ -259,7 +257,7 @@ async function runCalls(kit: AgentKit, r: AgentRun, page: Page, content: Anthrop
       if (e.kind === 'look') { const at = `Looked at ${e.page}`; if (r.steps.filter((s) => s.startsWith('Looked at ')).at(-1) !== at) addStep(r, at); }
       else if (e.kind === 'click') addStep(r, `Clicked ${name}`);
       else if (e.kind === 'wait') addStep(r, 'Waiting for you to log in');
-      else if (e.kind === 'refused' && !st.pause) addStep(r, `Did not click ${name} (${e.why === 'the owner did not allow this click' ? 'you said no' : 'not found or not clickable'})`);
+      else if (e.kind === 'refused' && !st.pause) addStep(r, e.why === 'login page' ? 'Waiting for you to log in' : `Did not click ${name} (${e.why === 'the owner did not allow this click' ? 'you said no' : 'not found or not clickable'})`);
     },
   };
   const results: Anthropic.ToolResultBlockParam[] = [];

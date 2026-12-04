@@ -10,8 +10,8 @@
  *   stopped             the tester pressed Stop
  *   failed              an error, the turn limit, or the run expired
  * In every end state (finished, declined, stopped, failed) the browser is released and `messages` and `connectUrl` are emptied.
- * A run that never reaches an end state (tab closed mid-run) keeps them until a Firestore TTL policy on `expireAt` deletes the whole
- * document, about 24 h after the start; ended runs (with their `steps`) are deleted the same way. A run past RUN_MAX_MS is also ended
+ * Run documents are never deleted (the team keeps old data). A run that never reaches an end state (tab closed mid-run) keeps
+ * `messages` until it is ended: a run past RUN_MAX_MS is ended
  * when it is next read, or when a start finds no free browser.
  * Nothing typed by the tester is ever stored: the agent cannot type, and the browser has recording and logging off.
  */
@@ -55,8 +55,6 @@ export interface AgentRun {
   message: string | null;
   /** The tester said no to a click in this run: no further click is made, and when the agent finishes the run ends 'declined'. */
   declined?: boolean;
-  /** A Firestore TTL policy on this field (collection group agentRuns) deletes the document after this time. MemoryAgentRuns ignores it. */
-  expireAt?: Date;
 }
 
 /** What the page gets back from every /api/agent call. */

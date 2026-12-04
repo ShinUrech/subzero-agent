@@ -537,7 +537,7 @@
         if (!r.ok || !r.data.status) { off(); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent stopped working.', r.data.error); }   // close the browser if the server can still be reached
         const same = (r.data.steps || []).length === (v.steps || []).length;
         v = r.data;
-        if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, agentBy === 'preview' ? 'Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".' : 'Log in in the window below, as you normally do. When you see your account, press "Start the agent".')],
+        if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, agentBy === 'preview' ? 'Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".' : 'Log in in the window below, as you normally do. When you see your account, press "Start the agent". If the window stays empty, press Stop and try again.')],
           [h('button', { onclick: async (e) => { e.target.disabled = true; working(); drive(await call({ action: 'go' })); } }, 'Start the agent'), stopBtn()]);
         if (v.status === 'awaiting_approval') {
           const p = v.pending || { name: '?', why: '' };

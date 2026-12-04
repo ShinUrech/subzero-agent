@@ -19,13 +19,19 @@ export interface ActionCtx {
 }
 
 const HARD_STOP = 'HARD STOP: this is the last page before cancelling. Clicking is no longer allowed. Call `finish` now.';
+const LOGIN = 'LOGIN PAGE: this page has a password field, so the account owner is not logged in yet, whatever its heading or buttons say. Do not click its buttons: call `wait` so the owner can log in.';
+
+/** A visible password field: the owner still has to log in here (e.g. Netflix's sign-in page headed "Cancel membership" with a "Finish Cancellation" button). */
+export async function asksLogin(page: Page): Promise<boolean> {
+  return (await page.locator('input[type="password"]:visible').count().catch(() => 0)) > 0;
+}
 
 async function listing(page: Page, ctx: ActionCtx): Promise<string> {
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.waitForTimeout(1500);
   const path = pathOnly(page.url());
   const items = (await listInteractive(page)).filter((i) => /^(button|link|menuitem|radio|combobox) /.test(i)).slice(0, 40);
-  return `PAGE: ${path}\n${items.join('\n')}${ctx.stop?.test(path) ? `\n\n${HARD_STOP}` : ''}`;
+  return `PAGE: ${path}\n${items.join('\n')}${ctx.stop?.test(path) ? `\n\n${HARD_STOP}` : ''}${await asksLogin(page) ? `\n\n${LOGIN}` : ''}`;
 }
 
 export async function look(page: Page, ctx: ActionCtx): Promise<string> {
@@ -45,6 +51,11 @@ export async function click(page: Page, name: string, why: string, ctx: ActionCt
   if ((await target.count()) === 0) {
     ctx.log({ kind: 'refused', page: path, name, why: 'no such button on this page' });
     return noSuch;
+  }
+  // A click that would need the owner's yes is never made (or asked for) on a login form: it could only submit the empty form.
+  if (needsOwnerApproval(name) && (await asksLogin(page))) {
+    ctx.log({ kind: 'refused', page: path, name, why: 'login page' });
+    return `Not clicked: "${name}" is on a login page (it has a password field). The account owner logs in themselves: call \`wait\`.`;
   }
   if (ctx.askOwner && needsOwnerApproval(name) && !(await ctx.askOwner({ name, why, page: path }).catch(() => false))) {
     ctx.log({ kind: 'refused', page: path, name, why: 'the owner did not allow this click' });

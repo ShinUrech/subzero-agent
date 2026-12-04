@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decideRun, expireIfOld, goRun, MAX_TURNS, RUN_KEEP_MS, RUN_MAX_MS, startRun, STEP_MS, stepRun, stopRun, view } from '../src/hosted/agent-run.js';
+import { decideRun, expireIfOld, goRun, MAX_TURNS, RUN_MAX_MS, startRun, STEP_MS, stepRun, stopRun, view } from '../src/hosted/agent-run.js';
 import { AgentLimit, MemoryAgentRuns, type AgentKit, type AgentRun } from '../src/hosted/agent-types.js';
 import { BrowserBusy, type BrowserProvider } from '../src/hosted/browserbase.js';
 
@@ -83,8 +83,7 @@ describe('hosted agent run: start', () => {
     expect(v).toEqual({ id: v.id, status: 'login', steps: ['Opened www.streamy.com'], liveUrl: 'https://www.browserbase.com/devtools-fullscreen/x', pending: null, message: null });
     const r = await get(v.id);
     expect(r).toMatchObject({ service: 'Streamy', startUrl: 'https://www.streamy.com/account', bbId: 'bb1', uid: 'u9', day: '2026-12-04', turns: 0, messages: '', lockUntil: 0 });
-    expect(r.expireAt).toEqual(new Date(T0 + RUN_KEEP_MS));   // a Firestore TTL deletes the doc then, also when the run never ends
-    expect(RUN_KEEP_MS).toBeGreaterThan(RUN_MAX_MS);
+    expect(r).not.toHaveProperty('expireAt');   // run documents are kept: no Firestore TTL
     expect(fb.gotos.at(-1)).toBe('https://www.streamy.com/account');
     await expect(startRun(kit, 'u9', { service: ' \u0001 ', url: null }, T0)).rejects.toThrow('service');
     expect((await startRun(kit, 'u9', { service: 'x'.repeat(80), url: null }, T0)).id).toBeTruthy();
