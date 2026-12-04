@@ -133,8 +133,8 @@
     notText: /ref|nummer|number|\bnr\b|\bno\.?$|\bid\b|iban|bic|swift|account|konto|rekening|compte|conto|card|karte|mandat|e2e|end.?to|category|kategorie|tag|emoji|receipt|address|adresse|locality|ort|city|currency|wahrung|devise/,
     amount: /amount|betrag|montant|importo|importe|bedrag|valeur|summe|umsatz|einzelbetrag|kwota|belopp|beløb|value|^\$|^chf$|^eur$|^usd$|^gbp$/,
     amountBad: /original|local|foreign|fremd|exchange|fee|gebuhr|frais|tax|steuer|wechsel/,
-    debit: /debit|soll|belastung|lastschrift|ausgang|withdrawal|paid out|money out|charges?\b|cheques? et debits|addebit|cargo|uitgaven|outflow|spent|ausgabe|outgoing|\bout\b/,
-    credit: /credit|haben|gutschrift|eingang|deposit|paid in|money in|depots|accredit|abono|inflow|received|incoming|\bin\b/,
+    debit: /debit|soll|belastung|lastschrift|ausgang|withdrawal|paid out|money out|charges?\b|cheques? et debits|addebit|cargo|uitgaven|outflow|spent|ausgabe|outgoing|\bout\b|sortant|ausgehend|uscita/,
+    credit: /credit|haben|gutschrift|eingang|deposit|paid in|money in|depots|accredit|abono|inflow|received|incoming|\bin\b|entrant|eingehend|entrata/,
     currency: /currency|wahrung|^whg|devise|ccy|moneda|^valuta$|munt/,
     type: /^type$|transaction type|transaktionstyp|buchungsart|bewegungstyp|activity type|art der|tipo|soort|operation type|^product$/,
     state: /^state$|^status$|^etat$|^zustand$/,
@@ -266,20 +266,43 @@
     if (rows.length < 2) throw new Error('This file has no transactions we can read.');
 
     // Header row: the line with the most column names we know, followed by lines that start with a date in that column.
-    let best = null;
-    for (let i = 0; i < Math.min(rows.length - 1, 80); i++) {
+    // Searched in the whole file: some exports (Revolut's consolidated statement) put hundreds of summary lines first.
+    const heads = [];
+    for (let i = 0; i < Math.min(rows.length - 1, 5000); i++) {
       const roles = rows[i].map(roleOf);
-      const nDate = roles.filter((r) => r === 'date').length, nAmt = roles.filter((r) => r === 'amount' || r === 'debit' || r === 'credit').length;
+      // "Money in/out", "Argent entrant/sortant": one signed amount column (or an in/out indicator, decided by its values later)
+      const nDate = roles.filter((r) => r === 'date').length, nAmt = roles.filter((r) => r === 'amount' || r === 'debit' || r === 'credit' || r === 'indicator?').length;
       const nText = roles.filter((r) => r === 'text' || r === 'merchant').length;
       if (!nDate || !nAmt || rows[i].some((c) => Number.isFinite(parseAmount(c)) && /\d[.,]\d{2}\b/.test(c))) continue;
       const di = roles.indexOf('date');
       const follow = rows.slice(i + 1, i + 6).filter((r) => r.length >= rows[i].length - 1 && parseDateParts(r[di] || '', 'dmy')).length;
       const score = nDate + nAmt * 2 + nText * 2 + follow * 3;
-      if (follow && (!best || score > best.score)) best = { i, score };
+      if (follow) heads.push({ i, score });
     }
+    const best = heads.reduce((m, x) => (!m || x.score > m.score ? x : m), null);
+    // Several transaction tables in one file (one per account or currency, e.g. Revolut's consolidated statement): each is read
+    // with its own header row, and the rows are merged.
+    const tables = best ? heads.filter((x) => x.score >= best.score * 0.5) : [];
+    if (tables.length > 1) {
+      const parts = [];
+      tables.forEach((t, k) => {
+        try { parts.push(readTable(rows.slice(t.i, k + 1 < tables.length ? tables[k + 1].i : rows.length), sep, 0, k === 0 ? rows.slice(0, t.i) : [])); }
+        catch { /* a table without the columns we need (an interest or fee summary) */ }
+      });
+      if (parts.length) {
+        const main = parts.reduce((m, p) => (p.tx.length > m.tx.length ? p : m));
+        return { format: 'csv', sep, tx: parts.flatMap((p) => p.tx), unreadable: parts.reduce((n, p) => n + p.unreadable, 0), headerLines: parts[0].headerLines,
+          droppedColumns: parts.flatMap((p) => p.droppedColumns).filter((c, i, a) => a.findIndex((x) => x.name === c.name) === i),
+          names: [...new Set(parts.flatMap((p) => p.names))], columns: main.columns };
+      }
+    }
+    return readTable(rows, sep, best ? best.i : null, best ? rows.slice(0, best.i) : null);
+  }
+  /** One transaction table: rows, with the header row at index hi (null: no header row, the columns are guessed from the values). */
+  function readTable(rows, sep, hi, preRows) {
     let header, names, roles, start, pre;
-    if (best) {
-      start = best.i + 1; header = rows[best.i]; pre = rows.slice(0, best.i);
+    if (hi != null) {
+      start = hi + 1; header = rows[hi]; pre = preRows;
       names = header;
       roles = header.map(roleOf);
     } else {

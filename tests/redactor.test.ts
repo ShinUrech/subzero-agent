@@ -178,3 +178,19 @@ describe('redactor: Swiss export layouts', () => {
     gone(R.redact({ text: mt }).text, '00762011623852957');
   });
 });
+
+describe('redactor: shops inside the transaction rows are not taken for the holder', () => {
+  it('amounts with the currency after them start the table, so a shop above a street-like shop is not a name; "Change en DKK" is not two people', () => {
+    const rows = ['"21 juil. 2026",7-Eleven,Commerçant,"-2,70 CHF","99,47 CHF"', '"21 juil. 2026","Fr Csm Yuen Kee Dumpli",Commerçant,"-11,66 CHF","87,81 CHF"',
+      '"21 juil. 2026","372 Mynews Kl Sentral",Commerçant,"-1,59 CHF","86,22 CHF"', '"21 juil. 2026","Coco Pocha",Commerçant,"-32,92 CHF","53,30 CHF"',
+      '"22 juil. 2026","Change en DKK",Changes,"1 603,10 DKK","197,22 CHF"'];
+    const r = R.redact({ text: 'Date,Description,Catégorie,"Argent entrant/sortant",Solde\n' + rows.join('\n'), kind: 'csv' });
+    expect(r.found).toEqual([]);
+    expect(r.text).toContain('Fr Csm Yuen Kee Dumpli'); expect(r.text).toContain('372 Mynews Kl Sentral'); expect(r.text).toContain('Change en DKK');
+  });
+  it('a holder who only appears as the sender of top-ups is removed by the typed name', () => {
+    const t = 'Date,Description,Catégorie,"Argent entrant/sortant"\n"19 janv. 2026","Paiement envoyé par LAURA ANNA MEIER",Rechargez,"40,00 CHF"\n"20 janv. 2026","Disney+",Commerçant,"-16,90 CHF"';
+    const r = R.redact({ text: t, kind: 'csv', names: ['Laura Anna Meier'] });
+    expect(r.text).not.toMatch(/LAURA|MEIER/); expect(r.text).toContain('Disney+');
+  });
+});

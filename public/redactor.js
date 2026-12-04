@@ -96,13 +96,15 @@
     let sum = 0; for (let i = 0; i < 12; i++) sum += Number(d[i]) * (i % 2 ? 3 : 1);
     return (10 - (sum % 10)) % 10 === Number(d[12]);
   }
-  const isAmount = (v) => /^[-+(]?\s*(?:[A-Z]{3}\s*)?[$€£]?\s*-?\d{1,3}(?:[ ',.]\d{3})*[.,]\d{2}\s*[)-]?$/.test(v.trim());
+  // "-15.90", "CHF 1'234.50", "(12.00)", and with the currency after it: "-1,59 CHF", "1 603,10 DKK" (Revolut, Wise)
+  const isAmount = (v) => /^[-+(]?\s*(?:[A-Z]{3}\s*)?[$€£]?\s*-?\d{1,3}(?:[ '’,.  ]\d{3})*[.,]\d{2}\s*[)-]?(?:\s*(?:[A-Z]{3}|[$€£]))?$/.test(v.trim());
   const DATE_RE = /\b(?:(\d{1,2})[./-](\d{1,2})[./-](\d{4})|(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\.?\s+([A-Za-zà-û]{3,10})\.?\s+(\d{4})|([A-Za-z]{3,10})\.?\s+(\d{1,2}),?\s+(\d{4}))\b/g;
   const isDate = (v) => { DATE_RE.lastIndex = 0; const m = DATE_RE.exec(v.trim()); return !!m && m[0].length >= v.trim().length - 2; };
   /** A value that can stand after an account/customer/card/tax label: some digits, not a date, short. */
   const numberish = (v) => { const t = v.trim(); return t.length >= 3 && t.length <= 40 && (digits(t).length >= 4 || /[X*•]{3,}/i.test(t)) && !isDate(t); };
   const BUSINESS = /\b(pymt|payment|plan|county|cnty|city|dept|department|insurance|utilities|tax|treas|treasury|bank|banque|banca|sparkasse|post(?:finance)?|n\.a\.|ag|gmbh|sa|ltd|inc|llc|plc|corp|co\.|company|statement|account|konto|compte|summary|page|seite|balance|saldo|solde|total|period|branch|customer service|service|support|online|www|http|p\.?o\.? box|postfach|division|retail|private|personal|checking|savings|current|premier|rewards|deposit|interest|member fdic|fdic|important|information|details|date|datum)\b/i;
-  const JOINT = /\s+(?:and|&|\+|und|et|e|y|en)\s+/gi;
+  // Not "en": it is "and" in Dutch but "in" in French, and "Change en DKK" (a currency exchange) is not two people.
+  const JOINT = /\s+(?:and|&|\+|und|et|e|y)\s+/gi;
   const LEGAL_FORM =/\b(?:ag|sa|gmbh|sarl|sàrl|ltd|inc|llc|plc|corp|kg|sagl|spa|s\.a\.|co\.)(?![A-Za-z])/gi;
   /** "PEGGY M SUGGS", "Laura Meier", "Herr Hans Muster": looks like a person's name (no digits, 2-5 words, no business words). */
   function nameLike(v) {

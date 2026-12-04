@@ -235,3 +235,21 @@ describe('anonymizer: PDF statements (text lines with positions, as pdf.js gives
     expect(r.removed.holderNameFound).toBe(true);
   });
 });
+
+// Revolut's consolidated statement (layout of a real fr-CH export, own values): ~300 summary lines first, then one transaction table
+// per currency account, amounts with the currency after them in one signed "Argent entrant/sortant" column.
+describe('anonymizer: several tables after a long summary (Revolut consolidated statement)', () => {
+  const pad = ',,,,,,,,,,,,,,';
+  const summary = Array.from({ length: 120 }, (_, i) => `"Solde moyen T${i}","9,95 CHF","Solde d'ouverture","2,61 CHF"${pad}`).join('\n');
+  const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin'];
+  const chf = months.flatMap((m, i) => [`"3 ${m} 2026",Netflix,Commerçant,"-18,90 CHF","${(500 - i * 20).toFixed(2).replace('.', ',')} CHF","0,00 CHF"${pad}`, `"9 ${m} 2026","Change en DKK",Changes,"-50,00 CHF","400,00 CHF","0,00 CHF"${pad}`]).join('\n');
+  const dkk = months.map((m) => `"12 ${m} 2026",Spotify,Commerçant,"-99,00 DKK","-12,95 CHF","1 603,10 DKK","197,22 CHF"${pad}`).join('\n');
+  const csv = [`"Comptes courants Récapitulatifs"${pad}`, summary, `---------${pad}`, `"Relevé des transactions"${pad}`,
+    `Date,Description,Catégorie,"Argent entrant/sortant",Solde,"Impôt retenu"${pad}`, chf, `---------${pad}`, `"Relevé des transactions"${pad}`,
+    `Date,Description,Catégorie,"Argent entrant/sortant","Argent entrant/sortant",Solde,Solde${pad}`, dkk].join('\n');
+  it('finds the tables below the summary and reads all of them', () => {
+    const r = A.anonymise([{ name: 'revolut.csv', text: csv }]);
+    expect(r.transactions).toBe(18);
+    expect(A.findSubscriptions(r, pages).map((s) => s.name)).toEqual(expect.arrayContaining(['Netflix', 'Spotify']));
+  });
+});
