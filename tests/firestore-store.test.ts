@@ -1,0 +1,56 @@
+import type { Firestore } from 'firebase-admin/firestore';
+import { describe, expect, it } from 'vitest';
+import { FirestoreStore } from '../src/experiment/firestore-store.js';
+import { USER_EVENTS_MAX } from '../src/experiment/store.js';
+
+/** A tiny in-memory stand-in for the Admin SDK calls the store uses: collection/doc get, set (merge), add, where().limit().get(), runTransaction. */
+function fakeDb() {
+  const data = new Map<string, Record<string, any>>();   // 'users/u1' -> doc
+  let auto = 0;
+  const key = (c: string, id: string) => `${c}/${id}`;
+  const snap = (k: string) => ({ exists: data.has(k), data: () => data.get(k) });
+  const write = (k: string, v: Record<string, any>, o?: { merge?: boolean }) => data.set(k, o?.merge ? { ...(data.get(k) ?? {}), ...v } : { ...v });
+  const doc = (c: string, id: string) => ({ _k: key(c, id), get: async () => snap(key(c, id)), set: async (v: any, o?: any) => write(key(c, id), v, o),
+    update: async (v: any) => { if (!data.has(key(c, id))) throw Object.assign(new Error('NOT_FOUND'), { code: 5 }); write(key(c, id), v, { merge: true }); } });
+  const db = {
+    collection: (c: string) => ({
+      doc: (id: string) => doc(c, id),
+      add: async (v: any) => { write(key(c, 'auto' + ++auto), v); },
+      get: async () => ({ docs: [...data].filter(([k]) => k.startsWith(c + '/')).map(([, v]) => ({ data: () => v })) }),
+      where: (f: string, op: string, val: unknown) => ({
+        limit: (n: number) => ({ get: async () => ({ docs: [...data].filter(([k, v]) => k.startsWith(c + '/') && op === '==' && v[f] === val).slice(0, n).map(([, v]) => ({ data: () => v })) }) }),
+        get: async () => ({ docs: [...data].filter(([k, v]) => k.startsWith(c + '/') && op === '==' && v[f] === val).map(([, v]) => ({ data: () => v })) }),
+      }),
+    }),
+    runTransaction: async (fn: (t: any) => Promise<any>) => fn({ get: async (r: any) => snap(r._k), set: (r: any, v: any, o?: any) => write(r._k, v, o) }),
+  };
+  return { db: db as unknown as Firestore, data };
+}
+
+describe('FirestoreStore (against a stand-in for Firestore)', () => {
+  it('creates a user once with an arm and a privacy variant, and both balance counters survive each other (merge)', async () => {
+    const { db, data } = fakeDb(), s = new FirestoreStore(db);
+    const a = await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
+    const again = await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 2 });
+    expect(again).toEqual(a);
+    expect(['review', 'summary']).toContain(a.variant);
+    const b = await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: true, now: 3 });
+    expect(b.variant).not.toBe(a.variant);                         // balanced: the smaller side first
+    const meta = data.get('meta/arms')!;
+    expect(meta.pv_review).toBe(1); expect(meta.pv_summary).toBe(1);
+    expect(Object.entries(meta).filter(([k]) => k.startsWith('p')  && !k.startsWith('pv_')).reduce((n, [, v]) => n + Number(v), 0)).toBe(2);   // the price-group counters kept counting
+  });
+
+  it('userEvents returns only that account\'s events, at most USER_EVENTS_MAX; setFinal and setAdFree merge into the user', async () => {
+    const { db, data } = fakeDb(), s = new FirestoreStore(db);
+    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
+    await s.addEvent({ uid: 'u1', arm: 'p390', type: 'm_signup', ts: 1, props: { skipped: true } });
+    await s.addEvent({ uid: 'u2', arm: 'p390', type: 'm_signup', ts: 2, props: {} });
+    expect((await s.userEvents('u1')).map((e) => e.type)).toEqual(['m_signup']);
+    for (let i = 0; i < USER_EVENTS_MAX + 5; i++) await s.addEvent({ uid: 'u1', arm: 'p390', type: 'x', ts: i, props: {} });
+    expect((await s.userEvents('u1')).length).toBe(USER_EVENTS_MAX);
+    await s.setFinal('u1', 99); await s.setAdFree('u1', true);
+    expect(data.get('users/u1')).toMatchObject({ uid: 'u1', email: 'a@x.org', finalAt: 99, adFree: true });
+    expect((await s.allEvents()).length).toBe(USER_EVENTS_MAX + 7);
+  });
+});

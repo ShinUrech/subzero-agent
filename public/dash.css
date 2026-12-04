@@ -1,0 +1,103 @@
+/* Dashboard: header (.top .logo .acct .badge), list (.panel .row .act), insights (.ins*), habits card (.hab). Step 1: tokens, type scale, 44px targets. Layout of the rows is step 4. */
+.top { display:flex; align-items:center; justify-content:space-between; height:72px; color:var(--ink); }
+.logo { display:inline-flex; align-items:center; gap:var(--s2); font:var(--fw-ui) var(--fs-l)/1 var(--font-text); letter-spacing:var(--tr-title); color:var(--night); }
+.logo b { color:inherit; font-weight:inherit; }
+.mark { display:grid; place-items:center; width:24px; height:24px; }
+.mark svg { width:24px; height:24px; fill:none; stroke:var(--night); stroke-width:2; stroke-linecap:round; }
+.pill { border:1px solid var(--line-strong); color:var(--ink2); border-radius:var(--r-s); padding:4px 12px; font-size:var(--fs-2xs); letter-spacing:.06em; text-transform:uppercase; }
+.total { color:var(--ink2); font-size:var(--fs-lead); margin:var(--s2) 0 var(--s6); }
+.total b { color:var(--ink); font:var(--fw-strong) var(--fs-lead) var(--font-text); letter-spacing:var(--tr-title); }
+/* the three cards (insights, list, habits): white, hairline, the 2px ice rule on top, sharp corners, no shadow */
+.panel, .ins, .hab { background:var(--ground); border:1px solid var(--line); border-top:2px solid var(--ice); border-radius:var(--r-m); box-shadow:none; }
+.panel { padding:var(--s1) var(--s5); }
+.row { display:grid; grid-template-columns:36px minmax(0,1fr) auto auto; gap:var(--s4); align-items:center; min-height:72px; padding:var(--s3) 0; border-top:1px solid var(--line); }
+.row:first-child { border-top:0; }
+/* a 36px square tile on the soft panel with the brand's initials in brand blue. No per-brand colour: the list reads as one system. */
+.logo-c { width:36px; height:36px; border-radius:var(--r-s); display:grid; place-items:center; font:var(--fw-strong) var(--fs-xs)/1 var(--font-text); letter-spacing:var(--tr-small); color:var(--brand); background:var(--soft); border:1px solid var(--line); }
+.name { font-weight:var(--fw-ui); font-size:var(--fs-m); line-height:1.3; min-width:0; color:var(--ink); }
+.name small { display:block; color:var(--ink3); font-weight:400; font-size:var(--fs-xs); letter-spacing:var(--tr-small); }
+.price { font:var(--fw-ui) var(--fs-m)/1.3 var(--font-text); letter-spacing:var(--tr-title); text-align:right; min-width:88px; color:var(--ink); font-variant-numeric:tabular-nums; }
+.price small { display:block; font:400 var(--fs-xs) var(--font-text); color:var(--ink3); letter-spacing:var(--tr-small); }
+/* Cancel is a brand text button, not a solid one: the list is the product, the button is not the loudest thing on it (white-on-brand stays for the primary of a dialog) */
+.act { display:inline-flex; align-items:center; justify-content:center; min-height:var(--tap); border:0; border-radius:var(--r-s); background:none; color:var(--brand); font-weight:var(--fw-ui); padding:0 var(--s3); min-width:var(--tap); }
+@media (hover:hover) { .act:hover { background:var(--tint); } }
+.slot { min-width:96px; text-align:right; }
+.row.cancelled .name, .row.cancelled .price, .row.cancelled .logo-c { color:var(--ink3); text-decoration:line-through; }   /* --ink3 on white 5.1:1; no opacity, so the contrast holds */
+.row.cancelled .logo-c { text-decoration:none; }
+.tag { color:var(--ok); font-weight:var(--fw-ui); font-size:var(--fs-s); }
+.foot { color:var(--ink2); font-size:var(--fs-s); margin:var(--s6) 0 0; }
+.addrow { border-top:1px solid var(--line); padding:var(--s4) 0 var(--s3); display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); }
+.addrow .add { display:inline-flex; align-items:center; justify-content:center; min-height:var(--tap); border:1px solid var(--line-strong); border-radius:var(--r-s); padding:0 var(--s5); font-weight:var(--fw-ui); background:var(--ground); color:var(--ink); }
+@media (hover:hover) { .addrow .add:hover { background:var(--ghost-hover); border-color:var(--brand); } }
+.none { text-align:center; color:var(--ink3); margin:26px 0 8px; }
+.rm { color:var(--brand); padding:14px 8px; margin:-14px -8px; }   /* 44px hit area; negative margin keeps the row as it was */
+/* phone: one line per row (logo, name + last charge, price, trailing 44px text "Cancel"), about 72px each */
+@media (max-width:560px) {
+  .panel { padding:var(--s1) var(--s3); }
+  .row { gap:var(--s2); padding:var(--s2) 0; }
+  .name { font-size:var(--fs-s); line-height:1.3; min-width:0; }
+  .name small { line-height:1.3; }
+  .price { font-size:var(--fs-s); min-width:0; white-space:nowrap; }
+  .slot { min-width:3.75rem; display:flex; justify-content:flex-end; }   /* same width for "Cancel" and "Done" so the prices line up */
+  .act { padding:0 var(--s1); }
+  .addrow { padding:var(--s3) 0 var(--s2); flex-direction:column; align-items:stretch; }
+}
+.acct { margin-left:auto; margin-right:14px; display:flex; align-items:center; }
+/* the account chip: the initial of the e-mail on a 44px disc; it opens the account sheet (e-mail, badge, Final feedback, Log out) */
+.acct-chip { width:var(--tap); height:var(--tap); padding:0; border:1px solid var(--line-strong); border-radius:var(--r-s); background:var(--soft); color:var(--brand); font:inherit; font-size:var(--fs-m); font-weight:var(--fw-strong); line-height:1; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; }
+@media (hover:hover) { .acct-chip:hover { background:var(--ghost-hover); border-color:var(--brand); } }
+.acct-id { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s2) var(--s3); margin:0 0 var(--s2); }
+.acct-id .acct-mail { margin:0; min-width:0; overflow-wrap:anywhere; color:var(--ink); }
+.badge { background:var(--tint); border:1px solid var(--line-strong); color:var(--brand); border-radius:var(--r-s); padding:2px 10px; font-size:var(--fs-2xs); letter-spacing:.05em; text-transform:uppercase; }   /* --brand on --tint 5.4:1 */
+@media (max-width:560px) {
+  .pill { display:none; }
+  .top { height:auto; min-height:64px; padding:var(--s2) 0; gap:var(--s3); }
+  .acct { margin-right:0; min-width:0; }
+}
+/* insights above the list. Chart series ramp, read by insights.js with getComputedStyle: brand blue, sky, ink, slate, green and tints/shades of those.
+   Each is >= 3:1 on white (computed): #0a64a8 6.2, #2f9bd8 3.1, #071a33 17.4, #6b7f99 4.1, #137a40 5.4, #3f9d6a 3.4, #4a5f7c 6.5, #0b4f2a 9.7, other #8396ad 3.0. */
+.ins { --ser-1:#0a64a8; --ser-2:#2f9bd8; --ser-3:#071a33; --ser-4:#6b7f99; --ser-5:#137a40; --ser-6:#3f9d6a; --ser-7:#4a5f7c; --ser-8:#0b4f2a; --ser-other:#8396ad; }
+.ins { padding:var(--s5) var(--s5) var(--s4); margin:0 0 var(--s5); }
+.ins-tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:var(--s3); }
+.ins-tile { background:var(--soft); border:1px solid var(--line); border-radius:var(--r-m); padding:var(--s3) var(--s3) var(--s3); min-width:0; }
+.ins-tile small { display:block; color:var(--ink2); font-size:var(--fs-xs); }
+.ins-tile b { display:block; font:var(--fw-ui) var(--fs-lead) var(--font-display); letter-spacing:var(--tr-title); color:var(--ink); margin:2px 0; overflow-wrap:anywhere; line-height:1.2; }
+.ins-tile span { display:block; color:var(--ink2); font-size:var(--fs-xs); line-height:1.3; }
+.ins-fig { margin:var(--s5) 0 0; position:relative; }
+.ins-cap { display:flex; align-items:center; justify-content:space-between; gap:var(--s2) var(--s3); flex-wrap:wrap; color:var(--ink); }
+.ins-cap > b, .ins-up > b { font-weight:var(--fw-ui); font-size:var(--fs-m); letter-spacing:var(--tr-title); }
+.ins-range { display:flex; gap:var(--s1); }
+.ins-range .opt { flex:none; min-width:var(--tap); padding:0 var(--s4); font-size:var(--fs-xs); border-radius:var(--r-s); border-color:var(--line-strong); background:var(--ground); }
+.ins-range .opt.on { background:var(--tint); border-color:var(--brand); color:var(--brand); font-weight:var(--fw-ui); }   /* --brand on --tint 5.4:1 */
+.ins-plot { position:relative; margin-top:6px; }
+.ins-svg { display:block; width:100%; height:auto; overflow:visible; }
+.ins-tip { position:absolute; top:0; z-index:5; background:var(--ground); color:var(--ink); border-radius:var(--r-m); padding:var(--s3); font-size:var(--fs-xs); min-width:170px; pointer-events:none; box-shadow:var(--shadow-pop); }
+.ins-tip .ins-tv { font:var(--fw-ui) var(--fs-lead) var(--font-display); letter-spacing:var(--tr-title); margin:1px 0 6px; }
+.ins-tr { display:flex; align-items:center; gap:8px; padding:1px 0; color:var(--ink2); }
+.ins-tr span { flex:1; }
+.ins-tr b { color:var(--ink); font-weight:var(--fw-strong); }
+.ins-tr i, .ins-legend i { width:14px; height:4px; border-radius:var(--r-s); flex:none; display:inline-block; }
+.ins-legend { list-style:none; display:flex; flex-wrap:wrap; gap:6px 16px; padding:0; margin:6px 0 0; font-size:var(--fs-xs); color:var(--ink); }
+.ins-legend li { display:flex; align-items:center; gap:6px; }
+.ins-legend small { color:var(--ink2); }
+.ins-note { color:var(--ink2); font-size:var(--fs-xs); margin:10px 0 0; }
+.ins-table { margin:10px 0 0; }
+.ins-table summary { color:var(--brand); }
+.ins-scroll { overflow-x:auto; }
+.ins-table table { border-collapse:collapse; font-size:var(--fs-xs); width:100%; }
+.ins-table th, .ins-table td { padding:6px 8px; border-top:1px solid var(--line); text-align:left; white-space:nowrap; color:var(--ink); }
+.ins-table th { color:var(--ink2); font-weight:var(--fw-strong); }
+.ins-table .num { text-align:right; font-variant-numeric:tabular-nums; }
+.ins-table .tot td { font-weight:var(--fw-strong); }
+.ins-up { margin-top:var(--s5); border-top:1px solid var(--line); padding-top:var(--s4); color:var(--ink); }
+.ins-up ul { list-style:none; padding:0; margin:8px 0 0; }
+.ins-up li { display:grid; grid-template-columns:64px 1fr auto; gap:10px; padding:7px 0; border-top:1px solid var(--line); font-size:var(--fs-s); }
+.ins-up li:first-child { border-top:0; }
+.ins-d { color:var(--ink2); }
+.ins-a { font-weight:var(--fw-ui); font-variant-numeric:tabular-nums; }
+@media (max-width:560px) { .ins { padding:var(--s4) var(--s4) var(--s3); margin-bottom:var(--s4); } .ins-tiles { grid-template-columns:repeat(2,1fr); } }
+/* four short questions about people's subscriptions (course research) */
+.hab { padding:var(--s4) var(--s5); margin:var(--s5) 0 0; display:flex; gap:var(--s3) var(--s5); align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.hab[hidden] { display:none; }
+.hab p { margin:4px 0 0; color:var(--ink2); font-size:var(--fs-s); }
+.hab .btns { margin-top:0; }

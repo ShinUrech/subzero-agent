@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SZSheet harness</title>
+<!-- Same order as index.html will have: tokens, base, sheet, sheet-motion. The test server serves public/ at / and this file at /__harness. -->
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/sheet.css">
+<link rel="stylesheet" href="/sheet-motion.css">
+</head>
+<body>
+<main class="wrap">
+  <h1>Harness</h1>
+  <p><button id="opener" type="button">Open the sheet</button> <a id="other" href="#other">another control</a></p>
+  <div id="marker" style="height:8px;background:#fff"></div>
+  <!-- long page: it has a scrollbar, so the scroll lock must not shift it -->
+  <div style="height:2600px"></div>
+</main>
+<!-- the DOM contract of index.html and preview.html -->
+<div class="veil" id="veil" hidden><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
+<script src="/sheet.js"></script>
+</body>
+</html>

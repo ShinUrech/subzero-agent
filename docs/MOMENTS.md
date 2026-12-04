@@ -1,0 +1,140 @@
+# Feedback moments: the contract
+
+Test users test the full product and answer the pilot questions at the right moments. Every question is optional, every moment has a Skip, and a moment that was answered or skipped is remembered per account and never comes back. Wording, options and ids come from `public/study-questions.json` (reuse the ids; the likert scale is `likert` there). All answers go to Firebase through the normal event system (`POST /api/event`). No Google Sheet. Nothing from a bank statement is sent by the moments themselves (the statement goes to our server only through the upload, see "Upload paths" below): only choices, numbers, subscription names, prices and cycles.
+
+Dropped on purpose (do not ask): `subs_count`, `subs_spend`, `unwanted_charge`, `cancel_time` (the habits card covers it), `l_accurate`, `email` (the account has one; `followup_ok` is the permission to contact).
+
+## The pieces
+| What | Where | Who may edit |
+|---|---|---|
+| Client kit `SZMoments` (renderer, queue, remembering) | `public/moments.js`, `public/moments.css` | foundation / integration only |
+| One file per moment | `public/moments/<id>.js` and `<id>.css` | that moment's owner |
+| Hooks (calls to `SZMoments.run/mount`, host elements) | `public/app.js`, `public/privacy.js`, `public/index.html`, `public/preview.html` | foundation / integration only |
+| Preview mock of the session and events | `public/preview.js` | foundation / integration only |
+| Event allow-list, `cleanProps`, session fields | `src/experiment/handlers.ts`, `moments.ts` | foundation / integration only |
+| Final survey date logic | `src/experiment/final-survey.ts` | final owner (pure functions, tested in `tests/moments.test.ts`) |
+| Dashboard summaries | `momentsSummary` in `src/experiment/handlers.ts` (returned as `moments` by `GET /api/results`), `public/results.js`, `public/results.html` | dashboard owner |
+| Test helper | `tests/helpers/moments.ts` | foundation / integration only |
+
+A moment owner adds tests in new files `tests/moment-<id>-ui.test.ts` (browser) or `-server.test.ts` (they are picked up automatically). Keep CSP in mind: no inline scripts. Vanilla JS/CSS only.
+
+## Using the kit (`SZMoments`)
+A moment file registers itself. The generic path needs only the question ids:
+```js
+// public/moments/cancel.js
+SZMoments.register('cancel', {
+  event: 'm_cancel',                              // the event type that is sent (must be in the allow-list)
+  title: 'About cancelling', intro: 'Four quick questions.',
+  questions: ['l_cancel_important', 'l_agent_trust', 'cancel_pref', 'cancel_worry'],   // ids from study-questions.json
+  extra: (ctx) => ({ service: ctx.service, via: ctx.via, outcome: ctx.outcome }),      // more props, from what the hook passes
+  // optional: send / skip / thanks / note (texts), wide, recordSkip: false, remember: false
+});
+```
+- The hook in the app calls `SZMoments.run('cancel', ctx)` (a dialog) or `SZMoments.mount('privacy', host, ctx)` (an inline strip in an element). Both return a Promise that **always settles** with `{ status, props? }`: `answered`, `skipped`, `done` (asked before), `unavailable` (nothing registered, no questions, questions failed to load, the moment threw) or `dismissed` (inline only: the host left the page without an answer; nothing recorded). A stub with `questions: []` answers `unavailable`.
+- Dialogs are queued: one at a time, in the order they were requested. A click outside does not close one, Escape is a Skip.
+- Question types rendered: `likert` (1..5, value is a number), `nps` (0..10), `single` (value is the option id), `multi` (option ids joined by `", "`; `max` is honoured; an option `none`/`nothing` is exclusive), `number` (`min`/`max`, `unit`), `text` (`max` characters), `check` (`true` or absent). Unanswered questions are absent from the props. Sending with nothing answered is a skip.
+- Skip sends `{ skipped: true, ...extra }` and remembers the moment, unless the def says `recordSkip: false` (the final feedback).
+- Custom moments (`run(ctx, host)` instead of `questions`) return `{ status, props }` themselves and must send their own events with `SZMoments.send(type, props)`; use `SZMoments.dialog(node, { wide, onEsc })` to show a dialog (it locks the app dialog and returns a `close()`), `SZMoments.ask(id, def, ctx, host)` to reuse the generic form, `SZMoments.field(q, answers, likert, onBad)` for single widgets, `SZMoments.h` to build DOM, `SZMoments.api(path, method, body)` for the app's API client. The app remembers `answered` and (unless `recordSkip: false`) `skipped` results of a custom run too.
+- `ctx` given to a moment is what the hook passes plus `id`, `me` (`{ email, arm, priceChf, adFree, variant, ... }`), `variant` (`'review' | 'summary'`) and `session` (the last session answer). `ctx.force` asks again even if done. `ctx.forced` (used by the final gate) removes Skip and Escape and adds a Log out button that calls `ctx.logout()`.
+- Moments that draw into the page itself (a card, a link) subscribe with `SZMoments.onRender(ctx => ...)`; the app calls it after every render with `{ stage, subs, me, currency, money, monthly }` (`stage` is `'list'` while the results list is shown).
+- `SZMoments.isDone(id)`, `markDone(id)`, `variant()`, `finalRequired()`, `ready(id)` exist for the rare case they are needed.
+
+### Remembering
+Server side first. `POST /api/session` returns `done: [moment ids]`, derived from the account's own events (an event of one of the types in `MOMENT_EVENTS`, see below; a skip counts), so it survives devices and browsers. The kit also keeps a local mirror in `localStorage` under `sz-<moment>-<email>` (`1`), which covers a send that failed and is how it worked before the merge for `guess` and `habits`. A moment that was only dismissed is not remembered. The final feedback is done only when answered (`finalAt` set, or an `m_final` event without `skipped`).
+
+| Moment id | Done when the account has an event of type |
+|---|---|
+| `signup` | `m_signup` |
+| `guess` | `guess` |
+| `privacy` | `m_privacy` |
+| `results` | `m_results` |
+| `habits` (the card inside the results moment) | `habits` |
+| `cancel` | `m_cancel` |
+| `price` | `m_price` or the older `survey` |
+| `final` | `m_final` without `skipped: true`, or `finalAt` on the user |
+
+The same table lives in `src/experiment/moments.ts` (`MOMENT_EVENTS`) and in `public/moments.js` (`DONE_EVENT`); `tests/moments.test.ts` fails if they differ. Changing which events finish a moment means changing both (integration step).
+
+## What the server accepts (`cleanProps`, `POST /api/event`)
+An event is `{ type, props }`; the request body is at most 4000 characters. The type must be in the allow-list. Props: at most **12**, keys match `^[a-z_]{1,32}$` (letters and underscores only, so no digits in key names), values are string, finite number, boolean or null (nothing nested; a nested value or a bad key rejects the whole event with 400).
+- Strings are clipped to **80** characters, except **280** for the free-text keys `comment`, `open_one_thing`, `open_worry`, `missed`, and **200** for the option lists `banks`, `tracking`, `ad_format`, `premium_features`, `cancel_worry` (option ids joined by `", "`).
+- Free text (`comment`, `open_one_thing`, `open_worry`, `missed`): anything that looks like an e-mail address, an IBAN or a number of 7 or more digits is replaced by `[removed]` before it is stored (a safety net; the text boxes also ask people not to write personal data).
+- Numbers: keys ending `_count` only as whole numbers 0 to 200 (checked first, so `price_wrong_count` is a count); keys ending `_chf` or starting `price_` are kept only from 0 to 1000; keys starting `l_` only as whole numbers 1 to 5; `nps` only as a whole number 0 to 10. A value outside the rule is **dropped** (the event is still stored without it), not clamped. Other numbers pass as they are.
+- The server stores `{ uid, arm, type, ts, props }`: the uid and the price group come from the login token, never from the props. `arm` is the price group (`p290|p390|p590`); the privacy screen is `variant` on the user (`review|summary`), returned by the session and sent by the privacy and final moments as a prop where documented.
+- New event types: `m_signup`, `m_privacy`, `m_results`, `sub_verdict`, `m_cancel`, `m_price`, `m_final`. Old ones stay: `guess`, `guess_result`, `habits`, `survey`, `privacy_review`, ...
+- `m_final` (without `skipped: true`) also calls `store.setFinal(uid, now)` once for the signed-in account (not again if `finalAt` is already set).
+
+## The session answer (`POST /api/session`)
+`{ email, arm, priceChf, adFree, variant, done, finalAt, finalRequired, finalForceFrom }`
+- `variant`: `'review'` or `'summary'`, assigned once per account at sign-up (balanced, independent of the price group). Accounts from before it existed get a stable one from their id (not stored).
+- `done`: moment ids, see above. `finalAt`: ms since 1970 or `null`.
+- `finalRequired`: the final feedback is mandatory now: the env var `FINAL_SURVEY_FORCE_FROM` is a valid date that has passed, and the account has not answered. Date-only means the start of that day in Europe/Zurich; a date-time without offset is Zurich time too; with `Z` or `+hh:mm` it is exact; unset, empty or invalid means never. `finalForceFrom`: the instant in ms, or `null`. (`src/experiment/final-survey.ts`: `parseForceFrom`, `isFinalRequired`, default export `finalSurveyConfig(env)`.)
+
+## Hooks and moments
+
+### 1. `signup`
+- Hook: `startSession()` in `app.js`, right after the account exists (every login; instant when done): `SZMoments.run('signup')`. Dialog (`#modal`). Queued first, before the final gate.
+- Questions: `occupation`, `age`, `country`, `banks`, `tracking`.
+- Event `m_signup`: `{ occupation?: option id, age?: option id, country?: option id, banks?: "id, id", tracking?: "id, id" }` or `{ skipped: true }`.
+- Remembered: any `m_signup` event. Owned: `public/moments/signup.js`, `signup.css`, `tests/moment-signup-ui.test.ts`.
+
+### 2. `guess` (implemented, moved from app.js)
+- Hook: `askGuess(next)` in `app.js` before the file chooser opens (click or Enter on the drop zone), before dropped files are taken, before the sample statement, and before "Read my statement" (no-op when done): `SZMoments.run('guess')`. Dialog.
+- Question text unchanged: how many subscriptions do you think you pay for, and per month in total.
+- Event `guess`: `{ guess_count?: 0..200, guess_chf?: 0..1000 }` or `{ skipped: true }`. After the statement is read, if a guess was given, `app.js` sends `guess_result`: `{ found_count, found_chf }` (unchanged; the dashboard compares both).
+- Remembered: any `guess` event. Owned: `public/moments/guess.js`, `guess.css`, `tests/moment-guess-ui.test.ts`. The primary button now says "Continue" (the results do not follow at once).
+
+### Upload paths: `anon_mode` (`raw` | `clean`)
+- By default a statement is sent as it is (`raw`): the file (a PDF as rows of text) goes to `POST /api/audit` and the server cuts it down (`src/audit.ts`: only date, scrubbed description and amount of repeating payments reach the AI model). Only if the user ticks "Remove my personal details on my device first" (beta, unticked by default) does the page run the on-device anonymizer and show the review screen (`clean`).
+- The page sends the way as the request header `x-anon-mode: raw|clean` on `/api/audit`; the server records it as `anon_mode` on the `statement_read` event (anything else is not recorded). Events of the clean path carry `anon_mode: 'clean'`: `privacy_review`, `m_privacy`. `m_results` carries the way of the read it is about (`anon_mode: 'raw'|'clean'`, answered only). A `statement_read` or `m_results` without `anon_mode` is from before the choice existed, when every statement was cleaned: the summaries count it as `clean`.
+- The `privacy` moment (3 below) exists ONLY on the clean path: there is no review screen on the raw path, so no privacy question is asked there and no replacement question exists.
+
+### 3. `privacy`
+- Hook: `SZPrivacy.panel(result, { variant, feedback(host) })` in `privacy.js` creates `<div id="pv-feedback" class="pv-feedback mm-host" data-moment="privacy">` at the end of the review screen; `app.js` (`reviewPrivacy`) passes `feedback: (host) => SZMoments.mount('privacy', host, { variant, sample })`. The strip is part of the screen, not an extra step. `variant` is the account's privacy screen (`me.variant`, default `review`); the A/B screens stay as they were: `review` = summary + tick list + exact rows, `summary` = summary only.
+- Questions: `l_priv_understand`, `l_priv_trust`, `l_priv_see` (likert 1..5).
+- Event `m_privacy`: `{ l_priv_understand?: 1..5, l_priv_trust?: 1..5, l_priv_see?: 1..5, variant: 'review'|'summary', anon_mode: 'clean' }` or `{ skipped: true, variant, anon_mode: 'clean' }` (use `extra: (ctx) => ({ variant: ctx.variant, anon_mode: 'clean' })`). The existing `privacy_review` event (rows read, rows sent, unticked, opened rows, `sample`, `stopped`) now carries `variant` too, so its rows can be split by screen without a join; it is in the `/api/event` allow-list (it was missing before the merge, so those events were silently refused).
+- Remembered: any `m_privacy` event. Leaving the screen without answering records nothing (`dismissed`), so the strip appears again on the next review. Owned: `public/moments/privacy.js`, `privacy.css`, `tests/moment-privacy-ui.test.ts`.
+
+### 4. `results` (and the habits card)
+- Hook: end of `readStatement()` in `app.js`, right after the AI results are rendered (and the `guess_result` is sent): `SZMoments.run('results', { subs, stage, me, currency, money, monthly, found, host, refresh })`. `subs` is the live array of the account's subscriptions (`{ name, amount, cycle, lastCharge, cancelled, manual, ... }`), `found` the ones this read returned, `host` the element `#m-results` (a hidden `<section class="mm-host">` under the list, for an inline UI; a dialog works too), `refresh()` re-renders the list. Per-moment queue: results first, then (if the offer in the ad was passed by) price.
+- Content: for each found subscription mark right / wrong / wrong price, name missed ones (pilot task 2), then `l_keep_list` (likert). The existing habits card stays and keeps its own flag.
+- Event `m_results`: `{ found_count: 0..200, right_count, wrong_count, price_wrong_count, missed_count (all whole 0..200), missed?: "Name, Name" (at most 280 characters), l_keep_list?: 1..5, anon_mode?: 'raw'|'clean' }` or `{ skipped: true }`.
+- Event `sub_verdict` (one per found subscription the user marked): `{ service: name (80), verdict: 'right'|'wrong'|'wrong_price', amount_chf?: 0..1000 }`.
+- Habits (done, moved to `results.js`, behaviour unchanged): the card in `#habits` is drawn by `SZMoments.onRender`; event `habits`: `{ unused_count, unused_chf, surprise?: never|month|quarter|year|older, surprise_chf?, cancel_time?: never|lt5m|lt30m|lt2h|gt2h|days }` or `{ skipped: true }`. "Not now" hides the card for the page session only.
+- Remembered: `results` by `m_results`, `habits` by `habits`. Owned: `public/moments/results.js`, `results.css`, `tests/moment-results-ui.test.ts`.
+
+### 5. `cancel`
+- Hook: `afterCancel(sub, via, outcome)` in `app.js`, when the cancel step ends: checklist "I cancelled it" (`checklist`, `cancelled`) or "Not yet" (`checklist`, `not_cancelled`); agent finished and "Done" (`agent`, `cancelled`); agent stopped or declined, "OK" / "Close" (`agent`, `not_cancelled`): `SZMoments.run('cancel', { service, via, outcome })`. Dialog. Nothing is cancelled by Subzero: the text must never say it was.
+- Questions: `l_cancel_important`, `l_agent_trust`, `cancel_pref`, `cancel_worry` (multi, max 2).
+- Event `m_cancel`: `{ l_cancel_important?, l_agent_trust?: 1..5, cancel_pref?: auto|confirm|guide|self, cancel_worry?: "wrong, stuck" (wrong|password|stuck|offer|nothing), service: name (80), via: 'checklist'|'agent', outcome: 'cancelled'|'not_cancelled' }` or `{ skipped: true, service, via, outcome }`.
+- Remembered: any `m_cancel` event. Owned: `public/moments/cancel.js`, `cancel.css`, `tests/moment-cancel-ui.test.ts`.
+
+### 6. `price`
+- Hook: after the offer is decided, `SZMoments.run('price', { decision, paid })` in `app.js`: `decision: 'paid'` (back from a paid test checkout, `paid: true`), `'checkout_cancelled'` (left the checkout, `paid: false`), `'ad_continue'` (saw the offer in an ad and went on without it, `paid: false`; run after the results moment). Dialog.
+- Questions, in this order: `plan_choice`, `ads_ok`, `ad_format`, `premium_features`, and **last** `price_bargain`, `price_too_much` (never before the decision, to avoid anchoring; nothing about price may show earlier in this moment). The `plan_choice` option `premium_290` must show the account's own price (`ctx.me.priceChf`, not always 2.90) in its label, with the option id unchanged.
+- Event `m_price`: `{ plan_choice?: free_ads|premium_290|one_time|none, ads_ok?: 0|1|2|3p|never_ads (string), ad_format?: "video, banner" , premium_features?: "agent, no_ads" (max 3), price_bargain?: 0..1000, price_too_much?: 0..1000, decision: 'paid'|'checkout_cancelled'|'ad_continue', paid: boolean }` or `{ skipped: true, decision, paid }`. Value and checks: `price_bargain` should not exceed `price_too_much`.
+- Implemented in `public/moments/price.js`. The old `survey` event (`bargain_chf`, `too_expensive_chf`) is gone from the page; accounts that answered it before the merge still count as done (`survey` is in the table above) and the dashboard no longer reads it for the price table.
+- Asked once per account: whichever decision comes first wins. In practice most accounts pass the offer in the ad of their first statement, so the usual `decision` is `ad_continue`, asked right after the results moment; `paid` and `checkout_cancelled` are asked only for accounts that have not answered yet.
+- Remembered: `m_price` or `survey`. Owned: `public/moments/price.js`, `price.css`, `tests/moment-price-ui.test.ts`, `tests/moment-price-server.test.ts`.
+
+### 7. `final`
+- Hooks in `app.js`: (a) an entry link "Final feedback" in `#acct` (shown while the moment is registered with questions and not done): `SZMoments.run('final', { early: true, logout })`; (b) the gate `checkGate()` in `render()`: while `SZMoments.finalRequired()` (session `finalRequired` and not answered), `SZMoments.run('final', { forced: true, logout })` opens a blocking dialog, no Skip, Escape does nothing, and Log out always works (`ctx.forced` in the generic form does exactly this; a custom run must do the same).
+- Questions: `l_easy`, `l_understand`, `l_needs`, `l_again`, `pmf`, `nps`, `data_pref`, `open_one_thing`, `open_worry`, `followup_ok`, `launch_ok`.
+- Event `m_final`: `{ l_easy?, l_understand?, l_needs?, l_again?: 1..5, pmf?: very|somewhat|not, nps?: 0..10, data_pref?: statement|bank_link|email|manual|none, open_one_thing?: text (280), open_worry?: text (280), followup_ok?: true, launch_ok?: true }`: 11 properties, one spare (for example `forced: boolean`). `recordSkip: false`: closing the entry early sends nothing and remembers nothing; a stray `{ skipped: true }` is stored but does not finish the moment and does not call `setFinal`. Answering sets `finalAt` on the user and removes the link and the gate.
+- Date logic and its tests: `src/experiment/final-survey.ts` (the final owner extends it only if needed). Owned: `public/moments/final.js`, `final.css`, `tests/moment-final-ui.test.ts`, `tests/moment-final-server.test.ts`.
+
+### 8. `dashboard`
+- `GET /api/results` (admin) returns `moments: momentsSummary(users, events, forceFromMs)` (in `src/experiment/handlers.ts`, next to the older guess and habits summaries) with the keys `signup`, `privacy`, `results`, `cancel`, `price`, `final`, plus everything it returned before. Summaries are over events by type as in this document: latest answer per account where an account may answer twice, skipped events are not answers (`props.skipped === true`), the price group is `user.arm`, the privacy screen is the `variant` prop of the event (falling back to `user.variant`). Never an email or a uid. Split by `anon_mode`: `privacy.anon` = `{ readers, raw: { reads, people }, clean: { reads, people }, optIn }` from the `statement_read` events (`optIn` = people with at least one clean read / all people who read; someone who used both ways is in both), and `results.byMode.{raw,clean}` = `{ answered, marked, precision, recall }`. The privacy likert (`privacy.byVariant`) only has clean-path answers by construction.
+- `final`: an answer counts as forced when the event has `forced: true`; the `forced` prop decides early versus forced (events without it fall back to "came after `FINAL_SURVEY_FORCE_FROM`").
+- `/preview-results` shows made-up numbers from the results mock block of `public/preview.js` (`previewMoments()`), in the same shape.
+- Owned: `public/results.js`, `public/results.html`, `public/preview-results.html`, the summaries in `handlers.ts`, `tests/moment-dashboard-server.test.ts`, `tests/moment-dashboard-ui.test.ts`. (`src/experiment/moment-stats.ts` and `public/moments/dashboard-preview.js` were removed.)
+
+## Tests
+- `tests/merged-flow-ui.test.ts` is the end-to-end check: every moment live, the page talking to the real handlers on a `MemoryStore`, in the order sign-up, about you, guess, privacy strip, results, price, habits, cancel, the offer again, final feedback (early), then the same account after a reload (nothing asked again) and the dashboard summaries. A second test covers the mandatory final feedback after `FINAL_SURVEY_FORCE_FROM` (server clock = a variable of the test, browser clock = the fake clock).
+- While a dialog is open the page behind it is `inert` (`app.js`, `show`/`close`), so Tab cannot leave a dialog.
+`tests/helpers/moments.ts`:
+- `momentsSession(live = [], over = {})`: the moment fields of a mocked session (`variant`, `done`, `finalAt`, `finalRequired`, `finalForceFrom`) with every moment done except those in `live`.
+- `openApp({ live: ['price'] })` in `tests/experiment-ui.test.ts` merges it into the mocked `/api/session`; `openApp({ guess: true })` is short for `live: ['guess']`. A test that re-routes `/api/session` must spread `m.session` (`{ email, ...m.session, adFree: true }`).
+- `open('/preview', ['guess'])` in `tests/preview-ui.test.ts` pre-marks through `preMarkPreview(page, live)`, which writes the done ids to `localStorage['sz-preview-done']` before any script runs (a QA hook of `preview.js`, merged into the mocked session's `done`).
+- A test for one moment leaves it live and registers its questions if the file is still a stub; see `tests/moments-ui.test.ts` for how to drive dialogs, inline strips, the final gate and Log out.
+- The preview mock (`public/preview.js`) answers `/api/session` with the same moment fields as the server, records which moments an event finishes, sets `finalAt` on a non-skipped `m_final`, and makes the final feedback mandatory with `?final=forced` in the address.

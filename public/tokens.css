@@ -1,0 +1,59 @@
+/* Design tokens, look "Day": white ground, ink text, brand blue the single accent, ice (#a5e4ff) only as a small highlight, hairlines, sharp radii, Onest.
+   Load first. Every other stylesheet reads from here; nothing here is keyed on an A/B variant or price arm.
+   Source of truth: redesign/login-proposals/login-b.css (ported for the login screen in auth.css, for the whole product here and in base.css). */
+
+/* Onest, self-hosted (SIL Open Font License, public/fonts/Onest-OFL.txt): the CSP allows fonts from 'self' only. One variable file (400-700), latin subset;
+   font-display:swap so text is never held back (the system stack below shows first). index.html and preview.html preload it. */
+@font-face { font-family:'Onest'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/fonts/onest-latin.woff2) format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  /* colour. Ground white; ink for text; brand blue is the one accent; ice is a small highlight only (the chip, the 2px top rule of a card, a text selection).
+     Every text pairing is 4.5:1 or better (computed, WCAG relative luminance):
+       --ink #071a33 on #fff 17.4, #f1f7fc 16.2, #e8f2fb 15.4; --ink2 #44566e on #fff 7.5, #f1f7fc 6.9, #e8f2fb 6.6; --ink3 #5d6f86 on #fff 5.14, #f8fafc 4.92, #f1f7fc 4.76, #eaf7ef 4.66, #e8f2fb 4.54;
+       --brand #0a64a8 on #fff 6.2, #f1f7fc 5.7, #e8f2fb 5.4, white on --brand 6.2, white on --brand-hover 8.5; --ok #137a40 on #fff 5.4, on #eaf7ef 4.9; --bad #d02d2d on #fff 5.1;
+       --ink on --ice 12.6 (text on ice is always ink: --brand on --ice is only 4.45). */
+  --ground:#fff; --panel:#f1f7fc; --hair:#e6eef6;
+  --ink:#071a33; --ink2:#44566e; --ink3:#5d6f86;
+  --brand:#0a64a8; --brand-hover:#084f86; --ice:#a5e4ff; --night:#061226;
+  /* hairlines: --line (= --hair) between rows and around cards; --line-strong for the outline of a secondary button or a chip; --field-line (= --ink3) is the border of a text field, 5.1:1 on white (a field must be findable) */
+  --line:var(--hair); --line-strong:#c9d8e6; --field-line:var(--ink3);
+  --soft:var(--panel); --soft2:#f8fafc; --tint:#e8f2fb; --ghost:var(--panel); --ghost-hover:var(--tint);
+  --ok:#137a40; --ok-bg:#eaf7ef; --bad:#d02d2d;
+  /* inverse tokens: only for a dark chip on the white page (the /preview tool bar). The page itself is never dark. --on-dark #b9c9dd on #0c2547 9.1; --ink3-dark #a9bdd6 on #0c2547 8.0; --ice on #0c2547 11.0 */
+  --night2:#0c2547; --night3:#134477; --on-dark:#b9c9dd; --ink3-dark:#a9bdd6;
+  /* focus: one ring everywhere, brand blue (a dark chip sets --ring to --focus-on-dark itself) */
+  --focus:#0a64a8; --focus-on-dark:#a5e4ff; --ring-w:2px; --ring-off:2px;
+  --scrim:rgba(7,26,51,.5);
+
+  /* type: Onest for everything (text and display), then the system stack; rem so the user's text size scales the layout.
+     Nothing below --fs-2xs (12px). Notes are --fs-xs (13px), UI text --fs-s (15px), body --fs-m (16px). Headings are light (400) with tight tracking; UI labels 500; strong 600. */
+  --font-text:Onest,system-ui,-apple-system,"Segoe UI",sans-serif; --font-display:var(--font-text);
+  --fw-display:400; --fw-ui:500; --fw-strong:600;
+  --fs-2xs:.75rem; --fs-xs:.8125rem; --fs-s:.9375rem; --fs-m:1rem; --fs-lead:1.125rem; --fs-l:1.25rem; --fs-title:1.375rem; --fs-xl:1.625rem; --fs-2xl:clamp(2.125rem,2vw + 1.5rem,3.25rem);
+  /* tracking falls as size grows: display (>=26px) tight, title (18-25px) a little less, body none, small a touch open */
+  --tr-display:-.035em; --tr-title:-.02em; --tr-body:0; --tr-small:.01em;
+  --lh-display:1.1; --lh-title:1.2; --lh-body:1.5;
+
+  /* space, 4-pt scale in rem */
+  --s1:.25rem; --s2:.5rem; --s3:.75rem; --s4:1rem; --s5:1.5rem; --s6:2rem; --s7:3rem;
+  /* shape: sharp. --r-s controls (inputs, buttons, chips), --r-m cards and boxes, --r-l dialogs and sheets. --r-pill is a legacy name: nothing is a pill any more, it equals --r-s. --r-chip is the one round shape (the ice chip). */
+  --r-s:2px; --r-m:4px; --r-l:6px; --r-pill:2px; --r-chip:999px;
+  --tap:44px; --tap-lg:48px;
+  /* depth: a hairline ring and a faint lift; no glow */
+  --float:0 0 0 1px var(--line),0 18px 40px -24px rgba(7,26,51,.22);
+  --sheet-shadow:0 -12px 40px -16px rgba(7,26,51,.3);
+  --shadow-pop:0 10px 30px -8px rgba(7,26,51,.3),0 0 0 1px var(--line);
+  --blur:blur(6px);
+  /* motion: transform, opacity, colour and shadow only. Critically damped spring (no overshoot); bounce is for a flicked dismiss only. */
+  --spring:linear(0,.18 6%,.52 14%,.78 24%,.92 36%,.98 52%,1);
+  --d-press:100ms; --d-fade:200ms; --d-sheet:350ms; --d-sheet-out:250ms;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --disabled:.4;
+}
+/* no slide, scale or spring: opacity cross-fades only */
+@media (prefers-reduced-motion:reduce) { :root { --d-press:0ms; --d-fade:120ms; --d-sheet:150ms; --d-sheet-out:120ms; --spring:ease-out; --ease:ease-out; } }
+/* frostier, not translucent: no blur, near-opaque scrim */
+@media (prefers-reduced-transparency:reduce) { :root { --blur:none; --scrim:rgba(7,26,51,.88); } }
+/* more contrast: darker secondary ink and visible hairlines */
+@media (prefers-contrast:more) { :root { --ink3:#44566e; --ink3-dark:#d6e2f0; --line:#b4c2d3; --line-strong:#8296ad; --focus-on-dark:#fff; } }

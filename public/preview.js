@@ -10,7 +10,7 @@
   let mem = null;
   const db = () => { try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.accounts) return s; } catch { /* blocked or broken: memory */ } return mem || { accounts: {}, current: null }; };
   const put = (d) => { mem = d; try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { /* memory only */ } };
-  const make = (email, pw, contactOk) => ({ email, pw, arm: Object.keys(ARMS)[Math.floor(Math.random() * 3)], adFree: false, contactOk: !!contactOk, subs: [], events: [] });
+  const make = (email, pw, contactOk) => ({ email, pw, arm: Object.keys(ARMS)[Math.floor(Math.random() * 3)], variant: Math.random() < 0.5 ? 'review' : 'summary', adFree: false, contactOk: !!contactOk, subs: [], events: [] });
   const open = () => { const d = db(); if (!d.accounts[TEST.email]) d.accounts[TEST.email] = make(TEST.email, TEST.pw, true); return d; };
   const cur = () => { const d = open(); return d.current ? d.accounts[d.current] || null : null; };
   const saveCur = (a) => { const d = open(); d.accounts[a.email] = a; put(d); };
@@ -123,10 +123,28 @@
 
   // ---- results for the team page (made up) ----
   const wilson = (k, n) => { if (!n) return { p: 0, lo: 0, hi: 0, k, n }; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return { p, k, n, lo: (c - m) / d, hi: (c + m) / d }; };
+  // made-up numbers for the moments part of the team page (same shape as momentsSummary in src/experiment/handlers.ts)
+  const previewMoments = () => {
+    const one = (counts) => ({ n: Object.values(counts).reduce((a, b) => a + b, 0), counts }), ms = (n, median, mean) => ({ n, median, mean });
+    const variant = (answered, skipped, u, t, s) => ({ answered, skipped, understand: ms(answered, Math.round(u), u), trust: ms(answered, Math.round(t), t), see: ms(answered, Math.round(s), s) });
+    const block = (answered, plan, bargain, too) => ({ answered, planChoice: one(plan), bargain: ms(answered - 2, bargain, bargain + 0.2), tooMuch: ms(answered - 3, too, too + 0.3) });
+    return {
+      signup: { answered: 104, skipped: 9, occupation: one({ student: 58, phd: 17, employed_ft: 19, employed_pt: 4, other: 6 }), age: one({ u18: 1, '18_24': 63, '25_34': 33, '35_44': 5, '45_54': 2 }), country: one({ ch: 81, eu: 17, other: 6 }), banks: { n: 103, counts: { ubs: 31, postfinance: 24, revolut: 29, cantonal: 22, neobank_ch: 14, other: 8 } }, tracking: { n: 101, counts: { none: 52, bank_app: 29, sheet: 11, app: 6, calendar: 3 } } },
+      privacy: { answered: 71, skipped: 6, anon: { readers: 118, raw: { reads: 131, people: 96 }, clean: { reads: 52, people: 40 }, optIn: wilson(40, 118) }, byVariant: { review: variant(37, 3, 3.9, 3.4, 4.4), summary: variant(34, 3, 3.6, 3.7, 3.1) } },
+      results: { answered: 58, skipped: 7, found: 372, marked: 341, right: 281, wrong: 24, priceWrong: 36, missed: 29, precision: wilson(281, 341), namePrecision: wilson(317, 341), recall: wilson(317, 346), keepList: ms(55, 4, 4.0), missedNames: ['Gym membership', 'Coop Supercard fee'], problems: [{ service: 'Uber One', right: 1, wrong: 4, wrong_price: 0 }, { service: 'Adobe', right: 6, wrong: 0, wrong_price: 5 }], small: false,
+        byMode: { raw: { answered: 35, marked: 214, precision: wilson(176, 214), recall: wilson(198, 216) }, clean: { answered: 23, marked: 127, precision: wilson(105, 127), recall: wilson(119, 130) } } },
+      cancel: { answered: 33, skipped: 4, pref: one({ confirm: 15, guide: 9, auto: 5, self: 4 }), worry: { n: 31, counts: { wrong: 17, stuck: 12, offer: 9, password: 7, nothing: 3 } }, important: ms(33, 5, 4.5), trust: ms(30, 3, 3.3), via: one({ checklist: 20, agent: 13 }), outcome: one({ cancelled: 19, not_cancelled: 14 }) },
+      price: { skipped: 8, ...block(64, { free_ads: 31, premium_290: 21, one_time: 7, none: 5 }, 2.5, 5), adsOk: one({ 0: 6, 1: 19, 2: 17, '3p': 9, never_ads: 12 }), adFormat: { n: 60, counts: { video: 38, banner: 31, offers: 22, none: 7 } }, features: { n: 62, counts: { agent: 44, no_ads: 39, reminders: 25, price_alerts: 19, multi_bank: 12 } }, decision: one({ ad_continue: 33, paid: 19, checkout_cancelled: 12 }),
+        byArm: [['p290', 21, { free_ads: 9, premium_290: 9, one_time: 2, none: 1 }, 2.5, 5], ['p390', 22, { free_ads: 11, premium_290: 7, one_time: 3, none: 1 }, 2.5, 5.5], ['p590', 21, { free_ads: 11, premium_290: 5, one_time: 2, none: 3 }, 2, 5]].map(([arm, a, plan, b, t]) => ({ arm, priceChf: ARMS[arm], ...block(a, plan, b, t) })) },
+      final: { answered: 47, early: 29, forced: 18, nps: { promoters: 15, passives: 17, detractors: 15, score: 0, n: 47, median: 7, mean: 6.9 }, pmf: { n: 46, counts: { somewhat: 22, very: 14, not: 10 }, veryDisappointed: wilson(14, 46) }, easy: ms(47, 4, 4.1), understand: ms(47, 4, 4.0), needs: ms(46, 3, 3.3), again: ms(47, 4, 3.8), dataPref: one({ statement: 22, bank_link: 12, manual: 6, none: 4, email: 2 }), followUp: 21, launch: 25, oneThing: ['Cancel for me, in one click.'], worry: ['Where my statement goes.'] },
+    };
+  };
+
   const results = () => ({
     accounts: 120, contactable: 74, balanced: true,
     guess: { guesses: 52, compared: 48, guessCount: { n: 48, median: 4, mean: 4.3 }, foundCount: { n: 48, median: 6, mean: 6.4 }, gapCount: { n: 48, median: 2, mean: 2.1 }, foundMore: wilson(36, 48), guessChf: { n: 40, median: 45, mean: 52.1 }, foundChf: { n: 40, median: 74, mean: 81.5 }, gapChf: { n: 40, median: 24.5, mean: 29.4 } },
     habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
+    moments: previewMoments(),   // made-up summaries of the feedback moments, same shape as `moments` from GET /api/results
     arms: [['p290', 41, 38, 14, 9, 7], ['p390', 40, 36, 10, 6, 4], ['p590', 39, 35, 6, 3, 2]].map(([arm, accounts, saw, clicked, checkout, paid]) => ({
       arm, priceChf: ARMS[arm], accounts, sawOffer: saw, clickedOffer: wilson(clicked, saw), reachedCheckout: wilson(checkout, saw), paidTest: wilson(paid, saw),
       usage: { readStatement: accounts - 6, avgSubsFound: 6.4, addedManually: 11, openedChecklist: 23, agentStarted: 31, agentConfirmed: 19, markedCancelled: 15, adsStarted: accounts * 3, adsFinished: accounts * 2 },
@@ -157,6 +175,28 @@
     return n >= STEPS.length ? json({ status: 'awaiting_approval', steps: STEPS }) : json({ status: 'running', steps: STEPS.slice(0, n) });
   };
 
+  // ---- what the feedback moments need from the session (same fields as POST /api/session on the server, docs/MOMENTS.md) ----
+  // done = moments this account has an event for (kept in doneIds when the event arrives, table: SZMoments.DONE_EVENT; events are only the last 200) plus the ids in localStorage "sz-preview-done" (a JSON array: a QA / test hook to
+  // pre-mark moments as done). ?final=forced in the page address makes the final feedback mandatory until answered. A made-up account has no finalAt until it answers.
+  const preDone = () => { try { const x = JSON.parse(localStorage.getItem('sz-preview-done') || '[]'); return Array.isArray(x) ? x : []; } catch { return []; } };
+  // ?final=forced is remembered for this tab (sessionStorage), because the fake checkout leaves /preview and comes back to /preview?checkout=success without it. ?final=off or "Reset preview" clears it.
+  const FORCED_KEY = 'sz-preview-final';
+  const forcedFinal = () => {
+    let q = null; try { q = new URLSearchParams(location.search).get('final'); } catch { /* no query */ }
+    try {
+      if (q === 'forced') sessionStorage.setItem(FORCED_KEY, '1'); else if (q === 'off') sessionStorage.removeItem(FORCED_KEY);
+      return sessionStorage.getItem(FORCED_KEY) === '1';
+    } catch { return q === 'forced'; }   // storage blocked: the address alone decides
+  };
+  const momentFields = (a) => {
+    const done = [...(a.doneIds || [])];
+    if (a.finalAt && !done.includes('final')) done.push('final');
+    for (const id of preDone()) if (!done.includes(id)) done.push(id);
+    if (!a.variant) { a.variant = Math.random() < 0.5 ? 'review' : 'summary'; saveCur(a); }
+    const forced = forcedFinal();
+    return { variant: a.variant, done, finalAt: a.finalAt || null, finalRequired: forced && !done.includes('final'), finalForceFrom: forced ? Date.now() - 1000 : null };
+  };
+
   // ---- the API, answered here ----
   window.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
@@ -166,9 +206,16 @@
     if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true });
     if (path === '/api/results') return json(results());
     if (!a) return json({ error: 'Please log in.' }, 401);
-    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree }); }
+    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a) }); }
     if (path === '/api/subs') { if (method === 'PUT') { a.subs = (body && body.subs) || []; saveCur(a); return json({ ok: true }); } return json({ subs: a.subs }); }
-    if (path === '/api/event') { a.events = [...a.events, { type: body && body.type, props: body && body.props }].slice(-200); saveCur(a); return json({ ok: true }); }
+    if (path === '/api/event') {
+      a.events = [...a.events, { type: body && body.type, props: body && body.props }].slice(-200);
+      const table = (window.SZMoments && window.SZMoments.DONE_EVENT) || {}, skipped = !!(body && body.props && body.props.skipped);
+      a.doneIds = a.doneIds || [];
+      for (const id of Object.keys(table)) if (body && table[id].includes(body.type) && !(id === 'final' && skipped) && !a.doneIds.includes(id)) a.doneIds.push(id);
+      if (body && body.type === 'm_final' && !skipped) a.finalAt = Date.now();
+      saveCur(a); return json({ ok: true });
+    }
     if (path === '/api/audit') { const r = await audit((body && body.csvs) || []); return json(r.body, r.status); }
     if (path === '/api/agent') return agent(a, method, url, body);
     if (path === '/api/checkout') return json({ url: '/preview-checkout' });
@@ -180,30 +227,50 @@
     const f = document.getElementById('f');            // results page: show the numbers at once, no code to type
     if (f) { const c = document.getElementById('code'); if (c) c.value = 'preview'; f.requestSubmit(); return; }
     if (!document.getElementById('list')) return;     // only on the app page
-    const style = (e, css) => { e.setAttribute('style', css); return e; };
-    const btn = (label, onclick) => { const b = style(document.createElement('button'), 'font:inherit;padding:3px 10px;border-radius:6px;border:0;cursor:pointer'); b.textContent = label; b.addEventListener('click', onclick); return b; };
-    const link = (href, label) => { const x = style(document.createElement('a'), 'color:#a5e4ff'); x.href = href; x.textContent = label; return x; };
+    // All styling lives in /preview.css (loaded here, so the product page never fetches it): the CSP allows no inline styles.
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/preview.css'; document.head.append(css);
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+    const link = (href, label, cls) => { const x = el('a', cls, label); x.href = href; return x; };
 
-    const bar = style(document.createElement('div'), 'position:fixed;left:0;right:0;bottom:0;z-index:50;background:#0c2547;color:#cfe3f5;font:13px/1.4 Inter,system-ui,sans-serif;padding:8px 14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center;border-top:1px solid rgba(165,228,255,.25)');
-    const txt = document.createElement('span'); txt.textContent = 'PREVIEW: runs in your browser, nothing is sent anywhere. Price group:';
-    const sel = style(document.createElement('select'), 'font:inherit;padding:3px 6px;border-radius:6px'); sel.setAttribute('aria-label', 'Price group');
+    // The bar: one 44px round, icon-only button at the right edge; one tap opens the tools above it. Collapsed at every width until tapped, so nothing is covered at first paint;
+    // the visitor's own choice is kept for this tab. It sits below the dialog scrim (z-index in preview.css), so it never covers a dialog.
+    const BAR_KEY = 'sz-preview-bar';
+    const saved = () => { try { return sessionStorage.getItem(BAR_KEY); } catch { return null; } };
+    const bar = el('div', 'pv-bar'); bar.id = 'pv-bar'; bar.hidden = true;   // shown once the stylesheet is there, so it never flashes unstyled
+    const toggle = el('button', 'pv-toggle'); toggle.type = 'button'; toggle.setAttribute('aria-controls', 'pv-panel'); toggle.setAttribute('aria-label', 'Preview tools');
+    const svg = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false'); for (const [cls, path] of d) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('class', cls); p.setAttribute('d', path); s.append(p); } return s; };
+    toggle.append(svg([['pv-ic-tools', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5'], ['pv-ic-close', 'M6 6l12 12M18 6L6 18']]));
+    const panel = el('div', 'pv-panel'); panel.id = 'pv-panel'; panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', 'Preview tools');
+    const setOpen = (on, keep) => { bar.dataset.open = on ? 'true' : 'false'; toggle.setAttribute('aria-expanded', on ? 'true' : 'false'); if (keep) try { sessionStorage.setItem(BAR_KEY, on ? '1' : '0'); } catch { /* not kept */ } };
+    setOpen(saved() === '1');
+    toggle.addEventListener('click', () => setOpen(bar.dataset.open !== 'true', true));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bar.dataset.open === 'true' && bar.contains(document.activeElement)) { setOpen(false, true); toggle.focus(); } });
+    document.addEventListener('pointerdown', (e) => { if (bar.dataset.open === 'true' && !bar.contains(e.target)) setOpen(false, true); });
+
+    const note = el('p', 'pv-note', 'Runs in your browser, nothing is sent anywhere.');
+    const field = el('label', 'pv-field'); const lab = el('span', '', 'Price group');
+    const sel = el('select'); sel.setAttribute('aria-label', 'Price group');
     for (const [k, p] of Object.entries(ARMS)) { const o = document.createElement('option'); o.value = k; o.textContent = 'CHF ' + p.toFixed(2) + ' / month'; sel.append(o); }
+    field.append(lab, sel);
     const syncSel = () => { const a = cur(); sel.disabled = !a; if (a) sel.value = a.arm; };
     syncSel();
     sel.addEventListener('change', () => { const a = cur(); if (a) { a.arm = sel.value; saveCur(a); } location.reload(); });
-    const reset = btn('Reset preview', () => { mem = null; try { localStorage.removeItem(KEY); } catch { /* nothing to clear */ } location.href = '/preview'; });
-    const dl = link('#', 'Download a fake bank statement'); dl.addEventListener('click', (e) => { e.preventDefault(); downloadFake(); });
-    bar.append(txt, sel, dl, link('/preview-results', 'Team results page'), reset); document.body.append(bar);
-    document.body.style.paddingBottom = '56px';
+    const reset = el('button', 'pv-reset', 'Reset preview'); reset.type = 'button';
+    reset.addEventListener('click', () => { mem = null; try { localStorage.removeItem(KEY); sessionStorage.removeItem(FORCED_KEY); } catch { /* nothing to clear */ } location.href = '/preview'; });
+    const dl = link('#', 'Download a fake bank statement', 'pv-link'); dl.addEventListener('click', (e) => { e.preventDefault(); downloadFake(); });
+    panel.append(note, field, dl, link('/preview-results', 'Team results page', 'pv-link'), reset);
+    bar.append(toggle, panel);
+    const show = () => { bar.hidden = false; };
+    css.addEventListener('load', show); css.addEventListener('error', show);
+    document.body.append(bar); document.body.classList.add('pv-has-bar');
 
     // login screen: show the test account, with a button that fills it in
     const hint = () => {
       const email = document.getElementById('a-email'), pw = document.getElementById('a-pw');
       if (!email || !pw || document.getElementById('test-acct')) return;
-      const box = style(document.createElement('div'), 'max-width:380px;margin:16px auto 0;padding:10px 14px;border-radius:12px;background:#f1f7fc;color:#071a33;font-size:14px;text-align:left');
-      box.id = 'test-acct';
+      const box = el('div', 'pv-test'); box.id = 'test-acct';
       const t = document.createElement('div'); t.textContent = 'Test account: ' + TEST.email + ' · ' + TEST.pw;
-      const fill = style(document.createElement('button'), 'margin-top:6px;font:inherit;padding:4px 12px;border-radius:999px;border:1px solid #b4c2d3;background:#fff;cursor:pointer'); fill.type = 'button'; fill.textContent = 'Fill it in';
+      const fill = el('button', 'pv-fill'); fill.type = 'button'; fill.textContent = 'Fill it in';
       fill.addEventListener('click', () => {
         const sw = document.querySelector('#list .alt a');
         if (document.getElementById('a-consent') && sw) sw.click();                       // sign-up screen: switch to "Log in" first
@@ -215,10 +282,10 @@
     // upload screen: a fake statement to download; every ad can be skipped
     const extras = () => {
       const alt = document.querySelector('#list .drop') && document.querySelector('#list .alt');
-      if (alt && !document.getElementById('dl-fake')) { const a = link('#', 'Download a fake bank statement'); a.id = 'dl-fake'; a.style.color = '#0a64a8'; a.addEventListener('click', (e) => { e.preventDefault(); downloadFake(); }); alt.append(' · ', a); }
+      if (alt && !document.getElementById('dl-fake')) { const a = link('#', 'Download a fake bank statement', 'pv-dl'); a.id = 'dl-fake'; a.addEventListener('click', (e) => { e.preventDefault(); downloadFake(); }); alt.append(' · ', a); }
       const ad = document.querySelector('#modal .ad');
       if (ad && !document.getElementById('skip-ad')) {
-        const b = style(document.createElement('button'), 'display:block;margin:12px auto 0;font:inherit;padding:6px 14px;border-radius:999px;border:1px solid #b4c2d3;background:#fff;cursor:pointer');
+        const b = el('button', 'pv-skip-ad');
         b.id = 'skip-ad'; b.type = 'button'; b.textContent = 'Skip ad (preview only)';
         b.addEventListener('click', () => { const row = document.querySelector('#modal .btns'); const go = row && row.querySelector('button'); if (go) go.click(); });
         ad.append(b);

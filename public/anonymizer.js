@@ -23,23 +23,35 @@
     catch { return new TextDecoder('windows-1252').decode(b); }
   }
 
-  /** "1'234.50", "1.234,50", "-18.90", "18.90-", "(18.90)", "CHF -18.90", "18,90 €", "9 408,58", "12.00 CR" -> number, else NaN. */
+  /** "59,00 S" / "1.200,00 H" / "12.00 CR" / "S 59,00": the Soll/Haben or debit/credit letter written next to the number -> 'debit' | 'credit' | null (same rule as src/audit.ts). */
+  function mark(raw) {
+    const t = String(raw == null ? '' : raw).trim();
+    const m = /(?:^|[\d\s.,)])([A-Za-z]{1,6})\s*$/.exec(t) || /^\s*([A-Za-z]{1,5})\s*[-+(]?\s*\d/.exec(t);
+    const w = m && m[1] ? m[1].toUpperCase() : '';
+    return !w ? null : /^(?:S|SOLL|D|DR|DB|DEBIT)$/.test(w) ? 'debit' : /^(?:H|HABEN|C|CR|CREDIT)$/.test(w) ? 'credit' : null;
+  }
+  /**
+   * "1'234.50", "1.234,50", "1,234", "-18.90", "18.90-", "(18.90)", "CHF -18.90", "18,90 €", "9 408,58", "12.00 CR", "1.200,00 H" -> number, else NaN.
+   * A single separator followed by exactly three digits is a thousands separator ("1,234" and "1.234" are both 1234), unless the integer part is 0.
+   * S/D/Soll/Debit/DR is money out (negative), H/C/Haben/Credit/CR money in. Every dash variant (U+2010..2015, U+2212) is a minus sign.
+   */
   function parseAmount(raw) {
     let t = String(raw == null ? '' : raw).trim();
     if (!t || !/\d/.test(t)) return NaN;
-    if (/[a-z]{4,}/i.test(t.replace(/\b(CHF|EUR|USD|GBP|SGD|CAD|AUD|INR|SEK|NOK|DKK|PLN|CZK|HUF|JPY|CR|DR)\b/gi, ''))) return NaN;   // words: not an amount
-    t = t.replace(/[−–‒]/g, '-');
-    let neg = /^\(.*\)$/.test(t) || /^-|-\s*$|^[^\d-]*-\s*\d|\bDR\b/i.test(t);
-    if (/\bCR\b/i.test(t)) neg = false;
-    t = t.replace(/[^\d.,'   ]/g, '').replace(/[ '  ]/g, '');
+    if (/[a-z]{4,}/i.test(t.replace(/\b(CHF|EUR|USD|GBP|SGD|CAD|AUD|INR|SEK|NOK|DKK|PLN|CZK|HUF|JPY|CR|DR|SOLL|HABEN)\b/gi, ''))) return NaN;   // words: not an amount
+    t = t.replace(/[\u2010-\u2015\u2212]/g, '-');
+    const mk = mark(t);
+    const neg = mk === 'debit' || (mk !== 'credit' && (/^\(.*\)$/.test(t) || /^-|-\s*$|^[^\d-]*-\s*\d/.test(t)));
+    t = t.replace(/[^\d.,' \u00a0\u202f]/g, '').replace(/[ '\u00a0\u202f]/g, '');
     if (!t) return NaN;
     const lastDot = t.lastIndexOf('.'), lastCom = t.lastIndexOf(',');
-    if (lastCom > lastDot) t = t.replace(/\./g, '').replace(',', '.');
-    else if (lastDot > lastCom && lastCom >= 0) t = t.replace(/,/g, '');
-    else if (lastCom < 0 && (t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
-    else t = t.replace(/,/g, '');
+    if (lastDot >= 0 && lastCom >= 0) t = lastCom > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    else if (lastDot >= 0 || lastCom >= 0) {
+      const parts = t.split(lastDot >= 0 ? '.' : ','), tail = parts[parts.length - 1];
+      t = parts.length > 2 || (tail.length === 3 && parts[0] !== '0' && parts[0] !== '') ? parts.join('') : parts.join('.');
+    }
     const n = Number(t);
-    return Number.isFinite(n) ? (neg ? -n : n) : NaN;
+    return Number.isFinite(n) && t !== '' ? (neg ? -n : n) : NaN;
   }
 
   const MONTHS = {
@@ -318,7 +330,7 @@
     let unreadable = 0;
     for (const r of data) {
       const date = toIsoDate(r[di] || '', order);
-      let amount = NaN, side = null;
+      let amount = NaN, side = null, plus = false;
       if (ii != null && ai != null) {
         const n = Math.abs(parseAmount(r[ai])); const ind = fold(r[ii]);
         if (Number.isFinite(n)) { amount = /^(d|dr|dbit|debit|af|s|soll|debet|debito|-|out)$/.test(ind) ? -n : n; side = 'ind'; }
@@ -327,12 +339,12 @@
         if (Number.isFinite(d) && d !== 0) { amount = -Math.abs(d); side = 'dc'; }
         else if (Number.isFinite(c) && c !== 0) { amount = Math.abs(c); side = 'dc'; }
         else if (ai != null) amount = parseAmount(r[ai]);
-      } else amount = parseAmount(r[ai]);
+      } else { amount = parseAmount(r[ai]); if (mark(r[ai])) side = 'ind'; else if (/^\s*\+/.test(r[ai])) plus = true; }   // a S/H or CR/DR letter, or an explicit "+", says which way the money went
       let text = '';
       for (const k of textCols) { const v = (r[k] || '').trim(); if (v) { text = text ? text + ' ' + v : v; if (!PROCESSOR.test(text) && text.length > 3) break; } }
       const full = textCols.map((k) => (r[k] || '').trim()).filter(Boolean).join(' | ');
       if (!date || !Number.isFinite(amount) || !text) { if (r.some((c) => c)) unreadable++; continue; }
-      tx.push({ date, text, full, amount, currency: ci != null ? String(r[ci] || '').toUpperCase().slice(0, 3) : '', type: ti != null ? r[ti] : '', state: si != null ? r[si] : '', side });
+      tx.push({ date, text, full, amount, currency: ci != null ? String(r[ci] || '').toUpperCase().slice(0, 3) : '', type: ti != null ? r[ti] : '', state: si != null ? r[si] : '', side, plus });
     }
     return { format: 'csv', sep, tx, unreadable, headerLines: pre.length, droppedColumns: dropped, names: [...namePhrases(pre), ...owners], columns: { date: names[di], text: textCols.map((i) => names[i]), amount: ai != null ? names[ai] : null, debit: debitCol != null ? names[debitCol] : null, credit: creditCol != null ? names[creditCol] : null } };
   }
@@ -459,9 +471,10 @@
             break;
           }
         } else amount = parseAmount(amounts[0].s);
+        const mk = !header && mark(amounts[0].s);
         if (!Number.isFinite(amount)) { unreadable++; items.push({ kind: 'other', page: line.page, y: line.y }); return; }
         items.push({ kind: 'tx', page: line.page, y: line.y, parts: [{ y: line.y, s: words.map((t) => t.s).join(' ').trim() }],
-          t: { date: d.date, text: '', amount, currency: '', type: '', state: '', side: header && header.some((x) => x.role === 'debit' || x.role === 'credit') ? 'dc' : null } });
+          t: { date: d.date, text: '', amount, currency: '', type: '', state: '', side: header && header.some((x) => x.role === 'debit' || x.role === 'credit') ? 'dc' : mk ? 'ind' : null, plus: !header && /^\s*\+/.test(amounts[0].s) } });
         return;
       }
       const hasAmount = toks.some((t) => AMOUNT_TOKEN.test(t.s) && /\d[.,]\d{2}/.test(t.s));
@@ -530,17 +543,29 @@
     return groups.filter((g) => !taken.has(g));
   }
 
+  const AMBIGUOUS = 'could not tell money in from money out, please use the other option';
+  function fail(message, file) { const e = new Error(message); e.code = 'ambiguous-direction'; if (file != null) e.file = file; throw e; }
+  /**
+   * Which sign marks spending in these transactions: -1 or 1, or null when the file does not say. It says so with separate debit/credit columns or an
+   * S/H, D/C, CR/DR marker (side), explicit "+" next to "-" signs, or at least half of the rows being negative. Anything else (an incoming-heavy
+   * account, a credit-card export with only positive charges) is ambiguous: the caller asks the user.
+   */
+  function direction(tx) {
+    const nz = tx.filter((t) => t.amount !== 0);
+    if (!nz.length || nz.some((t) => t.side)) return -1;
+    const neg = nz.filter((t) => t.amount < 0).length;
+    return neg / nz.length >= 0.5 || (neg > 0 && nz.some((t) => t.plus)) ? -1 : null;
+  }
   /**
    * The whole job on transactions already read from a file. Returns what may be shared and the report of what was removed.
-   * opts.today (ISO) only for tests.
+   * opts.spending ('negative' | 'positive'): the user's answer when direction() cannot tell; opts.spendSign: the sign is already settled (anonymise).
    */
-  function minimise(read) {
+  function minimise(read, opts = {}) {
     const removed = { incoming: 0, transfers: 0, cash: 0, notCompleted: 0, oneOff: 0, irregular: 0, unreadable: read.unreadable || 0 };
     const tally = {};
     const nonzero = read.tx.filter((t) => t.amount !== 0);
-    // Which sign is spending: negative on normal accounts, positive on credit-card exports (most rows are purchases).
-    const negShare = nonzero.filter((t) => t.amount < 0).length / Math.max(1, nonzero.length);
-    const spendSign = nonzero.some((t) => t.side) || negShare >= 0.3 ? -1 : 1;
+    // Which sign is spending. Fails closed: if the file does not say, we do not guess (see direction()).
+    const spendSign = opts.spendSign || direction(nonzero) || (opts.spending ? (opts.spending === 'positive' ? 1 : -1) : fail(AMBIGUOUS));
     const spending = [];
     for (const t of read.tx) {
       if (t.state && BAD_STATE.test(fold(t.state))) { removed.notCompleted++; continue; }
@@ -620,10 +645,15 @@
     return lines.join('\n');
   }
   /** Several statements (other months, other accounts): merged before the rhythm check, identical rows counted once. */
-  function anonymise(files) {
+  function anonymise(files, opts = {}) {
     const reads = files.map((f, i) => {
-      try { return f.lines ? readPdfLines(f.lines) : readCsv(f.text); }
-      catch (e) { const err = new Error((files.length > 1 ? (f.name || 'File ' + (i + 1)) + ': ' : '') + e.message); err.file = i; throw err; }
+      try {
+        const r = f.lines ? readPdfLines(f.lines) : readCsv(f.text);
+        // Settle the direction per file (so a question can name it), then make spending negative everywhere.
+        const sign = direction(r.tx) || (opts.spending ? (opts.spending === 'positive' ? 1 : -1) : fail(AMBIGUOUS));
+        return sign === 1 ? { ...r, tx: r.tx.map((t) => ({ ...t, amount: -t.amount })) } : r;
+      }
+      catch (e) { const err = new Error((files.length > 1 ? (f.name || 'File ' + (i + 1)) + ': ' : '') + e.message); err.file = i; if (e.code) err.code = e.code; throw err; }
     });
     const seen = new Set(), tx = [];
     for (const r of reads) for (const t of r.tx) { const k = t.date + '|' + t.text + '|' + t.amount; if (!seen.has(k)) { seen.add(k); tx.push(t); } }
@@ -635,7 +665,7 @@
       names: [...new Set(reads.flatMap((r) => r.names || []))],
       columns: reads[0].columns,
     };
-    const out = minimise(merged);
+    const out = minimise(merged, { spendSign: -1 });
     out.files = files.length;
     return out;
   }

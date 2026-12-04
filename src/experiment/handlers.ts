@@ -4,10 +4,12 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import { handleAudit, type ModelCall } from '../hosted/audit-handler.js';
-import { ARMS, PRICE_CHF, type Arm } from './plans.js';
+import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
+import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
+import { ARMS, PRICE_CHF, VARIANTS, type Arm } from './plans.js';
 import { wilson } from './stats.js';
 import { verifyStripeSignature } from './stripe.js';
-import type { EventProps, Store, SubRow } from './store.js';
+import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string } | null>;
 export interface Env { [k: string]: string | undefined }
@@ -27,16 +29,40 @@ const readJson = async (request: Request, max = 20_000): Promise<Record<string, 
   try { const t = await request.text(); if (t.length > max) return null; const b = JSON.parse(t || '{}'); return b && typeof b === 'object' ? b : null; } catch { return null; }
 };
 
-/** POST /api/session: the logged-in user's price group and ad-free state. The first call creates the account and assigns the group. */
+/**
+ * POST /api/session: the logged-in user's price group and ad-free state. The first call creates the account and assigns the group.
+ * Also what the feedback moments need (docs/MOMENTS.md): `variant` (privacy screen, review|summary), `done` (moments already answered or skipped, derived
+ * from this account's events so it survives devices), `finalAt` (when the final feedback was answered, or null), `finalRequired` (mandatory now) and
+ * `finalForceFrom` (ms since 1970 from FINAL_SURVEY_FORCE_FROM, or null).
+ */
 export async function handleSession(request: Request, d: Deps): Promise<Response> {
   const who = await authenticate(request, d.verify);
   if (!who) return json({ error: 'Please log in.' }, 401);
   const body = await readJson(request, 2000);
   const user = await d.store.getOrCreateUser({ uid: who.uid, email: who.email, contactOk: body?.contactOk === true, now: d.now() });
-  return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree });
+  const done = doneMoments(await d.store.userEvents(who.uid), user), { forceFromMs } = finalSurveyConfig(d.env);
+  // Accounts from before the privacy screens were tested have no variant yet: a stable one from the account id (not stored, not counted in the balance).
+  const variant = user.variant ?? pickVariant(Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Record<(typeof VARIANTS)[number], number>, who.uid);
+  return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'logout', 'client_error']);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
+/**
+ * Rules for event properties (docs/MOMENTS.md has the same list):
+ *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);
+ *  - strings are clipped to 80 characters, except 280 for the free-text keys (comment, open_one_thing, open_worry, missed)
+ *    and 200 for the keys that hold a list of chosen options joined by ", " (banks, tracking, ad_format, premium_features, cancel_worry);
+ *  - numbers: keys ending _count only as whole numbers 0..200 (checked first, so price_wrong_count is a count), keys ending _chf or starting price_ only from 0 to 1000,
+ *    keys starting l_ (agree scale) only as whole numbers 1..5, nps only as a whole number 0..10; anything else is dropped, not clamped.
+ */
+const TEXT_KEYS = new Set(['comment', 'open_one_thing', 'open_worry', 'missed']);
+const LIST_KEYS = new Set(['banks', 'tracking', 'ad_format', 'premium_features', 'cancel_worry']);
+/** Free text is stored with the account and shown on /results: anything that looks like an e-mail address, an IBAN or a long number (phone, account) is replaced. A safety net, not a guarantee. */
+const scrub = (t: string) => t
+  .replace(/[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g, '[removed]')
+  .replace(/\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]{1,4}){3,8}\b/g, '[removed]')
+  .replace(/\+?\d[\d .\-/]{5,}\d/g, (m) => (m.replace(/\D/g, '').length >= 7 ? '[removed]' : m));
+const whole = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
 const cleanProps = (p: unknown): EventProps | null => {
   if (p == null) return {};
   if (typeof p !== 'object' || Array.isArray(p)) return null;
@@ -45,9 +71,13 @@ const cleanProps = (p: unknown): EventProps | null => {
   if (entries.length > 12) return null;
   for (const [k, v] of entries) {
     if (!/^[a-z_]{1,32}$/.test(k)) return null;
-    if (typeof v === 'string') out[k] = v.slice(0, k === 'comment' ? 280 : 80);   // one free-text answer is allowed to be longer
-    else if (typeof v === 'number' && Number.isFinite(v)) {   // price answers: 0 to 1000 CHF, counts: whole numbers 0 to 200, otherwise ignored
-      if (k.endsWith('_chf')) { if (v >= 0 && v <= 1000) out[k] = v; } else if (k.endsWith('_count')) { if (Number.isInteger(v) && v >= 0 && v <= 200) out[k] = v; } else out[k] = v;
+    if (typeof v === 'string') out[k] = (TEXT_KEYS.has(k) ? scrub(v) : v).slice(0, TEXT_KEYS.has(k) ? 280 : LIST_KEYS.has(k) ? 200 : 80);
+    else if (typeof v === 'number' && Number.isFinite(v)) {   // out-of-range answers are ignored
+      if (k.endsWith('_count')) { if (whole(v, 0, 200)) out[k] = v; }   // before price_: price_wrong_count is a count
+      else if (k.endsWith('_chf') || k.startsWith('price_')) { if (v >= 0 && v <= 1000) out[k] = v; }
+      else if (k.startsWith('l_')) { if (whole(v, 1, 5)) out[k] = v; }
+      else if (k === 'nps') { if (whole(v, 0, 10)) out[k] = v; }
+      else out[k] = v;
     }
     else if (typeof v === 'boolean' || v === null) out[k] = v;
     else return null;
@@ -66,6 +96,8 @@ export async function handleEvent(request: Request, d: Deps): Promise<Response> 
   const user = await d.store.getUser(who.uid);
   if (!user) return json({ error: 'Open the site first.' }, 409);
   await d.store.addEvent({ uid: who.uid, arm: user.arm, type: b.type, ts: d.now(), props });
+  // The final feedback: answering it (not skipping or closing it) marks this account, once. It is what lifts the mandatory screen.
+  if (b.type === 'm_final' && props.skipped !== true && typeof user.finalAt !== 'number') await d.store.setFinal(who.uid, d.now());
   return json({ ok: true });
 }
 
@@ -103,6 +135,8 @@ export async function handleSubs(request: Request, d: Deps): Promise<Response> {
 }
 
 export const AUDITS_PER_DAY = 10;
+/** How the page prepared the statement: 'raw' (sent as it is, the default) or 'clean' (personal details removed on the device first, opt-in). Sent in the x-anon-mode header; anything else is not recorded. */
+const anonModeOf = (request: Request) => { const v = request.headers.get('x-anon-mode'); return v === 'raw' || v === 'clean' ? v : null; };
 /** POST /api/audit for logged-in users: at most 10 statements a day each, then the statement reader from before. */
 export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelCall | null): Promise<Response> {
   const who = await authenticate(request, d.verify);
@@ -113,7 +147,8 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
     try {
       const out = await res.clone().json() as { subs?: unknown[]; stats?: { seconds?: number; files?: number } };
       const user = await d.store.getUser(who.uid);
-      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1 } });
+      const mode = anonModeOf(request);
+      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}) } });
     } catch { /* the answer still goes back to the user */ }
   }
   return res;
@@ -200,6 +235,126 @@ function habitsSummary(events: { uid: string; type: string; ts: number; props: E
   };
 }
 
+// ---- the feedback moments (docs/MOMENTS.md): honest summaries, n everywhere, never an email or a uid ----
+type Ev = { uid: string; arm: Arm; type: string; ts: number; props: EventProps };
+type Tally = Record<string, number>;
+/** Counts per answer, most frequent first, at most 20 distinct answers (a Map, so odd keys such as "constructor" are plain answers). */
+const countBy = (xs: string[]): Tally => { const m = new Map<string, number>(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return Object.fromEntries([...m].sort((a, b) => b[1] - a[1]).slice(0, 20)); };
+const strs = (evs: { props: EventProps }[], key: string) => evs.map((e) => e.props[key]).filter((v): v is string => typeof v === 'string' && v !== '');
+/** A list answer ("ubs, wise") counted per option; `n` is the number of people who answered the question at all. */
+const listOf = (evs: { props: EventProps }[], key: string) => { const lists = strs(evs, key).map((v) => v.split(',').map((x) => x.trim()).filter(Boolean)); return { n: lists.length, counts: countBy(lists.flat()) }; };
+const oneOf = (evs: { props: EventProps }[], key: string) => { const v = strs(evs, key); return { n: v.length, counts: countBy(v) }; };
+const avg = (evs: { props: EventProps }[], key: string) => withMean(prices(evs, key));
+/** People who answered a moment (latest answer each) and people who only skipped it. */
+function answers(events: Ev[], type: string) {
+  const last = latestPerUser(events, type), skipped = new Set(events.filter((e) => e.type === type && e.props.skipped === true).map((e) => e.uid));
+  for (const uid of last.keys()) skipped.delete(uid);
+  return { ans: [...last.values()] as Ev[], skipped: skipped.size };
+}
+
+function signupSummary(events: Ev[]) {
+  const { ans, skipped } = answers(events, 'm_signup');
+  return { answered: ans.length, skipped, occupation: oneOf(ans, 'occupation'), age: oneOf(ans, 'age'), country: oneOf(ans, 'country'), banks: listOf(ans, 'banks'), tracking: listOf(ans, 'tracking') };
+}
+
+/** Which way statements were prepared. A read without `anon_mode` is from before the choice existed, when every statement went through the on-device removal: it counts as 'clean'. */
+const modeOf = (e: { props: EventProps }): 'raw' | 'clean' => (e.props.anon_mode === 'raw' ? 'raw' : 'clean');
+/**
+ * Share of people who ticked "remove my personal details on my device first", from the statements read (event statement_read): reads and people per way,
+ * and `optIn` = people who read at least one statement that way / everybody who read one. Someone who used both counts in both, so the two people counts can add up to more than `readers`.
+ * The privacy questions (m_privacy) only exist for the 'clean' way: the screen is only shown there.
+ */
+function anonSummary(events: Ev[]) {
+  const reads = events.filter((e) => e.type === 'statement_read'), by = (m: 'raw' | 'clean') => reads.filter((e) => modeOf(e) === m);
+  const people = (xs: Ev[]) => new Set(xs.map((e) => e.uid)).size, readers = people(reads);
+  return { readers, raw: { reads: by('raw').length, people: people(by('raw')) }, clean: { reads: by('clean').length, people: people(by('clean')) }, optIn: pct(people(by('clean')), readers) };
+}
+
+/** The privacy screens side by side: the screen an account saw is the `variant` of its answer, else the variant on the account. */
+function privacySummary(users: readonly UserDoc[], events: Ev[]) {
+  const { ans, skipped } = answers(events, 'm_privacy'), variantOf = new Map(users.map((u) => [u.uid, u.variant]));
+  const seen = (e: Ev) => (VARIANTS as readonly string[]).includes(String(e.props.variant)) ? String(e.props.variant) : variantOf.get(e.uid);
+  const skippedBy = events.filter((e) => e.type === 'm_privacy' && e.props.skipped === true && !ans.some((a) => a.uid === e.uid));
+  const skippedUids = new Map(skippedBy.map((e) => [e.uid, seen(e)]));
+  return {
+    answered: ans.length, skipped,
+    anon: anonSummary(events),
+    byVariant: Object.fromEntries(VARIANTS.map((v) => {
+      const mine = ans.filter((e) => seen(e) === v);
+      return [v, { answered: mine.length, skipped: [...skippedUids.values()].filter((x) => x === v).length, understand: avg(mine, 'l_priv_understand'), trust: avg(mine, 'l_priv_trust'), see: avg(mine, 'l_priv_see') }];
+    })),
+  };
+}
+
+/**
+ * What people marked after the AI results. Precision = right / (everything they marked); name precision also counts "right name, wrong price";
+ * recall = (right + wrong price) / (those + the ones they say were missed). Only marked subscriptions count, so an unmarked one is in neither.
+ */
+function resultsSummary(events: Ev[]) {
+  const { ans, skipped } = answers(events, 'm_results'), sum = (k: string) => prices(ans, k).reduce((s, v) => s + v, 0);
+  const right = sum('right_count'), wrong = sum('wrong_count'), priceWrong = sum('price_wrong_count'), missed = sum('missed_count'), marked = right + wrong + priceWrong;
+  const lastVerdict = new Map<string, Ev>();
+  for (const e of events) if (e.type === 'sub_verdict' && typeof e.props.service === 'string') { const key = `${e.uid}\n${e.props.service}`, p = lastVerdict.get(key); if (!p || e.ts >= p.ts) lastVerdict.set(key, e); }
+  const byService = new Map<string, { right: number; wrong: number; wrong_price: number }>();
+  for (const e of lastVerdict.values()) {
+    const name = String(e.props.service), v = e.props.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== 'wrong_price') continue;
+    const t = byService.get(name) ?? { right: 0, wrong: 0, wrong_price: 0 }; t[v]++; byService.set(name, t);
+  }
+  const problems = [...byService].filter(([, t]) => t.wrong + t.wrong_price > 0).sort((a, b) => b[1].wrong + b[1].wrong_price - (a[1].wrong + a[1].wrong_price) || a[0].localeCompare(b[0])).slice(0, 8).map(([service, t]) => ({ service, ...t }));
+  return {
+    answered: ans.length, skipped, found: sum('found_count'), marked, right, wrong, priceWrong, missed,
+    precision: pct(right, marked), namePrecision: pct(right + priceWrong, marked), recall: pct(right + priceWrong, right + priceWrong + missed),
+    keepList: avg(ans, 'l_keep_list'), missedNames: strs(ans, 'missed').slice(0, 20), problems,
+    small: ans.length < 10 || marked < 30,   // too few people or marks to trust the percentages: the page says so
+    byMode: Object.fromEntries((['raw', 'clean'] as const).map((m) => [m, resultsByMode(ans.filter((e) => modeOf(e) === m))])),
+  };
+}
+/** Precision and recall of the AI results for one way of preparing the statement ('raw' or 'clean'): the question is whether the on-device removal changes what is found. */
+function resultsByMode(ans: Ev[]) {
+  const sum = (k: string) => prices(ans, k).reduce((s, v) => s + v, 0);
+  const right = sum('right_count'), wrong = sum('wrong_count'), priceWrong = sum('price_wrong_count'), missed = sum('missed_count'), marked = right + wrong + priceWrong;
+  return { answered: ans.length, marked, precision: pct(right, marked), recall: pct(right + priceWrong, right + priceWrong + missed) };
+}
+
+function cancelSummary(events: Ev[]) {
+  const { ans, skipped } = answers(events, 'm_cancel');
+  return {
+    answered: ans.length, skipped, pref: oneOf(ans, 'cancel_pref'), worry: listOf(ans, 'cancel_worry'), important: avg(ans, 'l_cancel_important'), trust: avg(ans, 'l_agent_trust'),
+    via: oneOf(ans, 'via'), outcome: oneOf(ans, 'outcome'),
+  };
+}
+
+/** The price questions, by price group (the group is on the account). Bargain and too-expensive are medians: the answer is a range, not a number. */
+function priceSummary(users: readonly UserDoc[], events: Ev[]) {
+  const { ans, skipped } = answers(events, 'm_price'), armOf = new Map(users.map((u) => [u.uid, u.arm]));
+  const block = (xs: Ev[]) => ({ answered: xs.length, planChoice: oneOf(xs, 'plan_choice'), bargain: avg(xs, 'price_bargain'), tooMuch: avg(xs, 'price_too_much') });
+  return {
+    skipped, ...block(ans), adsOk: oneOf(ans, 'ads_ok'), adFormat: listOf(ans, 'ad_format'), features: listOf(ans, 'premium_features'), decision: oneOf(ans, 'decision'),
+    byArm: ARMS.map((arm: Arm) => ({ arm, priceChf: PRICE_CHF[arm], ...block(ans.filter((e) => (armOf.get(e.uid) ?? e.arm) === arm)) })),
+  };
+}
+
+/** The final feedback. "Forced" = the answer says so (`forced: true`), else it came after FINAL_SURVEY_FORCE_FROM; everything else was filled in early. */
+function finalSummary(events: Ev[], forceFromMs: number | null) {
+  const { ans } = answers(events, 'm_final'), nps = prices(ans, 'nps');
+  const forced = ans.filter((e) => typeof e.props.forced === 'boolean' ? e.props.forced : forceFromMs != null && e.ts >= forceFromMs).length;
+  const prom = nps.filter((v) => v >= 9).length, det = nps.filter((v) => v <= 6).length;
+  return {
+    answered: ans.length, early: ans.length - forced, forced,
+    nps: { promoters: prom, passives: nps.length - prom - det, detractors: det, score: nps.length ? Math.round(((prom - det) / nps.length) * 100) : null, ...withMean(nps) },
+    pmf: { ...oneOf(ans, 'pmf'), veryDisappointed: pct(ans.filter((e) => e.props.pmf === 'very').length, strs(ans, 'pmf').length) },
+    easy: avg(ans, 'l_easy'), understand: avg(ans, 'l_understand'), needs: avg(ans, 'l_needs'), again: avg(ans, 'l_again'),
+    dataPref: oneOf(ans, 'data_pref'), followUp: ans.filter((e) => e.props.followup_ok === true).length, launch: ans.filter((e) => e.props.launch_ok === true).length,
+    oneThing: strs(ans, 'open_one_thing').slice(0, 20), worry: strs(ans, 'open_worry').slice(0, 20),
+  };
+}
+
+/** Everything the moments collected, as `moments` in GET /api/results. */
+export function momentsSummary(users: readonly UserDoc[], events: Ev[], forceFromMs: number | null) {
+  return { signup: signupSummary(events), privacy: privacySummary(users, events), results: resultsSummary(events), cancel: cancelSummary(events), price: priceSummary(users, events), final: finalSummary(events, forceFromMs) };
+}
+
 /** GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. */
 export async function handleResults(request: Request, d: Deps): Promise<Response> {
   const code = d.env.ADMIN_CODE;
@@ -226,7 +381,7 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
     };
   });
   const sizes = arms.map((a) => a.accounts);
-  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events) });
+  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
 }
 
 /** /api/agent: the cancel agent (same for free and ad-free accounts). A browser agent needs a worker with Chrome; none is connected to the hosted site yet, so say so. */

@@ -5,9 +5,9 @@ Rules of the pricing experiment: `docs/EXPERIMENT.md`.
 
 ## What a participant does
 1. Creates an account (email + password, consent box). Gets one of three prices, for life.
-2. Drops one or several bank CSVs (up to 5 files, 1 MB each, 3 MB together; other months, accounts or banks), or enters subscriptions by hand. The files are stripped separately and merged before looking for repeats, overlapping exports are counted once, and a statement added later is merged into the existing list. A 15 s simulated ad plays while the statement is read; only subscription names and prices are stored.
+2. Drops one or several bank CSVs (up to 5 files, 1 MB each, 3 MB together; other months, accounts or banks), or enters subscriptions by hand. By default the files are sent as they are (a PDF as rows of text); the box "Remove my personal details on my device first" removes personal details in the browser first. The server strips the files separately and merges them before looking for repeats, overlapping exports are counted once, and a statement added later is merged into the existing list. A 15 s simulated ad plays while the statement is read; only subscription names and prices are stored (the statement is not).
 3. Cancel -> "Do you really want to cancel X?" -> ad -> checklist with the service's account page. "I cancelled it" is self-reported.
-4. Every ad shows "Remove ads for CHF X a month" -> straight to Stripe Checkout (TEST card 4242 4242 4242 4242, hinted on Stripe's page) -> ads off -> three optional questions after paying.
+4. Every ad shows "Remove ads for CHF X a month" -> straight to Stripe Checkout (TEST card 4242 4242 4242 4242, hinted on Stripe's page) -> ads off. The optional price questions come after the offer is decided, whether the account pays or not (`docs/MOMENTS.md`, section 6).
 
 ## Setup checklist (what only you can do)
 1. **Firebase**: create a project; Authentication -> Email/Password on; Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).

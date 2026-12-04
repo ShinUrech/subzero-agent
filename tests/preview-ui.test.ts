@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { lastStep } from './helpers/steps.js';
+import { anonCalls, spyAnon } from './helpers/anon.js';
+import { preMarkPreview } from './helpers/moments.js';
+import { accountText, logOutViaChip } from './helpers/account.js';
 
 // The preview pages (public/preview*.html) must work with NO server behind them: only static files, as on a Vercel deployment without any keys.
 let server: Server, base: string, browser: Browser;
@@ -22,20 +26,22 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser.close(); server.close(); });
 
-async function open(path = '/preview'): Promise<{ p: Page; errors: string[] }> {
+/** `live`: moments to leave unanswered; all the others are pre-marked as done (tests/helpers/moments.ts). */
+async function open(path = '/preview', live: string[] = []): Promise<{ p: Page; errors: string[] }> {
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
   await p.clock.install();
+  await preMarkPreview(p, live);
   await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
   await p.goto(base + path);
   return { p, errors };
 }
 const TEST = { email: 'test@subzero.demo', pw: 'Subzero-test1' };
-/** Log in with the test account, download the fake bank statement, upload it and read it. Ends on the dashboard. */
-async function toDashboard(p: Page): Promise<void> {
+/** Log in with the test account, download the fake bank statement, upload it and read it. Ends on the dashboard. By default the statement is sent as it is (no review screen); `clean` ticks "Remove my personal details on my device first" and goes through the review. */
+async function toDashboard(p: Page, guess = false, clean = false): Promise<void> {
   await p.getByRole('button', { name: 'Fill it in' }).click();
   await p.getByRole('button', { name: 'Log in' }).click();
   await p.locator('.drop').waitFor();
@@ -43,11 +49,10 @@ async function toDashboard(p: Page): Promise<void> {
   const file = join(tmpdir(), `fake-${Date.now()}.csv`);
   await dl.saveAs(file);
   await p.locator('#f-file').setInputFiles(file);
+  if (clean) await p.locator('#f-anon').check();
   await p.getByRole('button', { name: 'Read my statement' }).click();
-  await p.locator('.pv').waitFor();                            // the on-device privacy review comes first
-  await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-  await p.locator('#g-count').fill('4'); await p.locator('#g-total').fill('60');   // the guess before the results
-  await p.getByRole('button', { name: 'Show my results' }).click();
+  if (guess) { await p.locator('#g-count').fill('4'); await p.locator('#g-total').fill('60'); await p.getByRole('button', { name: 'Continue' }).click(); }   // the guess comes before the statement is read
+  if (clean) { await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); }   // the on-device privacy review
   await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
   await p.clock.runFor(2000);
   await p.locator('.row').first().waitFor();
@@ -65,7 +70,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.locator('#a-email').fill('ada@example.org');
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.locator('.drop').waitFor();                         // new account lands on the upload screen
-    expect(await p.locator('#acct').innerText()).toContain('ada@example.org');
+    expect(await accountText(p)).toContain('ada@example.org');
     expect(errors).toEqual([]);
   });
 
@@ -78,7 +83,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
-    await p.getByRole('link', { name: 'Log out' }).click();
+    await logOutViaChip(p);
     await p.locator('#a-email').waitFor();
   });
 
@@ -94,11 +99,47 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
-  it('a file that is not a statement shows an error and a bad upload does not crash', async () => {
+  it('default upload: the fake statement is sent as it is, there is no review screen and the anonymizer is not called', async () => {
+    const { p, errors } = await open();
+    await spyAnon(p);
+    await p.reload();
+    await toDashboard(p);
+    expect(await p.locator('.row').count()).toBeGreaterThan(3);
+    expect(await p.locator('.pv').count()).toBe(0);
+    expect(await anonCalls(p)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('opt-in upload: the box leads through the on-device removal and its review screen first', async () => {
+    const { p, errors } = await open();
+    await spyAnon(p);
+    await p.reload();
+    await toDashboard(p, false, true);
+    expect(await p.locator('.row').count()).toBeGreaterThan(3);
+    expect((await anonCalls(p)).length).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  it('a file that is not a statement (sent as it is) is refused by the server after the ad, with a readable error', async () => {
     const { p } = await open();
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
+    await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
+    await p.clock.runFor(2000);
+    await p.locator('.err').waitFor();
+    expect(await p.locator('.err').innerText()).toContain('Could not find the date');
+    expect(await p.locator('.pv').count()).toBe(0);
+  });
+
+  it('opt-in: a file that is not a statement shows an error and a bad upload does not crash', async () => {
+    const { p } = await open();
+    await p.getByRole('button', { name: 'Fill it in' }).click();
+    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('.drop').waitFor();
+    await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.err').waitFor();                           // refused on the device, before the privacy review and before any ad
@@ -154,9 +195,14 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(await p.locator('.row').count()).toBe(8);
   });
 
-  it('the offer inside an ad leads to the fake checkout and back, ad-free, with the questions', async () => {
-    const { p, errors } = await open();
+  it('continuing an ad without the offer asks the price questions once; the offer in a later ad still leads to the fake checkout and back, ad-free', async () => {
+    const { p, errors } = await open('/preview', ['price']);
     await toDashboard(p);
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // the offer was passed by: now (and not before) the price questions
+    await lastStep(p);
+    await p.locator('#mm-n-price_bargain').fill('2.5'); await p.locator('#mm-n-price_too_much').fill('6');
+    await p.getByRole('button', { name: 'Send' }).click();
+    await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: "I'll do it myself" }).click();
     await p.locator('a.offer').click();
@@ -165,24 +211,24 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.getByRole('button', { name: 'Pay (test)' }).click();
     await p.waitForURL(/\/preview/);
     await p.clock.runFor(2000);
-    await p.getByText('Thank you, ads are off').waitFor();
-    await p.locator('#s-bargain').fill('2.5'); await p.locator('#s-dear').fill('6');
-    await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('.badge').innerText()).toMatch(/ad-free/i);
+    await p.locator('#acct .acct-chip').waitFor();
+    expect(await p.locator('#modal [data-q]').count()).toBe(0);   // asked before: never again
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    expect(await accountText(p)).toMatch(/ad-free/i);              // the badge is in the account sheet
     expect(errors).toEqual([]);
   });
 
-  it('leaving the checkout without paying shows the price questions, and nothing stays locked', async () => {
-    const { p, errors } = await open();
+  it('leaving the checkout without paying leaves nothing locked and the free tier as it was', async () => {
+    const { p, errors } = await open('/preview', ['price']);
     await toDashboard(p);
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();
+    await p.getByRole('button', { name: 'Skip' }).click();
+    await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: "I'll do it myself" }).click();
     await p.locator('a.offer').click();
     await p.waitForURL(/\/preview-checkout/);
     await p.getByRole('button', { name: 'Back' }).click();
-    await p.getByText('No problem').waitFor();
-    await p.locator('#s-bargain').fill('2'); await p.locator('#s-dear').fill('4.5');
-    await p.getByRole('button', { name: 'Send' }).click();
     await p.locator('.row').first().waitFor();
     expect(await p.locator('#veil').isHidden()).toBe(true);
     expect(await p.locator('.badge').count()).toBe(0);         // still on the free tier
@@ -248,9 +294,9 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
-  it('asks a guess before the results and three questions after them, once', async () => {
-    const { p, errors } = await open();
-    await toDashboard(p);
+  it('asks a guess before the statement is read and three questions after the results, once', async () => {
+    const { p, errors } = await open('/preview', ['guess', 'habits']);
+    await toDashboard(p, true);
     const events = () => p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].events as { type: string; props: Record<string, unknown> }[]; });
     await p.getByText('3 quick questions about your subscriptions').waitFor();
     await p.getByRole('button', { name: 'Answer' }).click();
@@ -267,14 +313,36 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
+  it('the mocked session carries what the feedback moments need, and events finish moments like on the server', async () => {
+    const { p, errors } = await open('/preview', ['signup', 'final']);
+    await p.getByRole('button', { name: 'Fill it in' }).click();
+    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('.drop').waitFor();
+    const call = (path: string, body?: unknown) => p.evaluate(async ([u, b]) => (await fetch(u as string, { method: 'POST', body: JSON.stringify(b ?? {}) })).json(), [path, body] as const) as Promise<{ variant: string; done: string[]; finalAt: number | null; finalRequired: boolean }>;
+    const a = await call('/api/session');
+    expect(['review', 'summary']).toContain(a.variant);
+    expect(a.done.sort()).toEqual(['cancel', 'guess', 'habits', 'price', 'privacy', 'results']);   // the pre-marked ones; signup and final are live
+    expect(a).toMatchObject({ finalAt: null, finalRequired: false });
+    await call('/api/event', { type: 'm_signup', props: { skipped: true } }); await call('/api/event', { type: 'm_final', props: { skipped: true } });
+    const b = await call('/api/session');
+    expect(b.done).toContain('signup'); expect(b.done).not.toContain('final'); expect(b.variant).toBe(a.variant);
+    await call('/api/event', { type: 'm_final', props: { nps: 9 } });
+    const c = await call('/api/session');
+    expect(c.done).toContain('final'); expect(c.finalAt).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
   it('lets the visitor pick the price group once logged in, and reset', async () => {
     const { p } = await open();
+    await p.getByRole('button', { name: 'Preview tools' }).click();                 // the tools start collapsed behind the round button
     expect(await p.locator('[aria-label="Price group"]').isDisabled()).toBe(true);   // nobody logged in yet
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
+    await p.getByRole('button', { name: 'Preview tools' }).click();                 // a tap outside the bar had closed it
     await p.locator('[aria-label="Price group"]').selectOption('p590');
     await p.locator('.drop').waitFor();
+    expect(await p.getByRole('button', { name: 'Reset preview' }).isVisible()).toBe(true);   // the open bar is remembered for this tab, also across the reload
     expect(await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].arm; })).toBe('p590');
     await p.getByRole('button', { name: 'Reset preview' }).click();
     await p.locator('#a-email').waitFor();

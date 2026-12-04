@@ -2,9 +2,14 @@
 // Pure DOM/SVG, no library. Everything is computed in the browser from the subscriptions already on the page.
 (() => {
   const NS = 'http://www.w3.org/2000/svg';
-  // Categorical slots, in fixed order (validated: scripts/validate_palette.js, light surface). Past 8 subscriptions the smallest fold into "Other".
-  const SLOTS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
-  const OTHER = '#94a3b8';
+  // Colours come from CSS custom properties (dash.css: --ser-1..8, --ser-other on .ins; --ink, --ink2, --hair from tokens.css), read once per render with getComputedStyle,
+  // because SVG attributes cannot reliably resolve var(). dash.css must be loaded (it always is with this script).
+  // Series ramp, in fixed order: brand blue, sky, ink, slate, green and tints/shades of those; each >= 3:1 on white (marks) and neighbours differ in lightness.
+  // Past 8 subscriptions the smallest fold into "Other". Names stay in the legend, the tooltip and the table, so colour is never the only cue.
+  const SLOTS = ['--ser-1', '--ser-2', '--ser-3', '--ser-4', '--ser-5', '--ser-6', '--ser-7', '--ser-8'];
+  const tokens = (host) => { const cs = getComputedStyle(host); return (name) => cs.getPropertyValue(name).trim(); };
+  // colour of a swatch: set through CSSOM (a style="" attribute is blocked by the CSP: style-src 'self')
+  const swatch = (color) => { const i = document.createElement('i'); i.style.background = color; return i; };
   const el = (tag, props = {}, ...kids) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v); }
@@ -38,13 +43,13 @@
 
   let months = 6;
 
-  function compute(subs, today) {
+  function compute(subs, today, tok) {
     const active = subs.filter((s) => !s.cancelled);
     const ranked = [...active].sort((a, b) => monthly(b) - monthly(a));
     const top = new Set(ranked.slice(0, SLOTS.length));
-    const series = active.filter((s) => top.has(s)).map((s, i) => ({ key: s.name, color: SLOTS[i], subs: [s] }));
+    const series = active.filter((s) => top.has(s)).map((s, i) => ({ key: s.name, color: tok(SLOTS[i]), subs: [s] }));
     const rest = active.filter((s) => !top.has(s));
-    if (rest.length) series.push({ key: 'Other', color: OTHER, subs: rest });
+    if (rest.length) series.push({ key: 'Other', color: tok('--ser-other'), subs: rest });
     const first = new Date(today.getFullYear(), today.getMonth(), 1);
     const labels = Array.from({ length: 12 }, (_, i) => addMonths(first, i));
     const end = new Date(first.getFullYear(), first.getMonth() + months, 0);
@@ -60,22 +65,22 @@
     return { active, series, grid, labels: labels.slice(0, months), approx };
   }
 
-  function chart(model, ctx, host) {
+  function chart(model, ctx, host, tok) {
     const { series, grid, labels } = model, n = labels.length;
     const totals = labels.map((_, c) => grid.reduce((a, row) => a + row[c], 0));
-    const W = Math.max(300, Math.round(ctx.width || 640)), H = 250, L = 40, R = 8, T = 22, B = 28, pw = W - L - R, ph = H - T - B;
+    const W = Math.max(300, Math.round(ctx.width || 640)), H = 250, L = 44, R = 8, T = 24, B = 30, pw = W - L - R, ph = H - T - B;
     const step = niceStep(Math.max(...totals, 1) * 1.05, 4), top = Math.ceil((Math.max(...totals, 1) * 1.05) / step) * step;
     const y = (v) => T + ph - (v / top) * ph, band = pw / n, bw = Math.min(24, band * 0.6);
     const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'ins-svg', role: 'group', 'aria-label': 'Spending per month for the next ' + n + ' months, by subscription' });
     for (let v = 0; v <= top + 1e-9; v += step) {
-      svg.append(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: '#e6eef6', 'stroke-width': 1 }));
-      const t = sv('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', fill: '#44566e', 'font-size': 11 }); t.textContent = String(Math.round(v)); svg.append(t);
+      svg.append(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: tok('--hair'), 'stroke-width': 1 }));
+      const t = sv('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', fill: tok('--ink2'), 'font-size': 12 }); t.textContent = String(Math.round(v)); svg.append(t);
     }
     const tip = el('div', { class: 'ins-tip', hidden: '' });
     const showTip = (c, cx) => {
       const rows = series.map((sr, i) => ({ sr, v: grid[i][c] })).filter((r) => r.v > 0.005).sort((a, b) => b.v - a.v);
       tip.replaceChildren(el('b', {}, labels[c].toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })), el('div', { class: 'ins-tv' }, ctx.money(totals[c])),
-        ...rows.map((r) => el('div', { class: 'ins-tr' }, el('i', { style: 'background:' + r.sr.color }), el('span', {}, r.sr.key), el('b', {}, ctx.money(r.v)))));
+        ...rows.map((r) => el('div', { class: 'ins-tr' }, swatch(r.sr.color), el('span', {}, r.sr.key), el('b', {}, ctx.money(r.v)))));
       tip.hidden = false;
       const box = host.getBoundingClientRect(), sb = svg.getBoundingClientRect(), px = sb.left - box.left + (cx / W) * sb.width;
       tip.style.left = Math.max(4, Math.min(px - tip.offsetWidth / 2, box.width - tip.offsetWidth - 4)) + 'px';
@@ -90,8 +95,8 @@
         g.append(sv('path', { fill: s.color, d: r ? `M${x},${yy + h}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${yy + h}Z` : `M${x},${yy}H${x + bw}V${yy + h}H${x}Z` }));
         base += s.v;
       });
-      if (totals[c] > 0.005 && (band >= 30 || totals[c] === Math.max(...totals))) { const t = sv('text', { x: cx, y: y(totals[c]) - 6, 'text-anchor': 'middle', fill: '#071a33', 'font-size': 11, 'font-weight': 600 }); t.textContent = String(Math.round(totals[c])); g.append(t); }
-      const lab = sv('text', { x: cx, y: H - 9, 'text-anchor': 'middle', fill: '#44566e', 'font-size': 12 }); lab.textContent = m.toLocaleDateString('en-GB', { month: band < 34 ? 'narrow' : 'short' }); g.append(lab);
+      if (totals[c] > 0.005 && (band >= 30 || totals[c] === Math.max(...totals))) { const t = sv('text', { x: cx, y: y(totals[c]) - 6, 'text-anchor': 'middle', fill: tok('--ink'), 'font-size': 13, 'font-weight': 600 }); t.textContent = String(Math.round(totals[c])); g.append(t); }
+      const lab = sv('text', { x: cx, y: H - 10, 'text-anchor': 'middle', fill: tok('--ink2'), 'font-size': 12 }); lab.textContent = m.toLocaleDateString('en-GB', { month: band < 34 ? 'narrow' : 'short' }); g.append(lab);
       // the hit target is the whole column band, much bigger than the bar
       const hit = sv('rect', { x: L + band * c, y: T, width: band, height: ph + B, fill: 'transparent', tabindex: 0, 'aria-label': m.toLocaleDateString('en-GB', { month: 'long' }) + ': ' + ctx.money(totals[c]) });
       hit.addEventListener('pointermove', () => showTip(c, cx)); hit.addEventListener('focus', () => showTip(c, cx));
@@ -106,7 +111,7 @@
     const active = (subs || []).filter((s) => !s.cancelled);
     if (!active.length) { host.hidden = true; host.replaceChildren(); return; }
     host.hidden = false;
-    const today = startOfDay(new Date()), model = compute(subs, today), money = ctx.money;
+    const today = startOfDay(new Date()), tok = tokens(host), model = compute(subs, today, tok), money = ctx.money;
     const perMonth = active.reduce((a, s) => a + monthly(s), 0), cancelled = subs.filter((s) => s.cancelled);
     const dated = active.flatMap((s) => charges(s, today, addMonths(today, 1)).map((d) => ({ s, d }))).sort((a, b) => a.d - b.d);
     const nextAll = active.flatMap((s) => charges(s, today, addMonths(today, 24)).slice(0, 1).map((d) => ({ s, d }))).sort((a, b) => a.d - b.d)[0];
@@ -117,9 +122,9 @@
 
     const figure = el('figure', { class: 'ins-fig' });
     const cs = getComputedStyle(host), width = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const { svg, tip } = chart(model, { money, width }, figure);
+    const { svg, tip } = chart(model, { money, width }, figure, tok);
     const toggle = el('div', { class: 'ins-range', role: 'group', 'aria-label': 'Time range' }, [3, 6, 12].map((m) => el('button', { type: 'button', class: 'opt' + (m === months ? ' on' : ''), 'aria-pressed': String(m === months), onclick: () => { months = m; wrapped(host, subs, ctx); } }, m + ' months')));
-    const legend = el('ul', { class: 'ins-legend' }, model.series.map((sr) => el('li', {}, el('i', { style: 'background:' + sr.color }), sr.key, el('small', {}, ' ' + money(sr.subs.reduce((a, s) => a + monthly(s), 0)) + '/mo'))));
+    const legend = el('ul', { class: 'ins-legend' }, model.series.map((sr) => el('li', {}, swatch(sr.color), sr.key, el('small', {}, ' ' + money(sr.subs.reduce((a, s) => a + monthly(s), 0)) + '/mo'))));
     const table = el('details', { class: 'ins-table' }, el('summary', {}, 'Show as a table'),
       el('div', { class: 'ins-scroll' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Subscription'), model.labels.map((m) => el('th', { class: 'num' }, m.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }))))),
         el('tbody', {}, model.series.map((sr, i) => el('tr', {}, el('td', {}, sr.key), model.grid[i].map((v) => el('td', { class: 'num' }, v ? v.toFixed(2) : '–')))),

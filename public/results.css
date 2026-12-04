@@ -1,0 +1,54 @@
+/* Team results page (/results and /preview-results), look "Day" like the rest of the product. Load after tokens.css, base.css and dash.css (header, .total); reads tokens only.
+   Nothing here is keyed on a privacy variant or a price arm: every group's row, in every table, is styled the same.
+   Contrast (computed, WCAG): --ink on white 17.4, --ink2 on white 7.5, --ink3 on white 5.14, --brand on white 6.2, white on --brand 6.2. Text is never below 13px; taps are 44px. */
+.rs-wrap { max-width:68rem; overflow-wrap:break-word; }   /* a table cell never breaks mid-word (the wrapper scrolls instead); free text below does */
+
+/* ---- header: logo, then (right) the "Team only" tag and the link back to the app. dash.css hides .pill on a phone, so these are their own classes. ---- */
+.rs-nav { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:0 var(--s3); min-width:0; }
+.rs-tag { padding:var(--s1) var(--s3); border:1px solid var(--line-strong); border-radius:var(--r-s); color:var(--ink2); font-size:var(--fs-2xs); letter-spacing:.06em; text-transform:uppercase; white-space:nowrap; }
+.rs-back { display:inline-flex; align-items:center; min-height:var(--tap); padding:0 var(--s1); font-weight:var(--fw-ui); font-size:var(--fs-s); text-align:right; }
+
+/* ---- the team-code gate: a login-like card (white, hairline, 2px ice rule on top, sharp corners) ---- */
+.rs-gate { display:grid; gap:var(--s3); max-width:30rem; padding:var(--s6); background:var(--ground); border:1px solid var(--line); border-top:2px solid var(--ice); border-radius:var(--r-m); }
+.rs-gate label { color:var(--ink); font-size:var(--fs-s); font-weight:var(--fw-ui); }
+.rs-gate input { display:block; width:100%; height:var(--tap-lg); margin:0; padding:0 var(--s3); font:400 var(--fs-m)/1.2 var(--font-text); color:var(--ink); background:var(--ground); border:1px solid var(--field-line); border-radius:var(--r-s); transition:border-color var(--d-fade) ease, box-shadow var(--d-fade) ease; }
+.rs-gate input:focus-visible { outline:var(--ring-w) solid var(--focus); outline-offset:var(--ring-off); border-color:var(--focus); }
+/* an error is shown without red: a heavier ink border, a "!" badge and the words (ink on white 17.4:1) */
+.rs-gate input[aria-invalid=true], .rs-gate input[aria-invalid=true]:focus-visible { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }
+.rs-gate .btn { width:100%; min-height:var(--tap-lg); }
+.err { margin:0; color:var(--ink); font-size:var(--fs-s); font-weight:var(--fw-ui); line-height:1.4; }
+.err:empty { display:none; }
+.err:not(:empty) { display:flex; gap:var(--s2); align-items:baseline; }
+.err:not(:empty)::before { content:"!"; flex:none; display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:var(--ink); color:var(--ground); font:var(--fw-strong) var(--fs-2xs)/1 var(--font-text); transform:translateY(-1px); }
+@media (max-width:559px) { .rs-gate { padding:var(--s5) var(--s4); } }
+
+/* ---- the numbers: flat sections on the white ground, hairlines instead of boxes ---- */
+.rs-out h3 { margin:var(--s6) 0 var(--s2); color:var(--ink); font-size:var(--fs-l); }
+.rs-out > h3:first-child { margin-top:var(--s5); }
+.rs-sub { margin:var(--s7) 0 0; padding-top:var(--s5); border-top:1px solid var(--line-strong); color:var(--ink); font-size:var(--fs-xl); letter-spacing:var(--tr-display); }
+.rs-out .note { color:var(--ink2); max-width:72ch; }
+
+/* a wide table scrolls inside its own wrapper, never the page; the edge shadows (they show only where more is hidden) are the cue, and the wrapper takes the keyboard focus */
+.rs-scroll { overflow-x:auto; overscroll-behavior-x:contain;
+  background:
+    linear-gradient(to right, var(--ground) 30%, transparent) left center / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--ground) 30%, transparent) right center / 2rem 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--ink) 26%, transparent), transparent) left center / .75rem 100% no-repeat scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--ink) 26%, transparent), transparent) right center / .75rem 100% no-repeat scroll; }
+.rs-scroll:focus-visible { outline:var(--ring-w) solid var(--focus); outline-offset:var(--ring-off); }
+.rs-scroll table { width:100%; border-collapse:collapse; font-size:var(--fs-s); line-height:1.4; }
+.rs-scroll table.rs-wide { min-width:38rem; }
+.rs-scroll th, .rs-scroll td { padding:var(--s3) var(--s3); border-top:1px solid var(--line); text-align:left; vertical-align:top; color:var(--ink); }
+.rs-scroll th:first-child, .rs-scroll td:first-child { padding-left:0; }
+.rs-scroll th:last-child, .rs-scroll td:last-child { padding-right:0; }
+.rs-scroll th { border-top:0; border-bottom:1px solid var(--line-strong); color:var(--ink2); font-size:var(--fs-xs); font-weight:var(--fw-ui); letter-spacing:var(--tr-small); vertical-align:bottom; }
+.rs-scroll .num { text-align:right; font-variant-numeric:tabular-nums; }
+.rs-scroll .rs-kv .num { text-align:left; }   /* a two-column "question / answer" table: the answers are sentences, not numbers */
+.rs-scroll .rs-kv td:first-child { width:34%; color:var(--ink2); }
+
+.rs-out ul { list-style:none; margin:var(--s2) 0 0; padding:0; }
+.rs-out li, .rs-out .note { overflow-wrap:anywhere; }
+.rs-out li { padding:var(--s3) 0; border-top:1px solid var(--line); }
+
+@media (max-width:559px) { .rs-scroll th, .rs-scroll td { padding:var(--s3) var(--s2); } .rs-scroll .rs-kv td:first-child { width:40%; } }
+@media (prefers-reduced-motion:reduce) { .rs-gate input { transition:none; } }

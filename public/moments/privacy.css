@@ -1,0 +1,15 @@
+/* Moment "privacy": the feedback strip at the end of the privacy review (the shared form styles are in /moments.css). It is a side note, not the main action:
+   a soft card, and a Send button that does not compete with "Find my subscriptions". One chrome for both variants. */
+.pv-feedback:empty { display:none; }
+.pv-feedback .mm-strip { background:var(--soft2); border:1px solid var(--line); border-radius:var(--r-m); padding:12px 14px 14px; margin-top:14px; }
+.pv-feedback .mm-q { margin-top:12px; } .pv-feedback .mm-q legend { font-size:var(--fs-s); font-weight:600; margin-bottom:6px; }
+.pv-feedback .mm-intro { font-size:var(--fs-s); margin:0; }
+.pv-feedback .note { margin:10px 0 0; font-size:var(--fs-xs); }
+/* Its two actions are the shared text link (brand, underlined, still 44px tall to tap), both the same, in one row: "Send feedback" and "Skip" no longer differ in border or colour, and the only pair of
+   full-width buttons on the sheet is "Find my subscriptions" / "Stop, send nothing" (primary and outlined secondary from base.css). */
+.pv-feedback .btns { margin-top:6px; flex-direction:row; flex-wrap:wrap; align-items:center; gap:0 var(--s2); }
+.pv-feedback .btns button, .pv-feedback .btns button.ghost { width:auto; min-height:var(--tap); padding:0 var(--s3); border-color:transparent; border-radius:var(--r-s); background:none; color:var(--brand); font-weight:var(--fw-ui); font-size:var(--fs-s); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.22em; }
+.pv-feedback .btns button:first-child { margin-left:calc(-1 * var(--s3)); }
+@media (hover:hover) { .pv-feedback.mm-host .btns button:hover:not(:disabled), .pv-feedback.mm-host .btns button.ghost:hover:not(:disabled) { background:var(--tint); } }
+.pv-feedback .mm-thanks { margin:0; padding:10px 14px; background:var(--soft2); border:1px solid var(--line); border-radius:var(--r-m); }
+@media (max-width:560px) { .pv-feedback .mm-strip { padding:10px 10px 12px; } }

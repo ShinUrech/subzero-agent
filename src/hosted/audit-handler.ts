@@ -5,7 +5,7 @@
  * (AI_BASE_URL + AI_MODEL + AI_API_KEY). The request body is never logged.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { MAX_STATEMENTS, minimizeStatements, parseAudit, type FoundSub } from '../audit.js';
+import { DirectionAmbiguousError, MAX_STATEMENTS, minimizeStatements, parseAudit, type FoundSub } from '../audit.js';
 import { usageCost } from '../pricing.js';
 import { lookupCancelPage } from './cancel-pages.js';
 
@@ -73,9 +73,11 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
   if (!call) return json({ error: 'Statement reading is not set up on this site.' }, 503);
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'Those files are too large (3 MB in total at most).' }, 413);
   // One statement as `csv`, or several as `csvs` (other months, accounts or banks).
-  let csvs: string[] = [];
+  // Optional `spending` ('negative' | 'positive'): the user's answer when a file did not say which sign is money out.
+  let csvs: string[] = [], spending: 'negative' | 'positive' | undefined;
   try {
-    const b = await request.json() as { csv?: unknown; csvs?: unknown };
+    const b = await request.json() as { csv?: unknown; csvs?: unknown; spending?: unknown };
+    if (b.spending != null) { if (b.spending !== 'negative' && b.spending !== 'positive') return json({ error: 'Bad request.' }, 400); spending = b.spending; }
     if (Array.isArray(b.csvs)) { if (!b.csvs.every((c) => typeof c === 'string' && c.trim())) return json({ error: 'Bad request.' }, 400); csvs = b.csvs as string[]; }
     else if (typeof b.csv === 'string' && b.csv) csvs = [b.csv];
   } catch { return json({ error: 'Bad request.' }, 400); }
@@ -87,7 +89,8 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
   if (sizes.reduce((a, n) => a + n, 0) > MAX_TOTAL) return json({ error: 'Those files are too large (3 MB in total at most).' }, 413);
 
   let minimal: string;
-  try { minimal = minimizeStatements(csvs); } catch (e) {
+  try { minimal = minimizeStatements(csvs, spending ? { spending } : {}); } catch (e) {
+    if (e instanceof DirectionAmbiguousError) return json({ error: e.message, code: e.code, ...(e.file !== undefined ? { file: e.file } : {}) }, 422);
     const msg = e instanceof Error ? e.message : 'Could not read that file.';
     const m = /^File (\d+): /.exec(msg);
     return json({ error: msg, ...(m ? { file: Number(m[1]) } : {}) }, 400);

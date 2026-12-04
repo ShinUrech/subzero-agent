@@ -105,9 +105,10 @@ describe('minimizeCsv', () => {
     expect(out).toEqual(['Booking date;Description;Amount', '2026-09-03;"DISNEY PLUS; EU";-13.90', '2026-10-03;"DISNEY PLUS; EU";-13.90']);
     expect(out.join()).not.toMatch(/CH93|1200|Main|Hans|Muster|ACME|Miete|Beispiel|8839201/);
   });
-  it('treats the more common sign as spending (Apple Card shows purchases as positive)', () => {
-    const out = minimizeCsv('Transaction Date,Description,Amount (CHF)\n2026-09-03,SPOTIFY,12.95\n2026-10-03,SPOTIFY,12.95\n2026-10-05,PAYMENT THANK YOU,-500\n');
-    expect(out.split('\n')).toEqual(['Transaction Date,Description,Amount (CHF)', '2026-09-03,SPOTIFY,12.95', '2026-10-03,SPOTIFY,12.95']);
+  it('does not guess the sign of a card statement that shows purchases as positive (Apple Card): fails closed, then obeys the user', () => {
+    const apple = 'Transaction Date,Description,Amount (CHF)\n2026-09-03,SPOTIFY,12.95\n2026-10-03,SPOTIFY,12.95\n2026-10-05,PAYMENT THANK YOU,-500\n';
+    expect(() => minimizeCsv(apple)).toThrow(/could not tell money in from money out.*Nothing was passed to the AI model/);
+    expect(minimizeCsv(apple, { spending: 'positive' }).split('\n')).toEqual(['Transaction Date,Description,Amount (CHF)', '2026-09-03,SPOTIFY,12.95', '2026-10-03,SPOTIFY,12.95']);
   });
   it('handles separate debit and credit columns', () => {
     const out = minimizeCsv('Datum;Text;Soll;Haben\n2026-09-03;NETFLIX;18.90;\n2026-10-03;NETFLIX;18.90;\n2026-10-25;ACME;;4200\n2026-11-25;ACME;;4200\n');
@@ -149,7 +150,7 @@ describe('minimizeCsv', () => {
     await expect(auditStatement('Date,Description,Amount\n2026-10-03,One-off shop,-9.90\n', async () => '')).rejects.toThrow(/No recurring charges/);
   });
   it('fails closed when the columns cannot be found: nothing is sent', () => {
-    expect(() => minimizeCsv('a,b,c\n1,2,3\n')).toThrow(/Nothing was sent/);
+    expect(() => minimizeCsv('a,b,c\n1,2,3\n')).toThrow(/Nothing was passed to the AI model/);
   });
 });
 
@@ -249,7 +250,7 @@ describe('minimizeStatements (several files)', () => {
     expect(out).not.toMatch(/Solde|80,00|74,00/);
   });
   it('names the unreadable file by position and sends nothing, and one file behaves exactly as before', () => {
-    expect(() => minimizeStatements([jan, 'a,b,c\n1,2,3\n'])).toThrow(/^File 2: .*Nothing was sent/);
+    expect(() => minimizeStatements([jan, 'a,b,c\n1,2,3\n'])).toThrow(/^File 2: .*Nothing was passed to the AI model/);
     expect(minimizeStatements([jan])).toBe(minimizeCsv(jan));
   });
 });

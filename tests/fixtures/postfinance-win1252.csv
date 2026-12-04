@@ -1,0 +1,30 @@
+"Buchungsart:";"Alle Buchungen";
+"Konto:";"CH4431999123000889012";
+"Name:";"Fakemann Lukas";
+"Von:";"2026-01-01";
+"Bis:";"2026-06-30";
+"Kategorie:";"Alle";
+"Währung:";"CHF";
+
+"Buchungsdatum";"Avisierungstext";"Gutschrift in CHF";"Lastschrift in CHF";"Label";"Kategorie"
+"2026-06-28";"Kauf/Dienstleistung vom 27.06.2026 Karten Nr. 54127534 TINDER GOLD";"";"-29.90";"";""
+"2026-06-25";"Gutschrift Auftraggeber: Fakewerk AG Mitteilungen: Lohn Juni Lukas Fakemann";"5400.00";"";"";""
+"2026-06-23";"TWINT Zahlung an Max Muster";"";"-18.00";"";""
+"2026-06-18";"Praxis Dr. med. Anna Keller Rechnung";"";"-150.00";"";""
+"2026-06-17";"Kauf/Dienstleistung vom 16.06.2026 Karten Nr. 54127534 MIGROS FAKEBURG HB";"";"-74.62";"";""
+"2026-06-12";"TWINT Gianni Rossi";"";"-50.00";"";""
+"2026-06-09";"Kauf/Dienstleistung vom 08.06.2026 Karten Nr. 54127534 SPOTIFY P3A91C6";"";"-12.95";"";""
+"2026-06-06";"Kauf/Dienstleistung vom 05.06.2026 Karten Nr. 54127534 NETFLIX.COM";"";"-17.90";"";""
+"2026-06-05";"Alimente Kind Sophie Fakemann";"";"-800.00";"";""
+"2026-06-03";"Kauf/Dienstleistung vom 02.06.2026 Karten Nr. 54127534 DISNEY PLUS";"";"-13.90";"";""
+"2026-06-01";"Zahlungsauftrag Heidi Hauser Mietzins Musterweg 12";"";"-1450.00";"";"Wohnen"
+"2026-05-28";"Kauf/Dienstleistung vom 27.05.2026 Karten Nr. 54127534 TINDER GOLD";"";"-29.90";"";""
+"2026-05-25";"Gutschrift Auftraggeber: Fakewerk AG Mitteilungen: Lohn Mai Lukas Fakemann";"5400.00";"";"";""
+"2026-05-09";"Kauf/Dienstleistung vom 08.05.2026 Karten Nr. 54127534 SPOTIFY P3A91C5";"";"-12.95";"";""
+"2026-05-06";"Kauf/Dienstleistung vom 05.05.2026 Karten Nr. 54127534 NETFLIX.COM";"";"-17.90";"";""
+"2026-05-03";"Kauf/Dienstleistung vom 02.05.2026 Karten Nr. 54127534 DISNEY PLUS";"";"-13.90";"";""
+"2026-05-01";"Zahlungsauftrag Heidi Hauser Mietzins Musterweg 12";"";"-1450.00";"";"Wohnen"
+"2026-04-25";"Gutschrift Auftraggeber: Fakewerk AG Mitteilungen: Lohn April Lukas Fakemann";"5400.00";"";"";""
+"2026-04-09";"Kauf/Dienstleistung vom 08.04.2026 Karten Nr. 54127534 SPOTIFY P3A91C4";"";"-12.95";"";""
+"2026-04-06";"Kauf/Dienstleistung vom 05.04.2026 Karten Nr. 54127534 NETFLIX.COM";"";"-17.90";"";""
+"2026-04-03";"Kauf/Dienstleistung vom 02.04.2026 Karten Nr. 54127534 DISNEY PLUS";"";"-13.90";"";""

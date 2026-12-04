@@ -64,45 +64,116 @@ export function parseAudit(stdout: string, seconds = 0): AuditResult {
   return { currency: text(j.currency, 3) ?? 'CHF', subs, stats: { seconds, costUsd: typeof env.total_cost_usd === 'number' ? env.total_cost_usd : null } };
 }
 
-/** Splits one CSV/TSV line, honouring "quoted, fields". */
-function splitLine(line: string, sep: string): string[] {
-  const out: string[] = []; let cur = '', q = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (c === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
-    else if (c === sep && !q) { out.push(cur); cur = ''; } else cur += c;
+/**
+ * Splits CSV/TSV text into records. Quotes are parsed BEFORE lines are split, so a quoted cell may hold line breaks, separators and
+ * "" quotes (banks wrap long descriptions over several lines). A quote only opens at the start of a cell, so a stray quote in the
+ * middle of a header line cannot swallow the file.
+ */
+function parseRecords(text: string, sep: string): string[][] {
+  const out: string[][] = [];
+  let row: string[] = [], cur = '', quoted = false, hadQuote = false;
+  const endField = () => { row.push(cur); cur = ''; hadQuote = false; };
+  const endRow = () => { endField(); out.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else quoted = false; } else cur += c;
+    } else if (c === '"' && !hadQuote && cur.trim() === '') { quoted = true; hadQuote = true; cur = ''; }
+    else if (c === sep) endField();
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; endRow(); }
+    else cur += c;
   }
-  out.push(cur);
+  if (cur !== '' || row.length) endRow();
   return out;
 }
 const quote = (v: string) => (/[",;\t\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
-const DATE_RE = /date|datum|data\b|fecha|buchung|booking|valuta/i;
-const TEXT_RE = /desc|text|texte|merchant|payee|beschreib|d[ée]tails?|libell|empf|verwendung|causale|motivo|concepto/i;
-const DEBIT_RE = /debit|soll|belastung|d[ée]bit|addebit|ausgang/i;
-const CREDIT_RE = /credit|haben|gutschrift|cr[ée]dit|accredit|eingang/i;
+// ---- column semantics ------------------------------------------------------------------------------------------------------
+/** Date columns. "Buchungstext"/"Booking text" are descriptions, not dates; "Valuta" is a date only when its values say so. */
+const DATE_NAME = /date|datum|\bdata\b|fecha|buchungstag|^buchung$|\bbooked\b|\bbooking\b(?!\s*(?:text|type|ref))|valuta|wertstellung|started|completed/i;
+const DEBIT_RE = /debit|soll|belastung|d[ée]bit|addebit|ausgang|lastschrift|abbuchung|ausgaben|uscite|paid out|money out|withdraw/i;
+const CREDIT_RE = /credit|haben|gutschrift|cr[ée]dit|accredit|eingang|entrate|paid in|money in|deposit/i;
 /** "Argent entrant/sortant" (Revolut FR), "Betrag", "Importo", "Montant", "Amount", "Valeur"... never balances (Solde, Saldo, Balance). */
 const AMOUNT_RE = /amount|betrag|montant|importo|importe|valeur|value|summe|argent|entrant|sortant/i;
 const BALANCE_RE = /solde|saldo|balance|kontostand/i;
-/** Bank-side wording of transfers, standing orders and incoming money: people's names live here, subscriptions do not. */
-const NOT_A_SUBSCRIPTION = /dauerauftrag|standing order|ordre permanent|virement|[uü]berweisung|bank transfer|payment to|zahlung an|gutschrift|salary|lohn\b|salaire|gehalt|e-?banking|twint (an|von|to|from)|paiement envoy|change en|retrait d.esp|bargeldbezug|geldautomat|cash withdrawal|atm withdrawal|recharge|vers le compte|top.?up/i;
+/** Columns that look like money by name but are not (card and account numbers, references, currency codes, rates). */
+const NOT_MONEY = /card|karte|carte|iban|konto|account|number|nummer|\bnr\b|\bid\b|referenz|reference|currency|w[äa]hrung|devise|\bcurr\b|rate|kurs/i;
+/** Bank-side wording of transfers, standing orders and incoming money, plus rent, alimony and debt collection: people's names and addresses live here, subscriptions do not. */
+const NOT_A_SUBSCRIPTION = /dauerauftrag|standing order|ordre permanent|virement|\bvir\b|[uü]berweisung|bank transfer|\btransfer\b|sent money|payment to|zahlung an|gutschrift|salary|lohn\b|salaire|gehalt|e-?banking|twint (an|von|to|from)|paiement envoy|change en|retrait d.esp|bargeldbezug|geldautomat|cash withdrawal|atm withdrawal|\batm\b|recharge|vers le compte|top.?up|\bmiete\b|mietzins|\bloyer\b|\brent\b|alimente|betreibung|steueramt|zahlungsauftrag|poursuite/i;
+/** Columns that say what KIND of booking a row is ("TRANSFER", "Dauerauftrag"): read to drop rows, never sent. */
+const TYPE_NAME = /^(?:type|typ|art|buchungsart|umsatzart|activity type|transaction type|transaktionsart)$/i;
 
-/** "1'234.50", "1.234,50", "CHF -18.90", "(18.90)", "18.90-" -> number (NaN when it is not one). */
+type Kind = 'date' | 'balance' | 'debit' | 'credit' | 'signed' | 'amount' | 'text' | 'other';
+/** 0 = the description proper, 1 = a booking-text column, 2 = a payee column (mostly people's names), -1 = not a text column. */
+const textTier = (n: string) =>
+  /verwendung|zweck|beschreib|descri|libell|avisierung|merchant|causale|motivo|concepto|dettagli|activity name|^details?$|^texte?$/i.test(n) ? 0
+    : /text|d[ée]tails?/i.test(n) ? 1 : /empf|payee/i.test(n) ? 2 : -1;
+/** A booking date beats a plain date, which beats a value/settlement date. */
+const dateRank = (n: string) => (/valuta|wert|valeur|value|completed|abschluss|settle|posted/i.test(n) ? 2 : /buchung|booking|booked|started|op[ée]ration|transaction/i.test(n) ? 0 : 1);
+
+function kindOf(name: string): Kind {
+  const n = name.trim();
+  if (!n) return 'other';
+  if (BALANCE_RE.test(n)) return 'balance';
+  if (DATE_NAME.test(n) && !/text|zweck|descr|beschreib|libell/i.test(n)) return 'date';
+  if (!NOT_MONEY.test(n)) {
+    const d = DEBIT_RE.test(n), c = CREDIT_RE.test(n);
+    if (d && c) return 'signed';   // "Credit/Debit Amount" (one signed column) or a Debit/Credit marker column: the values tell which
+    if (d) return 'debit';
+    if (c) return 'credit';
+    if (AMOUNT_RE.test(n)) return 'amount';
+  }
+  return textTier(n) >= 0 ? 'text' : 'other';
+}
+
+const DATE_VALUE = [
+  /\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b/, /\b\d{1,2}[-./]\d{1,2}[-./](?:\d{4}|\d{2})\b/,
+  /\b\d{1,2}\.?\s+\p{L}{3,9}\.?,?\s+\d{2,4}\b/u, /\b\p{L}{3,9}\.?\s+\d{1,2},?\s+\d{4}\b/u, /^\d{8}$/,
+];
+const isDate = (s: string) => s.length > 0 && s.length <= 32 && DATE_VALUE.some((re) => re.test(s));
+/** Something that is only a number: "-1'234.50", "1.200,00 H", "CHF -18.90", "(18.90)", "18.90-", "-16,90 CHF". */
+const AMOUNT_CELL = /^[+\-‐-―−(]?\s*(?:[A-Za-z]{1,3}\.?\s*)?[+\-‐-―−]?\s*\d[\d.,'’   ]*\s*[)+\-‐-―−]?\s*(?:[A-Za-z€$£]{1,5})?$/;
+const isNum = (s: string) => s.length <= 40 && AMOUNT_CELL.test(s);
+
+/** Soll/Haben, Debit/Credit written next to the number: "1.200,00 H", "S 59,00", "59.00 CR". */
+function marker(t: string): 'debit' | 'credit' | null {
+  const m = /(?:^|[\d\s.,)])([A-Za-z]{1,6})\s*$/.exec(t) ?? /^\s*([A-Za-z]{1,5})\s*[-+(]?\s*\d/.exec(t);
+  const w = m?.[1]?.toUpperCase();
+  return !w ? null : /^(?:S|SOLL|D|DR|DB|DEBIT)$/.test(w) ? 'debit' : /^(?:H|HABEN|C|CR|CREDIT)$/.test(w) ? 'credit' : null;
+}
+
+/**
+ * "1'234.50", "1.234,50", "1,234", "CHF -18.90", "(18.90)", "18.90-", "1.200,00 H" -> number (NaN when it is not one).
+ * A single separator followed by exactly three digits is a thousands separator ("1,234" and "1.234" are both 1234: money has
+ * two decimals), unless the integer part is 0. S/D/Soll/Debit marks money out (negative), H/C/Haben/Credit money in. Every dash
+ * variant counts as a minus sign (U+2010..2015, U+2212).
+ */
 export function parseAmount(raw: string): number {
-  let t = raw.trim().replace(/[−–]/g, '-');
-  const neg = /^\(.*\)$/.test(t) || t.includes('-');
+  let t = raw.trim().replace(/[‐-―−]/g, '-');
+  const mark = marker(t);
+  const neg = mark === 'debit' || (mark !== 'credit' && (/^\(.*\)$/.test(t) || t.includes('-')));
   t = t.replace(/[^0-9.,]/g, '');
   const lastDot = t.lastIndexOf('.'), lastCom = t.lastIndexOf(',');
-  t = lastCom > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  if (lastDot >= 0 && lastCom >= 0) t = lastCom > lastDot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (lastDot >= 0 || lastCom >= 0) {
+    const parts = t.split(lastDot >= 0 ? '.' : ','), tail = parts[parts.length - 1]!;
+    t = parts.length > 2 || (tail.length === 3 && parts[0] !== '0' && parts[0] !== '') ? parts.join('') : parts.join('.');
+  }
   const n = Number(t);
   return Number.isFinite(n) && t !== '' ? (neg ? -n : n) : NaN;
 }
 
-/** Removes IBANs, card digits, e-mail addresses, phone and reference numbers from a description. */
+/** Removes IBANs, card digits, e-mail addresses (also written "[at]", "(at)", "[dot]"), phone, policy and reference numbers from a description. */
 export function scrubDescription(d: string): string {
+  const AT = String.raw`(?:@|\s*[\[({]\s*(?:at|ät|@)\s*[\])}]\s*)`, DOT = String.raw`(?:\.|\s*[\[({]\s*dot\s*[\])}]\s*)`;
+  const email = new RegExp(String.raw`[\w.+-]+${AT}[\w-]+(?:${DOT}[\w-]+)+`, 'gi');
+  const iban = (m: string) => (m.replace(/[^A-Za-z0-9]/g, '').length >= 15 ? ' ' : m);   // an IBAN has 15..34 characters
   return d
-    .replace(/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{1,4}){3,}\b/g, ' ')
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, ' ')
+    .replace(email, ' ')
+    .replace(/\b[A-Z]{2}\d{2}(?:[\s.-]?[A-Z]{4})?(?:[\s.-]?(?=[A-Z0-9]*\d)[A-Z0-9]{1,4}){3,}\b/g, iban)   // CH44 3199.. / CH44-3199-.. / CH4431999123..
+    .replace(/\b[a-z]{2}\d{2}(?:[\s.-]?\d{1,4}){3,}\b/gi, iban)
+    .replace(/\b(?:EREF|KREF|MREF|CRED|BIC)[+:]\s*\S+/g, ' ')                                                  // SEPA reference tags
+    .replace(/\b(?:karten?(?:nummer|nr\.?)?|card|carte)\b\.?\s*(?:nr\.?|no\.?|n°|nummer|number)?\s*\d{4}(?:[\s-]?\d{2,4}){0,3},?/gi, ' ')   // "Karte 3456", "Karte Nr. 54127534"
     .replace(/[x*•]{2,}\s?\d{2,4}/gi, ' ')
     .replace(/\+?\d[\d ()/.-]{6,}\d/g, ' ')
     .replace(/\d{5,}/g, ' ')
@@ -110,11 +181,26 @@ export function scrubDescription(d: string): string {
 }
 const merchantKey = (d: string) => d.toLowerCase().replace(/[0-9]+/g, ' ').replace(/[^\p{L}+ ]/gu, ' ').replace(/\s+/g, ' ').trim();
 
+/** Thrown when a file does not say which amounts are money out. The caller shows a question and may retry with `spending`. */
+export class DirectionAmbiguousError extends Error {
+  readonly code = 'ambiguous-direction';
+  file?: number;
+  constructor(message: string, file?: number) { super(message); this.name = 'DirectionAmbiguousError'; if (file !== undefined) this.file = file; }
+}
+export interface MinimizeOptions {
+  /** The user's answer when the sign is ambiguous: which sign marks spending in the single amount column. Ignored when the file is explicit. */
+  spending?: 'negative' | 'positive';
+}
+
 /**
  * Data minimisation. Only three things leave this server: the date, a scrubbed description and the amount.
- *  1. columns: everything but date, description and amount is dropped (account numbers, balances, names, references);
+ *  1. columns: everything but date, description and amount is dropped (account numbers, balances, names, references). Columns are
+ *     chosen by their header AND by their values (a "Valuta" column is a date only if it holds dates; "Betrag Detail" is not the
+ *     amount if it is empty; a balance column is never the amount);
  *  2. rows: only spending that repeats (same merchant at least twice) is kept; one-off payments, transfers, standing orders and
- *     incoming money (salary, refunds from people) are dropped, which also removes most personal names;
+ *     incoming money (salary, refunds from people) are dropped, which also removes most personal names. Money in vs money out comes
+ *     from the file's own semantics (separate debit/credit columns, an S/H or D/C marker, explicit signs). It FAILS CLOSED: if the
+ *     file does not say (fewer than half of the rows negative and no marker; a 30 percent rule would still read a credit-card file with a few refunds the wrong way round) nothing is sent and the caller gets a DirectionAmbiguousError;
  *  3. text: IBANs, card digits, e-mails, phone and reference numbers are cut out of the descriptions that remain.
  * The header row is searched for in the whole file (banks put account summaries first and one table per currency); the first table
  * with transactions is used. Fails closed: if no such table is found, nothing is sent. Heuristic, not a guarantee: a monthly
@@ -122,57 +208,110 @@ const merchantKey = (d: string) => d.toLowerCase().replace(/[0-9]+/g, ' ').repla
  */
 /** One statement reduced to its spending rows: [date, scrubbed description, amount as written], plus how the file names and separates them. */
 interface Spending { sep: string; header: [string, string, string]; rows: [string, string, string][] }
+interface Plan { iDate: number; iText: number[]; iFilter: number[]; outCol: number; spend: (f: string[]) => boolean }
 
-function spendingRows(csv: string): Spending {
-  const lines = csv.replace(/\r/g, '').split('\n');
-  const sepOf = (l: string) => [';', '\t', ','].map((c) => [c, l.split(c).length] as const).sort((x, y) => y[1] - x[1])[0]![0];
-  const blank = (f: string[]) => f.every((c) => !c.trim());
+const NO_TABLE = 'Could not find a table with date, description and amount columns. Rename those headers (or delete the other columns) and try again. Nothing was passed to the AI model.';
+const NO_DESCRIPTION = 'Could not tell which column holds the description of each payment (looked for headers like Description, Text, Verwendungszweck, Libellé). Rename that header and try again. Nothing was passed to the AI model.';
+const AMBIGUOUS = 'We could not tell money in from money out in this file: it has no debit/credit columns or S/H marker, and fewer than half of the amounts are negative, so we cannot tell which sign is spending. Nothing was passed to the AI model.';
+const DEBIT_MARKS = new Set(['S', 'D', 'DR', 'DB', 'SOLL', 'DEBIT', 'DBIT']), CREDIT_MARKS = new Set(['H', 'C', 'CR', 'HABEN', 'CREDIT', 'CRDT', 'GUTSCHRIFT']);
+const MARKER_NAME = /s\/h|soll|haben|d\/c|c\/d|cr\/dr|dr\/cr|debit|credit|indicator|kennz|vorzeichen|\bsign\b|^dc$|^sh$/i;
 
-  /** Where do the columns sit in this line, if it is a header row? */
-  const headerAt = (l: string) => {
-    const sep = sepOf(l), names = splitLine(l, sep);
-    const iDate = names.findIndex((n) => DATE_RE.test(n));
-    const iText = names.findIndex((n, i) => i !== iDate && TEXT_RE.test(n));
-    const iDebit = names.findIndex((n, i) => i !== iDate && i !== iText && DEBIT_RE.test(n));
-    const iCredit = names.findIndex((n, i) => i !== iDate && i !== iText && CREDIT_RE.test(n));
-    const iAmount = names.findIndex((n, i) => i !== iDate && i !== iText && AMOUNT_RE.test(n) && !BALANCE_RE.test(n));
-    const amountCols = iAmount >= 0 ? [iAmount] : [iDebit, iCredit].filter((i) => i >= 0);
-    return iDate >= 0 && iText >= 0 && amountCols.length ? { sep, names, iDate, iText, iAmount, iDebit, amountCols } : null;
-  };
+/** Decides, from the header AND the values, which columns are date, description and amount, and which rows are money out. */
+function plan(names: string[], all: string[][], opts: MinimizeOptions): Plan | 'description' | null {
+  const kinds = names.map(kindOf);
+  const cell = (f: string[], i: number) => (f[i] ?? '').trim();
+  const idx = (...ks: Kind[]) => kinds.flatMap((k, i) => (ks.includes(k) ? [i] : []));
+  const shareOf = (rows: string[][], i: number, ok: (s: string) => boolean) => rows.reduce((a, f) => a + (ok(cell(f, i)) ? 1 : 0), 0) / (rows.length || 1);
+
+  const iDate = idx('date').filter((i) => shareOf(all, i, isDate) >= 0.6).sort((a, b) => dateRank(names[a]!) - dateRank(names[b]!) || a - b)[0];
+  if (iDate === undefined) return null;
+  const body = all.filter((f) => isDate(cell(f, iDate)));   // footers, disclaimers and totals have no date
+
+  // amount: a debit and/or credit pair, or one signed column, whichever is actually filled
+  const best = (...ks: Kind[]) => idx(...ks).map((i) => [i, shareOf(body, i, isNum)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? -1;
+  const iDebit = best('debit'), iCredit = best('credit'), iSingle = best('amount', 'signed');
+  if (iDebit < 0 && iCredit < 0 && iSingle < 0) return null;
+  const dcFill = body.filter((f) => (iDebit >= 0 && isNum(cell(f, iDebit))) || (iCredit >= 0 && isNum(cell(f, iCredit)))).length;
+  const singleFill = iSingle >= 0 ? body.filter((f) => isNum(cell(f, iSingle))).length : 0;
+  const useDC = (iDebit >= 0 || iCredit >= 0) && dcFill >= singleFill;
+  const nonZero = (s: string) => isNum(s) && parseAmount(s) !== 0;
+
+  // description: the best-ranked column that holds text; numbered siblings (Beschreibung1..3) belong together
+  const texts = idx('text').filter((i) => shareOf(body, i, (s) => s.length >= 2 && /\p{L}/u.test(s)) >= 0.5).sort((a, b) => textTier(names[a]!) - textTier(names[b]!) || a - b);
+  if (!texts.length) return 'description';
+  const stem = /^(.*\D)\s*\d$/.exec(names[texts[0]!]!)?.[1]?.trim().toLowerCase();
+  const iText = stem ? idx('text').filter((i) => /^(.*\D)\s*\d$/.exec(names[i]!)?.[1]?.trim().toLowerCase() === stem && shareOf(body, i, (s) => /\p{L}/u.test(s)) >= 0.05) : [texts[0]!];
+  const iFilter = [...new Set([...idx('text'), ...names.flatMap((n, i) => (TYPE_NAME.test(n.trim()) ? [i] : []))])];
+  const base = { iDate, iText, iFilter };
+
+  if (useDC) {
+    const out = iDebit >= 0 ? iDebit : iCredit;
+    return { ...base, outCol: out, spend: (f) => iDebit >= 0 && nonZero(cell(f, iDebit)) };
+  }
+
+  // one amount column: a separate marker column wins, then letters inside the numbers, then the signs
+  const iMark = names.findIndex((n, i) => {
+    if (i === iSingle || i === iDate || ['text', 'date', 'balance'].includes(kinds[i]!)) return false;
+    const vals = body.map((f) => cell(f, i).toUpperCase()).filter(Boolean);
+    if (vals.length < body.length * 0.5 || vals.length === 0) return false;
+    const known = vals.filter((v) => DEBIT_MARKS.has(v) || CREDIT_MARKS.has(v)).length;
+    return known >= vals.length * 0.9 && ((vals.some((v) => DEBIT_MARKS.has(v)) && vals.some((v) => CREDIT_MARKS.has(v))) || MARKER_NAME.test(n));
+  });
+  if (iMark >= 0) return { ...base, outCol: iSingle, spend: (f) => nonZero(cell(f, iSingle)) && DEBIT_MARKS.has(cell(f, iMark).toUpperCase()) };
+
+  const vals = body.map((f) => cell(f, iSingle)).filter(isNum);
+  const nums = vals.map(parseAmount).filter((n) => Number.isFinite(n) && n !== 0);
+  const neg = nums.filter((n) => n < 0).length;
+  const marked = vals.filter((v) => marker(v)).length;
+  let spendNegative: boolean;
+  if (marked > 0 && marked >= vals.length * 0.5) spendNegative = true;                     // "59,00 S" / "1.200,00 H"
+  else if (neg > 0 && vals.some((v) => /^\s*\+/.test(v))) spendNegative = true;             // "+4200.00" next to "-18.90": both signs are explicit
+  else if (opts.spending) spendNegative = opts.spending === 'negative';                      // the user told us
+  else if (nums.length === 0 || neg / nums.length >= 0.5) spendNegative = true;
+  else throw new DirectionAmbiguousError(AMBIGUOUS);
+  return { ...base, outCol: iSingle, spend: (f) => { const n = parseAmount(cell(f, iSingle)); return Number.isFinite(n) && n !== 0 && (n < 0) === spendNegative; } };
+}
+
+function spendingRows(csv: string, opts: MinimizeOptions = {}): Spending {
+  const text = csv.replace(/^(?:﻿|ï»¿)/, '');
+  let best: { sep: string; names: string[]; body: string[][]; p: Plan } | null = null;
+  let ambiguous: DirectionAmbiguousError | null = null, noDescription = false;
 
   // Banks put summaries, account details and one table per currency in one file: use the first table that has transactions.
-  let table: ReturnType<typeof headerAt> = null, rows: string[][] = [];
-  for (let n = 0; n < lines.length && !rows.length; n++) {
-    const h = lines[n]?.trim() ? headerAt(lines[n]!) : null;
-    if (!h) continue;
-    const body: string[][] = [];
-    for (let m = n + 1; m < lines.length; m++) {
-      const l = lines[m]!;
-      const f = splitLine(l, h.sep);
-      if (!l.trim() || blank(f) || /^-{3,}/.test(l.trim()) || /^total\b/i.test((f[0] ?? '').trim())) break;   // end of this table
-      body.push(f);
+  // The separator is not guessed from a line: each candidate is tried on the whole text and the one that yields most rows wins.
+  for (const sep of [';', '\t', ',']) {
+    const recs = parseRecords(text, sep);
+    for (let n = 0; n < recs.length; n++) {
+      const names = recs[n]!.map((c) => c.replace(/\s+/g, ' ').trim());
+      const ks = names.map(kindOf);
+      if (!ks.includes('date') || !ks.some((k) => k === 'amount' || k === 'signed' || k === 'debit' || k === 'credit')) continue;
+      const body: string[][] = [];
+      for (let m = n + 1; m < recs.length; m++) {
+        const f = recs[m]!, first = (f[0] ?? '').trim();
+        if (f.every((c) => !c.trim()) || /^-{3,}/.test(first) || /^total\b/i.test(first)) break;   // end of this table
+        body.push(f);
+      }
+      if (!body.length) continue;
+      let p: Plan | 'description' | null;
+      try { p = plan(names, body, opts); } catch (e) { if (e instanceof DirectionAmbiguousError) { ambiguous ??= e; break; } throw e; }
+      if (p === 'description') { noDescription = true; continue; }
+      if (p) { if (!best || body.length > best.body.length) best = { sep, names, body, p }; break; }
     }
-    if (body.length) { table = h; rows = body; }
   }
-  if (!table) {
-    throw new Error('Could not find a table with date, description and amount columns. Rename those headers (or delete the other columns) and try again. Nothing was sent.');
-  }
-  const { names, iDate, iText, iAmount, iDebit, amountCols } = table;
+  if (!best) throw ambiguous ?? new Error(noDescription ? NO_DESCRIPTION : NO_TABLE);
 
-  // Which sign is spending? The more common one (purchases are the bulk of any statement; Apple Card shows them as positive).
-  const signs = rows.map((f) => parseAmount(f[amountCols[0]!] ?? '')).filter((n) => Number.isFinite(n) && n !== 0);
-  const spendingSign = signs.filter((n) => n < 0).length >= signs.length / 2 ? -1 : 1;
-  const spending = rows.filter((f) => {
-    if (!f[iText] || NOT_A_SUBSCRIPTION.test(f[iText]!)) return false;
-    if (iAmount >= 0) { const n = parseAmount(f[iAmount] ?? ''); return Number.isFinite(n) && n !== 0 && Math.sign(n) === spendingSign; }
-    const d = iDebit >= 0 ? parseAmount(f[iDebit] ?? '') : NaN;   // separate debit/credit columns: spending = a debit entry
-    return Number.isFinite(d) && d !== 0;
-  });
-  const outAmount = amountCols[0]!;
-  return {
-    sep: table.sep, header: [names[iDate] ?? 'Date', names[iText] ?? 'Description', names[outAmount] ?? 'Amount'],
-    rows: spending.map((f) => [f[iDate] ?? '', scrubDescription(f[iText]!), f[outAmount] ?? '']),
-  };
+  const { sep, names, body, p } = best;
+  const cell = (f: string[], i: number) => (f[i] ?? '').trim();
+  const rows: [string, string, string][] = [];
+  for (const f of body) {
+    const date = cell(f, p.iDate), amount = cell(f, p.outCol);
+    if (!isDate(date) || !isNum(amount) || !p.spend(f)) continue;
+    if (NOT_A_SUBSCRIPTION.test(p.iFilter.map((i) => cell(f, i)).join(' '))) continue;
+    const description = scrubDescription(p.iText.map((i) => cell(f, i)).filter(Boolean).join(' ')).slice(0, 160);
+    if (description) rows.push([date, description, amount]);
+  }
+  const head = (i: number) => (names[i] ?? '').slice(0, 60);
+  return { sep, header: [head(p.iDate), head(p.iText[0]!), head(p.outCol)], rows };
 }
 
 /** Keeps only merchants that appear at least twice (a subscription repeats; a one-off payment does not). */
@@ -182,8 +321,8 @@ function recurring(rows: [string, string, string][]): [string, string, string][]
   return rows.filter((r) => { const k = merchantKey(r[1]); return k !== '' && (seen.get(k) ?? 0) >= 2; });
 }
 
-export function minimizeCsv(csv: string): string {
-  const s = spendingRows(csv);
+export function minimizeCsv(csv: string, opts: MinimizeOptions = {}): string {
+  const s = spendingRows(csv, opts);
   return [s.header.map(quote).join(s.sep), ...recurring(s.rows).map((r) => r.map(quote).join(s.sep))].join('\n');
 }
 
@@ -194,12 +333,15 @@ export const MAX_STATEMENTS = 5;
  * A transaction present in two overlapping exports is counted once: per identical row we keep the largest count seen in any one file.
  * An unreadable file fails the whole request with its position ("File 2: ..."), so nothing is silently skipped.
  */
-export function minimizeStatements(csvs: string[]): string {
-  if (csvs.length === 1) return minimizeCsv(csvs[0]!);
+export function minimizeStatements(csvs: string[], opts: MinimizeOptions = {}): string {
+  if (csvs.length === 1) return minimizeCsv(csvs[0]!, opts);
   const merged = new Map<string, { row: [string, string, string]; n: number }>();
   csvs.forEach((csv, i) => {
     let s: Spending;
-    try { s = spendingRows(csv); } catch (e) { throw new Error(`File ${i + 1}: ${e instanceof Error ? e.message : 'could not be read.'}`); }
+    try { s = spendingRows(csv, opts); } catch (e) {
+      const msg = `File ${i + 1}: ${e instanceof Error ? e.message : 'could not be read.'}`;
+      throw e instanceof DirectionAmbiguousError ? new DirectionAmbiguousError(msg, i + 1) : new Error(msg);
+    }
     const inFile = new Map<string, { row: [string, string, string]; n: number }>();
     for (const r of s.rows) {
       const amount = parseAmount(r[2]);

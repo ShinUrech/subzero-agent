@@ -13,7 +13,7 @@ interface Anon {
   parseAmount(s: string): number;
   toIsoDate(s: string, order?: string, ref?: number): string | null;
   scrub(s: string, names?: string[], tally?: Record<string, number>): string;
-  anonymise(files: ({ name?: string; text: string } | { name?: string; lines: unknown[] })[]): Result;
+  anonymise(files: ({ name?: string; text: string } | { name?: string; lines: unknown[] })[], opts?: { spending?: 'negative' | 'positive' }): Result;
   toCsv(r: Result, excluded?: string[]): string;
   groupPdfItems(items: { str: string; x: number; y: number; w: number; page: number }[]): unknown[];
   findSubscriptions(r: Result, pages: unknown[], excluded?: string[]): { name: string; amount: number; cycle: string; known: boolean }[];
@@ -214,5 +214,68 @@ describe('anonymizer: PDF statements (text lines with positions, as pdf.js gives
     expect(csv).not.toMatch(/coop|migros|standing order|lohn/i);
     expect(r.series.find((s) => /netflix/i.test(s.label))!.count).toBe(6);
     expect(r.removed.holderNameFound).toBe(true);
+  });
+});
+
+// ---- direction fails closed (F2): the sign of spending is never guessed; amount formats of the server (src/audit.ts) ----
+describe('anonymizer: which sign is money out', () => {
+  const months = [6, 7, 8, 9, 10, 11].map((m) => `2026-${String(m).padStart(2, '0')}`);
+  /** R01: an incoming-heavy account. Three clients pay every month (positive), one Netflix charge a month (negative, a quarter of the rows). */
+  const incomingHeavy = (fmt: (n: number) => string) => ['Date,Description,Amount',
+    ...months.flatMap((m) => [`${m}-01,Honorar Kunde Anna Weber Fakeprojekt,${fmt(1200)}`, `${m}-02,Miete Eingang Mieter Fakemieter Wohnung 3,${fmt(1500)}`, `${m}-03,Rolf Meier Fakeauftrag,${fmt(800)}`, `${m}-05,NETFLIX.COM,${fmt(-15.9)}`])].join('\n');
+  const labels = (r: Result) => r.series.map((s) => s.label).join('|');
+
+  it('R01: an incoming-heavy file is ambiguous, so it asks instead of sending client names as spending', () => {
+    const text = incomingHeavy((n) => n.toFixed(2));
+    let err: (Error & { code?: string; file?: number }) | null = null;
+    try { A.anonymise([{ name: 'a.csv', text }]); } catch (e) { err = e as Error; }
+    expect(err?.code).toBe('ambiguous-direction');
+    expect(err?.file).toBe(0);
+    expect(err?.message).toMatch(/could not tell money in from money out/);
+  });
+  it('R01 with the user\'s answer: only Netflix remains', () => {
+    const neg = A.anonymise([{ name: 'a.csv', text: incomingHeavy((n) => n.toFixed(2)) }], { spending: 'negative' });
+    expect(labels(neg)).toMatch(/netflix/i);
+    expect(labels(neg)).not.toMatch(/weber|meier|fakemieter/i);
+    expect(A.toCsv(neg)).toMatch(/NETFLIX.COM,-15.90/);   // out is always written as a negative amount, so the server never has to ask
+  });
+  it('a credit-card export with only positive charges asks (it used to be guessed)', () => {
+    const text = ['Date,Description,Amount', ...months.map((m) => `${m}-05,NETFLIX.COM,15.90`), ...months.map((m) => `${m}-09,SPOTIFY,12.95`)].join('\n');
+    expect(() => A.anonymise([{ name: 'card.csv', text }])).toThrow(/could not tell money in from money out/);
+    expect(labels(A.anonymise([{ name: 'card.csv', text }], { spending: 'positive' }))).toMatch(/netflix/i);
+  });
+  it('names the file that is ambiguous when there are several', () => {
+    const ok = ['Date,Description,Amount', ...months.map((m) => `${m}-05,NETFLIX.COM,-15.90`), ...months.map((m) => `${m}-09,SPOTIFY,-12.95`)].join('\n');
+    let err: (Error & { file?: number }) | null = null;
+    try { A.anonymise([{ name: 'ok.csv', text: ok }, { name: 'bad.csv', text: incomingHeavy((n) => n.toFixed(2)) }]); } catch (e) { err = e as Error; }
+    expect(err?.file).toBe(1);
+    expect(err?.message).toMatch(/^bad\.csv: /);
+  });
+  it('explicit signs ("+" next to "-") are not ambiguous', () => {
+    const r = A.anonymise([{ name: 'a.csv', text: incomingHeavy((n) => (n > 0 ? '+' : '') + n.toFixed(2)) }]);
+    expect(labels(r)).toMatch(/netflix/i);
+    expect(labels(r)).not.toMatch(/weber|meier|fakemieter/i);
+  });
+  it('S/H markers decide the direction, also with thousands separators ("1.200,00 H" is money in)', () => {
+    const text = ['Datum;Text;Betrag', ...months.flatMap((m) => [`${m}-01;Honorar Kunde Anna Weber Fakeprojekt;1.200,00 H`, `${m}-02;Miete Eingang Mieter Fakemieter;1.500,00 H`, `${m}-03;Rolf Meier Fakeauftrag;800,00 H`, `${m}-05;NETFLIX.COM;15,90 S`])].join('\n');
+    const r = A.anonymise([{ name: 'sh.csv', text }]);
+    expect(labels(r)).toMatch(/netflix/i);
+    expect(labels(r)).not.toMatch(/weber|meier|fakemieter/i);
+    expect(A.toCsv(r)).toMatch(/NETFLIX.COM,-15.90/);   // out is always written as a negative amount, so the server never has to ask
+  });
+  it('parses S/H, thousand separators and every minus sign like the server', () => {
+    expect(A.parseAmount('1.200,00 H')).toBe(1200);
+    expect(A.parseAmount('59,00 S')).toBe(-59);
+    expect(A.parseAmount('S 59,00')).toBe(-59);
+    expect(A.parseAmount('1.200,00 S')).toBe(-1200);
+    expect(A.parseAmount('1,234')).toBe(1234);
+    expect(A.parseAmount('1.234')).toBe(1234);
+    expect(A.parseAmount('0.500')).toBe(0.5);
+    expect(A.parseAmount('12,50')).toBe(12.5);
+    expect(A.parseAmount('1,234,567.80')).toBe(1234567.8);
+    expect(A.parseAmount('‑' + '18.90')).toBe(-18.9);       // non-breaking hyphen
+    expect(A.parseAmount('−' + '18,90')).toBe(-18.9);       // minus sign
+    expect(A.parseAmount('–' + '18.90')).toBe(-18.9);       // en dash
+    expect(A.parseAmount('CHF ‑' + '13.90')).toBe(-13.9);
   });
 });

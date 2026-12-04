@@ -4,9 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { lastStep } from './helpers/steps.js';
+import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
+import { momentsSession } from './helpers/moments.js';
+import { accountText, logOutViaChip } from './helpers/account.js';
 
 let server: Server, base: string, browser: Browser;
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 beforeAll(async () => {
   server = createServer((rq, rs) => {
     const raw = (rq.url ?? '/').split('?')[0]!, path = raw === '/' ? '/index.html' : raw;
@@ -20,14 +24,17 @@ beforeAll(async () => {
 afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
-interface Mock { audits: { csvs?: string[] }[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number }; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
+interface Mock { audits: { csvs?: string[] }[]; auditHeaders: Record<string, string>[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number } & Record<string, unknown>; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
 
 /** A page with every network call answered by us: config, Firebase login, our API, YouTube. */
-async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean; guess?: boolean } = {}): Promise<{ p: Page; m: Mock }> {
-  const m: Mock = { audits: [], events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9 }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
+/** `live`: moments to leave unanswered (all the others are pre-marked as done, tests/helpers/moments.ts). `guess: true` is short for live: ['guess']. */
+async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?: boolean; guess?: boolean; live?: string[] } = {}): Promise<{ p: Page; m: Mock }> {
+  const m: Mock = { audits: [], auditHeaders: [], events: [], puts: [], session: { adFree: !!opts.adFree, arm: 'p390', priceChf: 3.9, ...momentsSession([...(opts.live ?? []), ...(opts.guess ? ['guess'] : [])]) }, signups: [], sessionBodies: [], auditStatus: opts.auditStatus ?? 200 };
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
   await p.clock.install();
+  await polyfillPdfjs(p);
+  await spyAnon(p);   // which calls reach the on-device anonymizer (tests/helpers/anon.ts)
   await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://identitytoolkit.googleapis.com/**', async (r) => { m.signups.push(JSON.parse(r.request().postData() ?? '{}')); await r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })); });
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
@@ -35,12 +42,12 @@ async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?
   await p.route('**/api/session', (r) => { m.sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...m.session })); });
   await p.route('**/api/event', (r) => { m.events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
   await p.route('**/api/subs', (r) => { if (r.request().method() === 'PUT') { m.puts.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); } return r.fulfill(ok({ subs: [] })); });
-  await p.route('**/api/audit', (r) => { m.audits.push(JSON.parse(r.request().postData() ?? '{}')); return m.auditReply ? r.fulfill(ok(m.auditReply.body, m.auditReply.status)) : m.auditStatus !== 200
+  await p.route('**/api/audit', (r) => { m.audits.push(JSON.parse(r.request().postData() ?? '{}')); m.auditHeaders.push(r.request().headers()); return m.auditReply ? r.fulfill(ok(m.auditReply.body, m.auditReply.status)) : m.auditStatus !== 200
     ? r.fulfill(ok({ error: 'Please log in.' }, m.auditStatus))
     : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })); });
   await p.route('**/api/checkout', (r) => { m.session.adFree = false; return r.fulfill(ok({ url: `${base}/?checkout=success` })); });
   await p.goto(base);
-  if (opts.loggedIn) await p.evaluate((guessed) => { localStorage.setItem('sz-rt', 'rt-1'); if (guessed) localStorage.setItem('sz-guess-ada@example.org', '1'); }, opts.guess !== true), await p.reload();
+  if (opts.loggedIn) await p.evaluate(() => { localStorage.setItem('sz-rt', 'rt-1'); }), await p.reload();
   return { p, m };
 }
 const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = {}) => {
@@ -50,9 +57,11 @@ const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = 
   await p.getByRole('button', { name: 'Create account' }).click();
 };
 const types = (m: Mock) => m.events.map((e) => e.type);
-/** The sample statement goes through the on-device privacy review, like a real one. */
-const sample = async (p: Page) => {
+/** The sample statement is sent as it is (the default). With `clean` the box "Remove my personal details on my device first" is ticked: the on-device removal and its review screen come first. */
+const sample = async (p: Page, clean = false) => {
+  if (clean) await p.locator('#f-anon').check();
   await p.getByRole('link', { name: 'Use a sample statement' }).click();
+  if (!clean) return;
   await p.locator('.pv').waitFor();
   await p.getByRole('button', { name: 'Find my subscriptions' }).click();
 };
@@ -63,17 +72,22 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('#a-email').waitFor();
     expect(await p.locator('h2').first().innerText()).toBe('Create your account');
     await signUp(p, { consent: false });
-    expect(await p.locator('.err').innerText()).toContain('tick the box');
+    expect(await p.locator('#e-consent').innerText()).toContain('tick the box');   // under its field, which is marked invalid (no colour needed)
+    expect(await p.locator('#a-consent').getAttribute('aria-invalid')).toBe('true');
     expect(m.signups).toHaveLength(0);                       // nothing is sent before consent
     await p.locator('#a-pw').fill('short'); await p.getByRole('button', { name: 'Create account' }).click();
-    expect(await p.locator('.err').innerText()).toContain('8 characters');
+    expect(await p.locator('#e-pw').innerText()).toContain('8 characters');
+    expect(await p.locator('#a-pw').getAttribute('aria-invalid')).toBe('true');
+    await p.locator('#a-pw').fill('longer than eight');
+    expect(await p.locator('#a-pw').getAttribute('aria-invalid')).toBeNull();   // typing clears the mark
     await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     expect(m.signups[0]).toMatchObject({ email: 'ada@example.org', returnSecureToken: true });
     expect(m.sessionBodies[0]).toEqual({ contactOk: true });
-    expect(await p.locator('#acct').innerText()).toContain('ada@example.org');
-    expect(await p.locator('#acct').innerText()).not.toMatch(/ad-free|false/i);   // no badge, and no stray text
+    const acc = await accountText(p);
+    expect(acc).toContain('ada@example.org');
+    expect(acc).not.toMatch(/ad-free|false/i);   // no badge, and no stray text
     await p.context().close();
   });
 
@@ -97,69 +111,53 @@ describe('experiment page: account, ads, offer, cancel', () => {
   });
 
   it('the offer goes straight to checkout; the questions come after the payment, then no more ads', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
+    const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await sample(p);
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));   // "after paying" (Stripe is mocked)
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', ...m.session, adFree: true })));   // "after paying" (Stripe is mocked)
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);                      // no questionnaire in between: straight to checkout
     expect(types(m)).toEqual(expect.arrayContaining(['offer_clicked', 'checkout_started']));
-    expect(types(m)).not.toContain('survey');
+    expect(types(m)).not.toContain('m_price');
     expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_video' });
     await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
-    expect(await p.locator('#acct').innerText()).toMatch(/ad-free/i);
     expect(await p.locator('input[name=too_expensive]').count()).toBe(0);   // the old pre-payment questions are gone
-    expect(await p.locator('input[name=price_feel]').count()).toBe(0);      // replaced by the two price questions
-    await p.locator('#s-bargain').fill('2,5'); await p.locator('#s-dear').fill('5.50');   // a comma works too
-    await p.locator('input[name=reason][value=ads]').check();
-    await p.locator('#s-comment').fill('Add PDF upload');
+    expect(await p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')))).toEqual(['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much']);   // the price questions come last
+    await p.locator('[data-q=ads_ok]').getByLabel('1', { exact: true }).check();
+    await lastStep(p);                                           // the price questions are on the last step
+    await p.locator('#mm-n-price_bargain').fill('2,5'); await p.locator('#mm-n-price_too_much').fill('5.50');   // a comma works too
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ paid: true, bargain_chf: 2.5, too_expensive_chf: 5.5, reason: 'ads', comment: 'Add PDF upload' });
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ ads_ok: '1', price_bargain: 2.5, price_too_much: 5.5, decision: 'paid', paid: true });
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    expect(await accountText(p)).toMatch(/ad-free/i);            // the badge is in the account sheet (the dialog was in the way before)
     await p.context().close();
   });
 
-  it('the price questions check their input; the options fit inside the white window', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
-    await sample(p);
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
-    await p.locator('a.offer').click();
-    await p.waitForURL(/checkout=success/);
-    await p.locator('#s-bargain').waitFor({ timeout: 15_000 });
-    await p.locator('#s-bargain').fill('abc'); await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('.modal .err').innerText()).toContain('Enter a price in CHF');
-    await p.locator('#s-bargain').fill('6'); await p.locator('#s-dear').fill('4'); await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('.modal .err').innerText()).toContain('should be lower');
-    expect(types(m)).not.toContain('survey');
-    // every option sits inside the window (the screenshot bug: the last option stuck out on the right)
-    const box = await p.locator('.modal').boundingBox(); const radios = await p.locator('.radio').all();
-    expect(radios.length).toBe(4);
-    for (const r of radios) { const b = (await r.boundingBox())!; expect(b.x + b.width).toBeLessThanOrEqual(box!.x + box!.width); expect(b.x).toBeGreaterThanOrEqual(box!.x); }
-    await p.context().close();
-  });
-
-  it('someone who leaves the checkout without paying gets the two price questions too', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
+  it('someone who leaves the checkout without paying gets the price questions too', async () => {
+    const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // let the first load finish logging in before leaving the page
     await p.goto(base + '/?checkout=cancel');
     await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
-    expect(await p.locator('.radio').count()).toBe(0);            // no "what made you pay": they did not pay
-    await p.locator('#s-bargain').fill('2'); await p.locator('#s-dear').fill('4');
+    await lastStep(p);
+    await p.locator('#mm-n-price_bargain').fill('2'); await p.locator('#mm-n-price_too_much').fill('4');
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ paid: false, comment: '', bargain_chf: 2, too_expensive_chf: 4 });
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ price_bargain: 2, price_too_much: 4, decision: 'checkout_cancelled', paid: false });
     expect(types(m)).toContain('checkout_cancelled');
     await p.context().close();
   });
 
-  it('a guess is asked before the results, sent, compared with what is found, and not asked again', async () => {
+  it('a guess is asked before the statement is chosen, sent, compared with what is found, and not asked again', async () => {
     const { p, m } = await openApp({ loggedIn: true, guess: true });
+    await p.locator('#f-anon').check();                                    // opt in: this test also follows the review screen
     await p.getByRole('link', { name: 'Use a sample statement' }).click();
-    await p.locator('.pv').waitFor();
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await p.locator('#modal h2', { hasText: 'One guess before your results' }).waitFor();
+    expect(await p.locator('.pv').count()).toBe(0);                        // asked before the statement is read, not after the privacy review
     expect(m.audits).toHaveLength(0);                                      // nothing is read before the guess is answered or skipped
-    await p.locator('#g-count').fill('3.5'); await p.getByRole('button', { name: 'Show my results' }).click();
+    await p.locator('#g-count').fill('3.5'); await p.getByRole('button', { name: 'Continue' }).click();
     expect(await p.locator('.err').innerText()).toContain('whole number');
     await p.locator('#g-count').fill('3'); await p.locator('#g-total').fill('40,5');
-    await p.getByRole('button', { name: 'Show my results' }).click();
+    await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.pv').waitFor();                                      // then the statement is read on the device and reviewed
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('.row').first().waitFor();
     await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ guess_count: 3, guess_chf: 40.5 });
@@ -171,10 +169,11 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('the guess can be skipped: the skip is recorded and no comparison is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true, guess: true });
+    await p.locator('#f-anon').check();
     await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('.row').first().waitFor();
     await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ skipped: true });
@@ -182,8 +181,25 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
+  it('a guess asked before is not asked again (the session says so), and Escape on the guess is a skip, never a hang', async () => {
+    const done = await openApp({ loggedIn: true });                        // the guess is pre-marked as done
+    await done.p.locator('#f-anon').check();
+    await done.p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await done.p.locator('.pv').waitFor();
+    expect(types(done.m)).not.toContain('guess');
+    await done.p.context().close();
+    const { p, m } = await openApp({ loggedIn: true, guess: true });
+    await p.locator('#f-anon').check();
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('#g-count').waitFor();
+    await p.keyboard.press('Escape'); await p.mouse.click(5, 5);
+    await p.locator('.pv').waitFor();                                      // the flow went on
+    await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ skipped: true });
+    await p.context().close();
+  });
+
   it('after the results: which subscriptions are rarely used (with their cost), validated, sent once, and then not offered again', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
+    const { p, m } = await openApp({ loggedIn: true, live: ['habits'] });
     await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByText('3 quick questions about your subscriptions').waitFor();
@@ -206,7 +222,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
   });
 
   it('the questions after the results can be skipped, or postponed with "Not now"', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
+    const { p, m } = await openApp({ loggedIn: true, live: ['habits'] });
     await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByRole('button', { name: 'Not now' }).click();
@@ -216,13 +232,13 @@ describe('experiment page: account, ads, offer, cancel', () => {
   });
 
   it('the questions after payment can be skipped, and the skip is recorded', async () => {
-    const { p, m } = await openApp({ loggedIn: true });
+    const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await sample(p);
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: true, arm: 'p390', priceChf: 3.9 })));
+    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', ...m.session, adFree: true })));
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);
     await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15_000 });
-    await expect.poll(() => m.events.find((e) => e.type === 'survey')?.props).toEqual({ skipped: true, paid: true });
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'paid', paid: true });
     await p.context().close();
   });
 
@@ -246,7 +262,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await sample(free.p);
     await free.p.locator('.row').first().waitFor();              // no ad at all
     expect(await free.p.locator('.adframe').count()).toBe(0);
-    expect(await free.p.locator('#acct').innerText()).toMatch(/ad-free/i);
+    expect(await accountText(free.p)).toMatch(/ad-free/i);
     await free.p.getByRole('button', { name: 'Cancel' }).first().click();
     await free.p.getByRole('button', { name: 'Yes, show me how' }).click();
     await free.p.getByRole('button', { name: 'I cancelled it' }).waitFor();
@@ -264,7 +280,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
     const b = await openApp({ loggedIn: true });
     await b.p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await b.p.getByRole('link', { name: 'Log out' }).click();
+    await logOutViaChip(b.p);
     await b.p.locator('#a-email').waitFor();
     expect(await b.p.evaluate(() => localStorage.getItem('sz-rt'))).toBeNull();
     await b.p.context().close();
@@ -286,15 +302,16 @@ describe('experiment page: account, ads, offer, cancel', () => {
   const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
   /** Netflix on the given days: the on-device anonymizer needs a payment that repeats to keep anything. */
   const nf = (...dates: string[]) => 'Date,Description,Amount\n' + dates.map((d) => d + ',NETFLIX.COM,-18.90').join('\n') + '\n';
-  const read = async (p: Page) => { await p.getByRole('button', { name: 'Read my statement' }).click(); await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); };
+  const read = async (p: Page) => { await p.locator('#f-anon').check(); await p.getByRole('button', { name: 'Read my statement' }).click(); await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); };
 
-  it('several statements: add, remove, refuse a non-statement and a duplicate; read on the device, only the anonymized list is sent', async () => {
+  it('opt-in: several statements: add, remove, refuse a non-statement and a duplicate; read on the device, only the anonymized list is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('february.csv', nf('2026-02-14')), { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('png') }]);
     await p.locator('.files li').nth(1).waitFor();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv']);
-    expect(await p.locator('.err').innerText()).toContain('photo.png is not a CSV or PDF file');
+    expect(await p.locator('.err').innerText()).toContain('photo.png: That is not a CSV or PDF file');
     expect(await p.locator('.drop b').innerText()).toBe('2 statements added');
     const march = 'Datum;Buchungstext;Betrag;Saldo\n14.02.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1200.00\n14.03.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1181.10\n20.03.2026;LOHN ACME AG;5400.00;6581.10\n';
     await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('march.csv', march)]);
@@ -318,8 +335,9 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('the user can stop (nothing is sent) or untick a payment (it is not sent)', async () => {
+  it('opt-in: the user can stop (nothing is sent) or untick a payment (it is not sent)', async () => {
     const { p, m } = await openApp({ loggedIn: true });
+    await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles([csv('a.csv', 'Date,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.pv').waitFor();
@@ -334,9 +352,10 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('at most 5 files, and an unreadable file is named by its file name before anything is sent', async () => {
+  it('opt-in: at most 5 files, and an unreadable file is named by its file name before anything is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, i === 1 ? 'just some text\nnothing to read here\n' : nf(`2026-0${i + 1}-14`))));
     await p.locator('.files li').nth(4).waitFor();
     expect(await p.locator('.files li').count()).toBe(5);
@@ -377,6 +396,143 @@ describe('experiment page: account, ads, offer, cancel', () => {
     expect(await p.locator('.row').count()).toBe(3);
     await p.clock.runFor(1000);
     await expect.poll(() => m.puts.at(-1)?.subs.map((s) => s.name)).toEqual(['Netflix', 'Equinox', 'Gym Lausanne']);
+    await p.context().close();
+  });
+});
+
+describe('upload paths: sent as it is (default) or personal details removed on the device first (opt-in)', () => {
+  const file = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+  const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
+  /** A statement with personal details on top, a balance column, a salary and a transfer. */
+  const PERSONAL = 'Kontoinhaber;Ada Muster\nIBAN;CH93 0076 2011 6238 5295 7\nDatum;Buchungstext;Betrag;Saldo\n14.01.2026;NETFLIX.COM;-18.90;1200.00\n14.02.2026;NETFLIX.COM;-18.90;1181.10\n20.02.2026;LOHN ACME AG;5400.00;6581.10\n21.02.2026;Zahlung an Beat Keller;-50.00;6531.10\n';
+  const chooseAndRead = async (p: Page, files: ReturnType<typeof file>[]) => {
+    await p.locator('#f-file').setInputFiles(files);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+  };
+
+  it('the choice is on the upload screen, in plain words, and OFF by default', async () => {
+    const { p } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    const box = p.getByLabel('Remove my personal details on my device first');
+    expect(await box.isChecked()).toBe(false);
+    expect(await p.locator('.anon-choice').innerText()).toContain('(beta, may miss some)');
+    expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent as it is to our server over HTTPS.*does not store it/s);
+    await box.check();
+    expect(await p.locator('#f-anon-note').innerText()).toContain('removed in your browser');
+    expect(await p.locator('#list').innerText()).not.toMatch(/not uploaded|never leaves|stays on your device/i);
+    await p.context().close();
+  });
+
+  it('default: the file is sent as it is, there is no review screen, and the anonymizer is never called', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await chooseAndRead(p, [file('bank.csv', PERSONAL)]);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(await p.locator('.pv').count()).toBe(0);
+    expect(m.audits).toHaveLength(1);
+    expect(m.audits[0]!.csvs).toEqual([PERSONAL]);                       // byte for byte what the user chose: nothing removed on the device
+    expect(m.auditHeaders[0]!['x-anon-mode']).toBe('raw');
+    expect(await anonCalls(p)).toEqual([]);                              // SZAnon was not called, not even to read the file
+    expect(types(m)).not.toContain('privacy_review');
+    expect(types(m)).not.toContain('m_privacy');
+    await p.context().close();
+  });
+
+  it('default: several files are all sent as they are, in order; a failed read names the file and keeps the files', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    const other = 'Date,Description,Amount\n2026-03-14,NETFLIX.COM,-18.90\n';
+    await p.locator('#f-file').setInputFiles([file('a.csv', PERSONAL), file('b.csv', other)]);
+    await p.locator('.files li').nth(1).waitFor();
+    m.auditReply = { status: 400, body: { error: 'File 2: Could not find a table.', file: 2 } };
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await passAd(p);
+    await p.locator('.err').waitFor();
+    expect(m.audits[0]!.csvs).toEqual([PERSONAL, other]);
+    expect(await p.locator('.err').innerText()).toBe('b.csv: Could not find a table.');
+    expect(await p.locator('.files li').count()).toBe(2);
+    await p.context().close();
+  });
+
+  it('default: a statement larger than 64 KB is sent whole (a keepalive request would be refused), and one over 1 MB is refused before sending', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    const rows = Array.from({ length: 2500 }, (_, i) => `${String(1 + (i % 28)).padStart(2, '0')}.01.2026;SHOP NUMBER ${i} ZURICH;-${(i % 90) + 1}.50;1000.00`).join('\n');
+    const big = 'Datum;Buchungstext;Betrag;Saldo\n' + rows + '\n';
+    expect(big.length).toBeGreaterThan(100_000);
+    await chooseAndRead(p, [file('big.csv', big)]);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs![0]).toBe(big);
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('#f-file').setInputFiles([file('huge.csv', 'Datum;Buchungstext;Betrag\n' + 'x'.repeat(1_100_000))]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.err').waitFor();
+    expect(await p.locator('.err').innerText()).toContain('huge.csv is too large to send as it is (1 MB at most)');
+    expect(m.audits).toHaveLength(1);
+    await p.context().close();
+  });
+
+  it('default: a PDF becomes plain rows (date, text, first amount), nothing is cleaned or dropped, and the anonymizer is not called', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    const pdf = textPdf([[[50, 'Ada Muster']], [[50, 'IBAN CH93 0076 2011 6238 5295 7']], [[50, 'Date'], [150, 'Description'], [400, 'Amount']],
+      [[50, '14.01.2026'], [150, 'NETFLIX.COM'], [400, '-18.90']], [[50, '14.02.2026'], [150, 'Zahlung an Beat Keller'], [400, '-50.00'], [480, '1181.10']], [[50, 'Total'], [400, '-68.90']]]);
+    await p.locator('#f-file').setInputFiles([{ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf }]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs).toEqual(['Date,Description,Amount\n14.01.2026,NETFLIX.COM,-18.90\n14.02.2026,Zahlung an Beat Keller,-50.00']);   // the person in the description is not removed here: the server does the cutting
+    expect(await p.locator('.pv').count()).toBe(0);
+    expect(await anonCalls(p)).toEqual([]);
+    await p.context().close();
+  });
+
+  it('default: the sample statement is sent as it is too', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await sample(p);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs![0]).toContain('FITNESS PARK ZURICH');
+    expect(m.auditHeaders[0]!['x-anon-mode']).toBe('raw');
+    expect(await anonCalls(p)).toEqual([]);
+    await p.context().close();
+  });
+
+  it('opt-in: a PDF goes through the anonymizer too (review first), and nothing is sent before "Find my subscriptions"', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    const line = (d: string) => [[50, d], [150, 'NETFLIX.COM'], [400, '-18.90']] as [number, string][];
+    const pdf = textPdf([[[50, 'Date'], [150, 'Description'], [400, 'Amount']], line('14.01.2026'), line('14.02.2026'), line('14.03.2026')]);
+    await p.locator('#f-anon').check();
+    await p.locator('#f-file').setInputFiles([{ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf }]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.pv').waitFor();
+    expect(m.audits).toHaveLength(0);
+    expect(await anonCalls(p)).toContain('anonymise');
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(m.audits[0]!.csvs![0]).toContain('NETFLIX.COM');
+    expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
+    await p.context().close();
+  });
+
+  it('opt-in: the anonymizer runs on the device, the review screen comes first, and only the cleaned list is sent', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.locator('#f-anon').check();
+    await chooseAndRead(p, [file('bank.csv', PERSONAL)]);
+    await p.locator('.pv').waitFor();
+    expect(m.audits).toHaveLength(0);                                    // nothing is sent while the review is open
+    expect((await anonCalls(p)).length).toBeGreaterThan(0);
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    const sent = m.audits[0]!.csvs![0]!;
+    expect(sent.split('\n')[0]).toBe('Date,Description,Amount,Currency');
+    expect(sent).not.toMatch(/Ada|Muster|CH93|LOHN|Keller|1181/);
+    expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
+    await expect.poll(() => m.events.find((e) => e.type === 'privacy_review')?.props).toMatchObject({ anon_mode: 'clean', sample: false });
     await p.context().close();
   });
 });

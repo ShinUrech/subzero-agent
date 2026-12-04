@@ -2,6 +2,8 @@
 
 `public/anonymizer.js` (logic) and `public/privacy.js` (reading files, the review screen). Used by the app (`/`, `/preview`) and the pilot test (`/pilot`).
 
+> **Status in the product (`/`)**: the anonymizer is an opt-in (beta, may miss some), not the default. By default the statement is sent as it is and only the server-side minimisation in `src/audit.ts` applies. Everything below describes what the opt-in does.
+
 ## Why on the device
 Sending a raw statement to a server or an AI model sends everything on it: name, address, IBAN, balance, salary, rent, who you pay. The old path (`minimizeCsv` in `src/audit.ts`) cleaned the statement **on our server**, so the raw file still left the user's computer. Now the browser cleans it first and the user sees the result. The server-side cleaning stays as a second layer.
 
@@ -44,4 +46,7 @@ We think yes, and we test it rather than guess: the pilot randomises **A** (summ
 - A yearly subscription charged once in the file cannot be found (ask for 12+ months).
 - Scanned PDFs (images) have no text; the user is asked for a CSV.
 - PDF layouts vary most; CSV is the reliable path.
+- **Which sign is money out is never guessed.** The server (`src/audit.ts`) and this reader decide it from the file itself: separate debit/credit columns, an S/H, D/C or CR/DR marker, explicit "+" next to "-", or at least half of the rows negative. Anything else (an incoming-heavy account, a credit-card export with only positive charges) is ambiguous: nothing is read out or sent, and the page asks "Which sign means money going out?". The answer is used for that read only and not remembered. Raw path: `POST /api/audit` answers 422 `{code: 'ambiguous-direction', file}` and the page resends the same files with `spending: 'negative' | 'positive'`. Opt-in path: `SZAnon.anonymise(files, { spending })` throws an error with `code: 'ambiguous-direction'` and `file` (index) first. The cleaned list (`toCsv`) always writes money out as negative, so the server never has to ask about it.
+- **Raw PDF direction.** A PDF is turned into `Date,Description,Amount` rows in the browser (`SZPrivacy.readRaw`). An amount keeps the sign the PDF prints. If the table has separate Debit and Credit columns (titles such as Debit/Credit, Soll/Haben, Belastung/Gutschrift, Withdrawals/Deposits) the amount is read by its column (nearest title): "-" for debit, "+" for credit, the Balance column is dropped. Limits: a PDF without printed signs or those column titles is sent unsigned and the server asks; a description that wraps onto a second line loses that line; a table whose titles are written differently, or whose amounts sit far from their titles, falls back to "first amount on the line, as written". PDFs are read less reliably than CSV.
+- Error messages from reading a file carry no file name (the pilot stores them in `t1_error`); `error.file` is the index and the page adds the name on its own screen.
 - Rent and insurance repeat and are shared unless unticked; the local finder and the AI then leave them out of the subscription list.

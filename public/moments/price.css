@@ -1,0 +1,7 @@
+/* Moment "price": styles for this moment only (the shared form styles are in /moments.css). */
+.mm-price-last { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 12px; }
+.mm-price-last h3 { margin-bottom: 0; }
+.mm-price .mm-opts .mm-opt { max-width: 100%; }
+/* sheet.css gives every text input in a dialog full width; the two price boxes stay small */
+.modal .mm-price .mm-num { width: 130px; margin-bottom: 0; }
+@media (max-width: 560px) { .mm-price .mm-numrow { flex-wrap: wrap; } .modal .mm-price .mm-num { width: 110px; } }

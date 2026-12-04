@@ -1,0 +1,16 @@
+/* Moment "results": styles for this moment only (the shared form styles and the steps are in /moments.css). */
+.rv .rv-lead { font-weight:600; color:var(--ink); margin:8px 0 0; }
+/* one compact row per subscription: name and price on the left, the three 44px choices on the right (a phone: name above, choices in three equal columns) */
+.rv .rv-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--s2) var(--s3); margin:0; padding:var(--s3) 0; min-width:0; }
+.rv .rv-row + .rv-row { border-top:1px solid var(--line); }
+.rv .rv-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px var(--s2); min-width:0; font-size:var(--fs-s); color:var(--ink); }
+.rv .rv-name b { overflow-wrap:anywhere; } .rv .rv-name small { color:var(--ink2); font-size:var(--fs-xs); font-weight:400; }
+.rv .rv-row .mm-opts { flex-wrap:nowrap; gap:6px; }
+.rv .rv-opt span { padding:11px 12px 5px; font-size:var(--fs-s); justify-content:center; text-align:center; }   /* 3px lower than centre: the 16px corner check (shared, sheet.css) then clears the word */
+.rv .mm-text { margin-bottom:0; }
+@media (max-width:560px) {
+  .rv.mm h2 { font-size:var(--fs-title); letter-spacing:var(--tr-title); }
+  .rv .rv-row { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .rv .rv-row .mm-opts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .rv .rv-opt span { padding:11px 4px 5px; }
+}

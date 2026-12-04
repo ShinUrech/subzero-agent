@@ -5,7 +5,7 @@ MVP to test the **technical feasibility** and **operating cost** of an agent tha
 Part of the CS-500 AI Product Management project (Group 11). The fake-door site and pricing test live in a separate project; this repository only holds the agent.
 
 ## Pilot study and on-device anonymizer (December 2026)
-- **Statements are anonymized on the user's device** before anything is sent: `public/anonymizer.js` (CSV and PDF), review screen in `public/privacy.js`. What is removed, the layouts studied and the accuracy: `docs/ANONYMIZER.md`.
+- **Statement upload in the product (`/`)**: by default the file the user chooses is sent as it is to our server over HTTPS; the server does not store it and passes only the date, a cleaned description and the amount of repeating payments to the AI model (`src/audit.ts`). The user can instead tick "Remove my personal details on my device first" (beta, may miss some): then `public/anonymizer.js` (CSV and PDF) removes personal details in the browser and `public/privacy.js` shows a review screen before anything is sent. What is removed, the layouts studied and the accuracy: `docs/ANONYMIZER.md`.
 - **Pilot test + questionnaire** for design partners and anyone with the link (no account, no code): `/pilot` (10 minutes, 3 tasks, then questions), `/survey` (questions only). Answers go to a Google Sheet with a live Summary tab. Plan, thresholds and setup: `docs/STUDY.md`.
 - Run locally: `npm run dev` then http://localhost:8790/pilot (also `/survey`, `/preview`, `/study-results`).
 

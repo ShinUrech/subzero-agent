@@ -122,6 +122,25 @@ describe('POST /api/audit (logged in)', () => {
     expect(store.events.filter((e) => e.type === 'statement_read')).toHaveLength(10);
     expect(store.events[0]!.props).toMatchObject({ subs: 1 });
   });
+
+  it('records how the statement was prepared (x-anon-mode: raw | clean) on the read; any other value is not recorded', async () => {
+    const { deps, store } = mk();
+    await handleSession(post({}), deps);
+    for (const mode of ['raw', 'clean', 'bogus', undefined]) expect((await handleAuditAuthed(post({ csv: CSV }, 'tok-u1', 'POST', mode ? { 'x-anon-mode': mode } : {}), deps, model)).status).toBe(200);
+    expect(store.events.filter((e) => e.type === 'statement_read').map((e) => e.props.anon_mode)).toEqual(['raw', 'clean', undefined, undefined]);
+  });
+
+  it('a statement sent as it is (raw, with names, IBAN and balances) is cut down on the server before the model sees it, and is never stored', async () => {
+    const { deps, store } = mk();
+    await handleSession(post({}), deps);
+    const raw = ['Kontoinhaber;Ada Muster', 'IBAN;CH93 0076 2011 6238 5295 7', 'Datum;Buchungstext;Betrag;Saldo', '03.09.2026;NETFLIX.COM Karte 4521;-18.90;1200.00', '03.10.2026;NETFLIX.COM Karte 4521;-18.90;1181.10', '05.10.2026;LOHN ACME AG;5400.00;6581.10', '06.10.2026;Zahlung an Beat Keller;-50.00;6531.10', ''].join('\n');
+    let seen = '';
+    const spy = async (_system: string, user: string) => { seen = user; return { text: JSON.stringify({ currency: 'CHF', subscriptions: [] }), costUsd: 0 }; };
+    await handleAuditAuthed(post({ csvs: [raw] }, 'tok-u1', 'POST', { 'x-anon-mode': 'raw' }), deps, spy);
+    expect(seen).toContain('NETFLIX.COM');
+    expect(seen).not.toMatch(/Ada|Muster|CH93|Saldo|1181|LOHN|Keller|4521/);
+    expect(JSON.stringify([...store.events, ...store.users.values(), ...store.subs.values()])).not.toMatch(/Ada|CH93|NETFLIX\.COM Karte|Keller/);
+  });
 });
 
 describe('POST /api/checkout', () => {

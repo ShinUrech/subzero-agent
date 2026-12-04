@@ -1,0 +1,31 @@
+Kontonummer:;0235 00123456.40
+IBAN:;CH44 3199 9123 0008 8901 2
+Von:;2026-01-01
+Bis:;2026-06-30
+Anfangssaldo:;12345.67
+Schlusssaldo:;9876.54
+Bewertet in:;CHF
+Anzahl Transaktionen in diesem Zeitraum:;158
+
+Abschlussdatum;Abschlusszeit;Buchungsdatum;Valutadatum;Währung;Belastung;Gutschrift;Einzelbetrag;Saldo;Transaktions-Nr.;Beschreibung1;Beschreibung2;Beschreibung3;Fussnoten
+"2026-06-28";"";"2026-06-28";"2026-06-28";"CHF";"29.90";"";"";"9'936.54";"9915628TO000028";"TINDER GOLD";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-06-25";"";"2026-06-25";"2026-06-25";"CHF";"";"5400.00";"";"9'936.54";"9915625TO000025";"Gutschrift";"Fakewerk AG, Industriestrasse 1, 8000 Zuerich";"Lohn Juni";""
+"2026-06-23";"";"2026-06-23";"2026-06-23";"CHF";"18.00";"";"";"9'936.54";"9915623TO000023";"TWINT Max Muster";"";"";""
+"2026-06-18";"";"2026-06-18";"2026-06-18";"CHF";"150.00";"";"";"9'936.54";"9915618TO000018";"Praxis Dr. med. Anna Keller Rechnung";"";"";""
+"2026-06-17";"";"2026-06-17";"2026-06-17";"CHF";"74.62";"";"";"9'936.54";"9915617TO000017";"MIGROS FAKEBURG HB";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-06-12";"";"2026-06-12";"2026-06-12";"CHF";"50.00";"";"";"9'936.54";"9915612TO000012";"TWINT Gianni Rossi";"";"";""
+"2026-06-09";"";"2026-06-09";"2026-06-09";"CHF";"12.95";"";"";"9'936.54";"9915609TO00009";"SPOTIFY P3A91C6";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-06-06";"";"2026-06-06";"2026-06-06";"CHF";"17.90";"";"";"9'936.54";"9915606TO00006";"NETFLIX.COM";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-06-05";"";"2026-06-05";"2026-06-05";"CHF";"800.00";"";"";"9'936.54";"9915605TO00005";"Alimente Kind Sophie Fakemann";"";"";""
+"2026-06-03";"";"2026-06-03";"2026-06-03";"CHF";"13.90";"";"";"9'936.54";"9915603TO00003";"DISNEY PLUS";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-06-01";"";"2026-06-01";"2026-06-01";"CHF";"1450.00";"";"";"9'936.54";"9915601TO00001";"eBanking-Auftrag";"Heidi Hauser, Musterweg 12, 8999 Fakeburg";"Zahlungszweck: Miete Juni";""
+"2026-05-28";"";"2026-05-28";"2026-05-28";"CHF";"29.90";"";"";"9'926.54";"9915528TO000028";"TINDER GOLD";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-05-25";"";"2026-05-25";"2026-05-25";"CHF";"";"5400.00";"";"9'926.54";"9915525TO000025";"Gutschrift";"Fakewerk AG, Industriestrasse 1, 8000 Zuerich";"Lohn Mai";""
+"2026-05-09";"";"2026-05-09";"2026-05-09";"CHF";"12.95";"";"";"9'926.54";"9915509TO00009";"SPOTIFY P3A91C5";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-05-06";"";"2026-05-06";"2026-05-06";"CHF";"17.90";"";"";"9'926.54";"9915506TO00006";"NETFLIX.COM";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-05-03";"";"2026-05-03";"2026-05-03";"CHF";"13.90";"";"";"9'926.54";"9915503TO00003";"DISNEY PLUS";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-05-01";"";"2026-05-01";"2026-05-01";"CHF";"1450.00";"";"";"9'926.54";"9915501TO00001";"eBanking-Auftrag";"Heidi Hauser, Musterweg 12, 8999 Fakeburg";"Zahlungszweck: Miete Mai";""
+"2026-04-25";"";"2026-04-25";"2026-04-25";"CHF";"";"5400.00";"";"9'916.54";"9915425TO000025";"Gutschrift";"Fakewerk AG, Industriestrasse 1, 8000 Zuerich";"Lohn April";""
+"2026-04-09";"";"2026-04-09";"2026-04-09";"CHF";"12.95";"";"";"9'916.54";"9915409TO00009";"SPOTIFY P3A91C4";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-04-06";"";"2026-04-06";"2026-04-06";"CHF";"17.90";"";"";"9'916.54";"9915406TO00006";"NETFLIX.COM";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""
+"2026-04-03";"";"2026-04-03";"2026-04-03";"CHF";"13.90";"";"";"9'916.54";"9915403TO00003";"DISNEY PLUS";"Zahlung Debitkarte Karte Nr. 3456";"Kartennummer 5412 7534 9012 3456";""

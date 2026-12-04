@@ -9,9 +9,7 @@
 
   // ---- state ----
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false;
-  const BRAND = { disney: '#113ccf', spotify: '#1db954', netflix: '#e50914', adobe: '#fa0f00', icloud: '#3b82f6', github: '#24292f', apple: '#3b82f6' };
-  const colorOf = (n) => { const k = Object.keys(BRAND).find((b) => n.toLowerCase().includes(b)); if (k) return BRAND[k]; let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + x + ' 45% 38%)'; };
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   const money = (n) => currency + ' ' + n.toFixed(2);
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
@@ -20,11 +18,12 @@
   const lookup = (name) => { const p = pages.find((x) => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); return p ? { cancelUrl: p.url || null, how: p.how, hint: p.hint || null } : { cancelUrl: null, how: null, hint: null }; };
 
   // ---- talking to our API (always with the login token) ----
-  const api = async (path, method = 'GET', body) => {
+  // opts.headers: extra request headers. opts.keepalive: false for big bodies (browsers refuse a keepalive request over 64 KB, and a statement sent as it is can be larger).
+  const api = async (path, method = 'GET', body, opts = {}) => {
     const t = await SZAuth.token();
     if (!t) return { ok: false, status: 401, data: {} };
     try {
-      const r = await fetch(path, { method, keepalive: true, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: body == null ? undefined : JSON.stringify(body) });
+      const r = await fetch(path, { method, keepalive: opts.keepalive !== false, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t, ...(opts.headers || {}) }, body: body == null ? undefined : JSON.stringify(body) });
       return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
     } catch { return { ok: false, status: 0, data: {} }; }
   };
@@ -36,64 +35,140 @@
   };
 
   // ---- dialog ----
-  const veil = $('veil'), modal = $('modal');
-  const show = (...kids) => { modal.classList.remove('wide'); modal.replaceChildren(...kids.filter((k) => k !== false && k != null)); veil.hidden = false; };
-  const close = () => { veil.hidden = true; locked = false; };
-  veil.addEventListener('click', (e) => { if (e.target === veil && !locked) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !locked) close(); });
+  // SZSheet (sheet.js) owns the dialog: the page behind it is inert, Escape / a click outside / a drag down close it (unless locked), focus goes back to where it was.
+  // #modal is a dialog (role and aria-modal in index.html) named by its first heading; moments toggle .wide on it.
+  const modal = $('modal');
+  let dismissed = null;   // called when the dialog is closed any other way than by its own buttons (Escape, a click outside, a drag down)
+  const lock = (b) => { locked = b; SZSheet.setDismissable(!b); };   // locked: Escape, a click outside and a drag do nothing
+  const onClose = () => { const was = dismissed; dismissed = null; locked = false; if (was) was(); };
+  const show = (...kids) => {
+    modal.classList.remove('wide');
+    SZSheet.open(kids.filter((k) => k !== false && k != null), { dismissable: !locked, onClose });
+  };
+  const close = () => SZSheet.close();
+  // The feedback moments (moments.js, docs/MOMENTS.md) use the same dialog, API calls and account.
+  SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
+  const ctxOf = () => ({ stage, subs, me, currency, money, monthly });
 
+  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, "Final feedback" (while it is open to this account) and "Log out".
+  // The chip is kept (only its letter changes) so that a sheet opened from it can give the keyboard back to it.
   function updateAcct() {
     const a = $('acct');
     if (!me) { a.replaceChildren(); return; }
-    a.replaceChildren(...[me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : null, h('span', { class: 'who' }, me.email), h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')].filter(Boolean));
+    let chip = a.querySelector('.acct-chip');
+    if (!chip) { chip = h('button', { type: 'button', class: 'acct-chip', 'aria-label': 'Account', 'aria-haspopup': 'dialog', onclick: openAcct }); a.replaceChildren(chip); }
+    chip.textContent = (me.email || '?').trim().charAt(0).toUpperCase() || '?';
   }
-  function logout() { track('logout'); SZAuth.signOut(); me = null; habitsHidden = false; subs = []; picked = []; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  function openAcct() {
+    if (!me) return;
+    const chip = $('acct').querySelector('.acct-chip');
+    if (chip) chip.focus({ preventScroll: true });   // the sheet gives the focus back to the element that was active when it opened
+    const final = SZMoments.ready('final') && !SZMoments.isDone('final');
+    show(h('h2', {}, 'Account'),
+      h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.email), me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : false),
+      h('div', { class: 'btns' },
+        final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
+        h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')));
+  }
+  function logout() { track('logout'); SZAuth.signOut(); SZMoments.reset(); me = null; subs = []; picked = []; guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  // Final feedback (moment "final"): open it early at any time from the account area; mandatory (checkGate) once the server says finalRequired.
+  const openFinal = () => SZMoments.run('final', { early: true, logout }).then((r) => { if (r.status === 'unavailable' || r.status === 'done') close(); updateAcct(); });   // nothing to show: do not leave the account sheet open
+  let gate = null;   // the promise of the mandatory final feedback while it is open
+  function checkGate() {
+    if (gating || !me || !SZMoments.finalRequired() || !SZMoments.ready('final')) return;
+    gating = true;
+    gate = SZMoments.run('final', { forced: true, logout }).then((r) => { gating = false; gate = null; if (r.status === 'answered') { me.finalRequired = false; updateAcct(); } });
+  }
 
   // ---- account ----
   async function startSession(contactOk) {
     const r = await api('/api/session', 'POST', { contactOk: !!contactOk });
     if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; SZAuth.signOut(); stage = 'auth'; return render(); }
-    me = r.data; updateAcct();
+    me = r.data; SZMoments.session(me); updateAcct();
+    const signup = SZMoments.run('signup');   // moment "signup": right after the account exists, before anything else
     const s = await api('/api/subs');
     subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, id: 'r' + Math.random() })) : [];
     stage = subs.length ? 'list' : 'empty';
     render(); foot();
+    await signup;
     const q = new URLSearchParams(location.search).get('checkout');
-    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') { track('checkout_cancelled'); openSurvey(false); } }
+    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') { track('checkout_cancelled'); SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); } }
   }
   async function afterCheckout() {
+    // The mandatory final feedback owns the screen: nothing here may replace it with a dialog that can be closed. Wait until it is answered (or the user logs out).
+    if (gate) await gate;
+    if (!me) return;
     show(h('h2', {}, 'Thank you'), h('p', {}, 'Checking your payment…'));
-    for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) me = r.data; }
+    for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) { me = r.data; SZMoments.session(me); } }
     updateAcct();
-    if (me.adFree) return openSurvey();
+    if (me.adFree) { const r = await SZMoments.run('price', { decision: 'paid', paid: true }); if (r.status === 'done' || r.status === 'unavailable') close(); return; }   // moment "price"
+
     show(h('h2', {}, 'Almost there'), h('p', {}, 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
   }
 
+  // The login screen (design "Day"): copy and an example list on the left, the form on the right; the page is white everywhere now; html.is-auth (see render) only hides the dashboard chrome on this screen; styled in auth.css.
+  // Field problems sit under their field (aria-invalid + a "!" badge, no red); problems that belong to no field (wrong password, expired session, reset sent) go in the one role=alert line, .err.
+  const AUTH_FOOT = 'Subzero is a student experiment. Ads are simulated and payments run in test mode, so nothing is charged.';
   function renderAuth(panel) {
-    $('total').textContent = authMode === 'up' ? 'Create a free account to start.' : 'Welcome back.';
-    const email = h('input', { type: 'email', id: 'a-email', placeholder: 'Email', autocomplete: 'email', 'aria-label': 'Email' });
-    const pw = h('input', { type: 'password', id: 'a-pw', placeholder: 'Password (8 characters or more)', autocomplete: authMode === 'up' ? 'new-password' : 'current-password', 'aria-label': 'Password' });
-    const consent = h('input', { type: 'checkbox', id: 'a-consent' }), contact = h('input', { type: 'checkbox', id: 'a-contact' });
-    const err = h('div', { class: 'err' }, authErr);
-    const submit = async () => {
-      authErr = ''; err.textContent = '';
+    const up = authMode === 'up';
+    $('total').textContent = '';
+    const mkField = (id, label, input, errId) => h('div', { class: 'field' }, h('label', { for: id }, label), input, h('p', { class: 'field__error', id: errId, hidden: true }));
+    const email = h('input', { type: 'email', id: 'a-email', name: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-describedby': 'e-email' });
+    const pw = h('input', { type: 'password', id: 'a-pw', name: 'password', autocomplete: up ? 'new-password' : 'current-password', placeholder: up ? '8 characters or more' : false, 'aria-describedby': 'e-pw' });
+    const consent = h('input', { type: 'checkbox', id: 'a-consent', 'aria-describedby': 'e-consent' }), contact = h('input', { type: 'checkbox', id: 'a-contact' });
+    const err = h('div', { class: 'err', id: 'a-err', role: 'alert' }, authErr);
+    const fields = [[email, 'e-email'], [pw, 'e-pw'], [consent, 'e-consent']];
+    const fieldError = (input, msg) => {
+      const f = fields.find((x) => x[0] === input), box = f && $(f[1]);
+      if (!box) return;
+      box.textContent = msg || ''; box.hidden = !msg;
+      if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    };
+    const say = (msg, ok) => { err.textContent = msg || ''; err.classList.toggle('is-ok', !!ok); };
+    const clearAll = () => { authErr = ''; say(''); fields.forEach((f) => fieldError(f[0], '')); };
+    fields.forEach((f) => f[0].addEventListener(f[0] === consent ? 'change' : 'input', () => { if (f[0].getAttribute('aria-invalid')) fieldError(f[0], ''); }));
+    const submit = async (btn) => {
+      clearAll();
       const e = email.value.trim(), p = pw.value;
-      if (!e || !p) { err.textContent = 'Enter your email and password.'; return; }
-      if (authMode === 'up' && p.length < 8) { err.textContent = 'Choose a password of at least 8 characters.'; return; }
-      if (authMode === 'up' && !consent.checked) { err.textContent = 'Please tick the box to continue.'; return; }
-      try { if (authMode === 'up') await SZAuth.signUp(e, p); else await SZAuth.signIn(e, p); } catch (x) { err.textContent = x.message; return; }
+      let first = null;
+      const fail = (input, msg) => { fieldError(input, msg); first = first || input; };
+      if (!e) fail(email, 'Enter your email.');
+      if (!p) fail(pw, 'Enter your password.'); else if (up && p.length < 8) fail(pw, 'Choose a password of at least 8 characters.');
+      if (up && !consent.checked) fail(consent, 'Please tick the box to continue.');
+      if (first) { first.focus(); return; }
+      btn.disabled = true;
+      try { if (up) await SZAuth.signUp(e, p); else await SZAuth.signIn(e, p); } catch (x) { btn.disabled = false; say(x.message); return; }
       startSession(contact.checked);
     };
-    panel.replaceChildren(h('form', { class: 'empty authform', onsubmit: (ev) => { ev.preventDefault(); submit(); } },
-      h('h2', {}, authMode === 'up' ? 'Create your account' : 'Log in'),
-      h('p', {}, authMode === 'up' ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
-      email, pw,
-      authMode === 'up' ? h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. My subscription names and prices are stored, never my bank statement.')) : false,
-      authMode === 'up' ? h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.')) : false,
+    const submitBtn = h('button', { type: 'submit', class: 'auth-btn' }, up ? 'Create account' : 'Log in');
+    const form = h('form', { class: 'authform', id: 'auth', novalidate: '', 'aria-labelledby': 'auth-h', onsubmit: (ev) => { ev.preventDefault(); submit(submitBtn); } },
+      h('h2', { id: 'auth-h' }, up ? 'Create your account' : 'Log in'),
+      h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
+      mkField('a-email', 'Email', email, 'e-email'),
+      mkField('a-pw', 'Password', pw, 'e-pw'),
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored; only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic. Subzero stores my subscription names and prices.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
       err,
-      h('div', { class: 'btns' }, h('button', { type: 'submit' }, authMode === 'up' ? 'Create account' : 'Log in')),
-      h('p', { class: 'alt' }, authMode === 'up' ? 'Already have an account? ' : 'New here? ', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); authMode = authMode === 'up' ? 'in' : 'up'; authErr = ''; render(); } }, authMode === 'up' ? 'Log in' : 'Create an account'),
-        authMode === 'in' ? [' · ', h('a', { href: '#', onclick: async (ev) => { ev.preventDefault(); const e = email.value.trim(); if (!e) { err.textContent = 'Enter your email first.'; return; } try { await SZAuth.reset(e); err.textContent = ''; err.style.color = 'var(--ok)'; err.textContent = 'If that account exists, a reset email is on its way.'; } catch (x) { err.textContent = x.message; } } }, 'Forgot password?')] : false)));
+      h('div', { class: 'auth-actions' }, submitBtn),
+      h('p', { class: 'alt' }, up ? 'Already have an account? ' : 'New here? ', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); authMode = up ? 'in' : 'up'; authErr = ''; render(); } }, up ? 'Log in' : 'Create an account'),
+        up ? false : [h('span', { class: 'sep', 'aria-hidden': 'true' }, ' · '), h('a', { href: '#', onclick: async (ev) => {
+          ev.preventDefault(); clearAll();
+          const e = email.value.trim();
+          if (!e) { fieldError(email, 'Enter your email first.'); email.focus(); return; }
+          try { await SZAuth.reset(e); say('If that account exists, a reset email is on its way.', true); } catch (x) { say(x.message); }
+        } }, 'Forgot password?')]));
+    // only true things about the product; the list is an example with made-up entries and no amounts
+    const exRow = (name, every) => h('li', { class: 'ex-row' }, h('span', { class: 'ex-ic' }, initials(name)), h('span', { class: 'ex-name' }, name, h('small', {}, every)), h('span', { class: 'ex-act' }, 'Cancel'));
+    foot();
+    panel.replaceChildren(h('div', { class: 'auth' },
+      h('div', { class: 'auth-copy' },
+        h('p', { class: 'auth-chip' }, up ? 'Create a free account to start.' : 'Welcome back.'),
+        h('h1', {}, 'Find the subscriptions you forgot about and how to cancel them'),
+        h('p', { class: 'auth-lead' }, 'Subzero reads your bank statement, lists the payments that repeat every month or year, and shows you the way to cancel the ones you no longer use.')),
+      h('div', { class: 'auth-panel' }, form),
+      h('figure', { class: 'auth-ex' },
+        h('figcaption', {}, h('b', {}, 'Example'), ' made-up entries, not your data'),
+        h('ul', { class: 'ex-list', 'aria-hidden': 'true' }, exRow('Video streaming', 'every month'), exRow('Music app', 'every month'), exRow('Gym membership', 'every month'), exRow('Cloud storage', 'every year')))));
   }
 
   // ---- ads: simulated, YouTube clips from /ads.json. Every ad carries the offer. ----
@@ -104,11 +179,11 @@
       const ad = ads.length ? ads[adIx++ % ads.length] : null;
       let elapsed = 0, timer = 0;
       const render1 = () => {
-        elapsed = 0; clearInterval(timer); locked = true;
+        elapsed = 0; clearInterval(timer); lock(true);
         const left = h('div', { class: 'adleft' }, String(AD_SECONDS));
         const bar = h('i', {});
         const row = h('div', { class: 'btns', hidden: true },
-          h('button', { onclick: () => { close(); resolve(); } }, 'Continue'),
+          h('button', { onclick: () => { declinedOffer = true; close(); resolve(); } }, 'Continue'),
           h('button', { class: 'ghost', onclick: () => openOffer('ad_end', () => { close(); resolve(); }) }, 'Remove ads, CHF ' + me.priceChf.toFixed(2) + ' / month'));
         show(h('h2', {}, 'One moment'), h('p', {}, 'Subzero is free. Watch a short ad, then continue.'),
           h('div', { class: 'ad' }, h('small', {}, 'Ad · simulated for a class experiment'),
@@ -120,7 +195,7 @@
         timer = setInterval(() => {
           elapsed += 1; left.textContent = String(Math.max(AD_SECONDS - elapsed, 0));
           if (elapsed < AD_SECONDS) return;
-          clearInterval(timer); locked = false; row.hidden = false; left.textContent = 'Done';
+          clearInterval(timer); lock(false); row.hidden = false; left.textContent = 'Done';
           track('ad_finished', { reason, ad: ad ? ad.id : 'none', completed: true });
         }, 1000);
       };
@@ -143,125 +218,24 @@
     location.href = r.data.url;
   }
 
-  // After a paid (test) checkout, or when someone leaves the checkout without paying: two price questions (what would be a bargain, what would be too expensive), all optional.
-  function openSurvey(paid = true) {
-    const price = (id, label) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: 'CHF', autocomplete: 'off', maxlength: '7', 'aria-label': label });
-    const bargain = price('s-bargain', 'Price per month that would be a bargain, in CHF'), dear = price('s-dear', 'Price per month that would be too expensive, in CHF');
-    const q = (text, input) => h('div', { class: 'qrow' }, h('label', { for: input.id }, text), input);
-    const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : 'skipped'; };
-    const reasons = [['ads', 'The ads annoyed me'], ['use', 'I use Subzero a lot'], ['support', 'To support the project'], ['curious', 'To see the checkout']];
-    const note = h('input', { type: 'text', id: 's-comment', maxlength: '280', placeholder: 'Optional: what would make Subzero worth more to you?', autocomplete: 'off', 'aria-label': 'Comment' });
-    const err = h('div', { class: 'err' });
-    const num = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
-    const send = async () => {
-      const b = num(bargain.value), d = num(dear.value);
-      if (b.bad || d.bad) { err.textContent = 'Enter a price in CHF, for example 3.50.'; return; }
-      if (b.n != null && d.n != null && b.n > d.n) { err.textContent = 'The bargain price should be lower than the too-expensive price.'; return; }
-      const props = { paid, comment: note.value.trim().slice(0, 280) };
-      if (b.n != null) props.bargain_chf = b.n;
-      if (d.n != null) props.too_expensive_chf = d.n;
-      if (paid) props.reason = val('reason');
-      await api('/api/event', 'POST', { type: 'survey', props }); close();
-    };
-    modal.classList.remove('wide');
-    show(h('h2', {}, paid ? 'Thank you, ads are off' : 'No problem'),
-      h('p', {}, paid ? 'This was a test payment, so nothing was charged. Two quick optional questions about the price (CHF per month):' : 'Nothing was charged. Two quick optional questions help us find a fair price (CHF per month):'),
-      q('At what monthly price would Subzero without ads be a bargain?', bargain),
-      q('At what monthly price would it be too expensive?', dear),
-      paid ? h('fieldset', { class: 'fs' }, h('legend', {}, 'What made you pay?'), h('div', { class: 'opts grid' }, ...reasons.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'reason', value: v }), h('span', {}, l))))) : false,
-      h('div', { style: 'margin-top:12px' }, note), err,
-      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'),
-        h('button', { class: 'ghost', onclick: async () => { await api('/api/event', 'POST', { type: 'survey', props: { skipped: true, paid } }); close(); } }, 'Skip')));
-    modal.classList.add('wide');
-  }
-
-  // Short research questions about people's subscriptions, all optional, asked once per account on this device (course project).
-  //  1. BEFORE the results: "how many do you think you pay for?". The gap to what Subzero then finds is our evidence of value.
-  //  2. AFTER the results (a card under the list): which ones they rarely use or are unsure about (we add up the cost), the last surprise charge, the last cancellation.
-  const textInput = (id, label, ph) => h('input', { type: 'text', id, inputmode: 'decimal', placeholder: ph, autocomplete: 'off', maxlength: '7', 'aria-label': label });
-  const whole = (v) => { const t = v.trim(); if (!t) return { empty: true }; const n = Number(t); return Number.isInteger(n) && n >= 0 && n <= 200 ? { n } : { bad: true }; };
-  const chfVal = (v) => { const t = v.trim().replace(',', '.'); if (!t) return { empty: true }; const n = Number(t); return Number.isFinite(n) && n >= 0 && n <= 1000 ? { n: Math.round(n * 100) / 100 } : { bad: true }; };
-  const flag = (name) => 'sz-' + name + '-' + (me ? me.email : '');
-  const flagged = (name) => { try { return localStorage.getItem(flag(name)) === '1'; } catch { return false; } };
-  const setFlag = (name) => { try { localStorage.setItem(flag(name), '1'); } catch { /* blocked storage: it may be asked again */ } };
-
-  let guessPending = false;   // a guess was given: compare it with what the statement shows
-  /** Before the results. `next` reads the statement; it runs after the answer, the skip, or at once when this was asked before. */
-  function askGuess(next) {
-    if (flagged('guess')) return next();
-    const count = textInput('g-count', 'Number of subscriptions you think you pay for', 'How many'), total = textInput('g-total', 'Monthly total in CHF you think you pay', 'CHF / month');
-    const err = h('div', { class: 'err' });
-    const go = async (props) => { setFlag('guess'); await api('/api/event', 'POST', { type: 'guess', props }); close(); next(); };
-    const send = () => {
-      const n = whole(count.value), t = chfVal(total.value);
-      if (n.bad) { err.textContent = 'Enter a whole number, for example 5.'; return; }
-      if (t.bad) { err.textContent = 'Enter an amount in CHF, for example 60.'; return; }
-      const props = {};
-      if (n.n != null) props.guess_count = n.n;
-      if (t.n != null) props.guess_chf = t.n;
-      guessPending = n.n != null || t.n != null;
-      go(guessPending ? props : { skipped: true });
-    };
-    show(h('h2', {}, 'One guess before your results'),
-      h('p', {}, 'No right answer, a quick guess is perfect. We show you what we found right after.'),
-      h('div', { class: 'qrow' }, h('label', { for: 'g-count' }, 'How many subscriptions do you think you pay for?'), count),
-      h('div', { class: 'qrow' }, h('label', { for: 'g-total' }, 'About how much per month in total? (optional)'), total),
-      err,
-      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Show my results'), h('button', { class: 'ghost', onclick: () => go({ skipped: true }) }, 'Skip')));
-  }
-
-  let habitsHidden = false;
-  function renderHabits() {
-    const host = $('habits');
-    if (!host) return;
-    const on = stage === 'list' && me && !habitsHidden && !flagged('habits');
-    host.hidden = !on;
-    host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '3 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Nothing from your statement is sent.')),
-      h('div', { class: 'btns' }, h('button', { onclick: openHabits }, 'Answer'), h('button', { class: 'ghost', onclick: () => { habitsHidden = true; renderHabits(); } }, 'Not now'))] : []));
-  }
-  function openHabits() {
-    const active = subs.filter((s) => !s.cancelled);
-    const amount = textInput('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
-    const radios = (name, opts) => h('div', { class: 'opts grid' }, ...opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l))));
-    const val = (n) => { const r = modal.querySelector('input[name=' + n + ']:checked'); return r ? r.value : null; };
-    const err = h('div', { class: 'err' });
-    const ticks = () => active.filter((_, i) => modal.querySelector('#h-sub-' + i + ':checked'));
-    const cost = () => Math.round(ticks().reduce((t, s) => t + monthly(s), 0) * 100) / 100;
-    const sum = h('p', { class: 'note', id: 'h-sum' }, 'Nothing ticked yet.');
-    const upd = () => { const t = ticks(); sum.textContent = t.length ? t.length + ' ticked, ' + money(cost()) + ' per month.' : 'Nothing ticked yet.'; };
-    const finish = async (props) => { await api('/api/event', 'POST', { type: 'habits', props }); setFlag('habits'); close(); renderHabits(); };
-    const send = () => {
-      const a = chfVal(amount.value);
-      if (a.bad) { err.textContent = 'Enter an amount in CHF, for example 19.90.'; return; }
-      const props = { unused_count: ticks().length, unused_chf: cost() }, when = val('surprise'), took = val('cancel');
-      if (when) props.surprise = when;
-      if (a.n != null && when !== 'never') props.surprise_chf = a.n;
-      if (took) props.cancel_time = took;
-      finish(props);
-    };
-    show(h('h2', {}, 'About your subscriptions'), h('p', {}, 'Three short questions, all optional. Your best guess is fine.'),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '1. Which of these do you rarely use, or are unsure you still need?'),
-        h('div', { class: 'chk', onchange: upd }, ...active.map((s, i) => h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'h-sub-' + i }), h('span', {}, s.name), h('small', {}, money(monthly(s)) + ' / month')))),
-        sum),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '2. When was your last surprise charge (one you did not expect), and how much was it?'),
-        radios('surprise', [['never', 'I never had one'], ['month', 'In the last month'], ['quarter', '1 to 3 months ago'], ['year', '3 to 12 months ago'], ['older', 'More than a year ago']]),
-        h('div', { class: 'qrow' }, h('label', { for: 'h-amount' }, 'Amount (CHF)'), amount)),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '3. How long did your last cancellation take?'),
-        radios('cancel', [['never', 'I never cancelled one'], ['lt5m', 'Under 5 minutes'], ['lt30m', '5 to 30 minutes'], ['lt2h', '30 minutes to 2 hours'], ['gt2h', 'More than 2 hours'], ['days', 'Several days (a reply, a letter)']])),
-      err,
-      h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'), h('button', { class: 'ghost', onclick: () => finish({ skipped: true }) }, 'Skip')));
-    modal.classList.add('wide');
-  }
+  // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout, back from a cancelled one,
+  // or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
+  // found subscriptions (moment "results") after the results, see readStatement.
+  /** Before a statement is chosen. `next` runs after the answer, the skip, or at once when this was asked before. */
+  const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });
 
   // ---- uploading ----
-  // Several statements can be added (other months, accounts or banks), CSV or PDF. They are read ON THIS DEVICE by the
-  // anonymizer (anonymizer.js, privacy.js); only the regular payments the user leaves ticked are sent.
-  const MAX_FILES = 5, MAX_TOTAL = 15_000_000;
+  // Several statements can be added (other months, accounts or banks), CSV or PDF. By DEFAULT they are sent as they are (a PDF as rows of text, see
+  // SZPrivacy.readRaw) and the server cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are they read ON THIS
+  // DEVICE by the anonymizer (anonymizer.js, privacy.js) and only the regular payments the user leaves ticked are sent.
+  // anon_mode ('raw' | 'clean') is recorded with the read (x-anon-mode header -> statement_read) and with the events of the clean path.
+  const MAX_FILES = 5, MAX_TOTAL = 15_000_000, MAX_RAW = 1_000_000;   // MAX_RAW: what the server takes per file (src/hosted/audit-handler.ts)
+  let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
   async function pick(list) {
     auditErr = '';
     for (const f of Array.from(list || [])) {
       const bad = SZPrivacy.check(f);
-      if (bad) { auditErr = bad; continue; }
+      if (bad) { auditErr = f.name + ': ' + bad; continue; }
       if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
       if (picked.length >= MAX_FILES) { auditErr = 'You can add up to ' + MAX_FILES + ' files.'; break; }
       if (picked.reduce((n, p) => n + p.size, 0) + f.size > MAX_TOTAL) { auditErr = 'Those files are too large together.'; break; }
@@ -269,34 +243,94 @@
     }
     render();
   }
-  /** Reads the statements here, shows what will leave the device, and sends only that. */
+  /** The default: the file is sent as it is (a PDF as rows of text). Nothing on this device removes anything; the server cuts it down. */
+  async function sendAsIs(sample) {
+    auditErr = '';
+    let csvs;
+    if (sample) csvs = [sample];
+    else {
+      const big = picked.find((p) => p.size > MAX_RAW && !SZPrivacy.isPdf(p.file));
+      if (big) { auditErr = big.name + ' is too large to send as it is (1 MB at most). Tick "Remove my personal details on my device first" or use a shorter period.'; return render(); }
+      show(h('h2', {}, 'Reading the file…'), h('p', {}, 'It is sent to our server next.'));
+      try { csvs = await SZPrivacy.readRaw(picked.map((p) => p.file)); }
+      catch (e) { close(); auditErr = fileErr(e); return render(); }
+      close();
+    }
+    readStatement(csvs, 'raw');   // `picked` stays until the read worked, so an error can name the file
+  }
+  // ---- "which sign means money going out?" ----
+  // A file that does not say which amounts are payments is never guessed: the server (raw path) or the reader on this device (clean path) refuses and the
+  // page asks. The answer is used for this read only, nothing is remembered; nothing was sent to the model before it.
+  /** An error from reading a file, with its name when several files were chosen (privacy.js errors carry the index, not the name). */
+  const fileErr = (e) => { const f = picked[e.file]; return (f && picked.length > 1 ? f.name + ': ' : '') + (e.message || 'Could not read that file.'); };
+  /** One row to show as an example, only from the three columns we build for a PDF (date, description, amount): nothing else of a file is shown. */
+  const exampleRow = (csv) => {
+    const m = /^Date,Description,Amount\r?\n(\d[^,\n]{5,11}),("(?:[^"]|"")*"|[^,\n]*),([^,\n]+)/.exec(csv || '');
+    return m ? m[1] + ' · ' + m[2].replace(/^"|"$/g, '').replace(/""/g, '"').slice(0, 30) + ' · ' + m[3] : null;
+  };
+  /** Resolves 'negative' | 'positive', or null when cancelled (Cancel, Escape or a click outside). */
+  function askDirection(name, example) {
+    return new Promise((resolve) => {
+      const answer = (v) => () => { dismissed = null; close(); resolve(v); };
+      dismissed = () => resolve(null);
+      show(h('h2', {}, 'Which sign means money going out?'),
+        h('p', {}, 'We could not tell from ' + (name || 'this file') + ' which amounts are payments you made. Nothing has been sent yet.'),
+        example ? h('p', { class: 'note' }, 'A row of the file, for example: ' + example) : false,
+        h('div', { class: 'btns' }, h('button', { onclick: answer('negative') }, 'Payments out are shown as minus (-)'), h('button', { onclick: answer('positive') }, 'Payments out are shown as plus (+)'), h('button', { class: 'ghost', onclick: answer(null) }, 'Cancel')));
+    });
+  }
+  const readNow = (sample) => (anon ? reviewPrivacy(sample) : sendAsIs(sample));
+  /** Opt-in: reads the statements here, shows what will leave the device, and sends only that. */
   async function reviewPrivacy(sample) {
     auditErr = '';
     show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
-    let r;
-    try { r = sample ? await SZPrivacy.readText('sample.csv', sample) : await SZPrivacy.read(picked.map((p) => p.file)); }
-    catch (e) { close(); auditErr = e.message || 'Could not read that file.'; return render(); }
+    let r, spending;
+    for (;;) {
+      try { r = sample ? await SZPrivacy.readText('sample.csv', sample) : await SZPrivacy.read(picked.map((p) => p.file), spending ? { spending } : {}); break; }
+      catch (e) {
+        const asked = e.code === 'ambiguous-direction' && !spending;
+        spending = asked ? await askDirection(picked.length > 1 && picked[e.file] ? picked[e.file].name : null) : null;
+        if (!spending) { close(); if (!asked) auditErr = fileErr(e); return render(); }   // cancelled, or a real error: nothing was sent
+        show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
+      }
+    }
     if (!r.series.length) { close(); auditErr = 'No payments that repeat at a steady rhythm were found in ' + (picked.length > 1 ? 'these files' : 'this file') + '. Try a longer period (3 months or more), or enter your subscriptions by hand.'; return render(); }
-    let excluded = [], opened = false;
+    let excluded = [], opened = false, strip = null;
     const send = h('button', { onclick: () => {
-      track('privacy_review', { rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });
+      if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
+      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });
       const csv = SZAnon.toCsv(r, excluded);
-      close(); picked = []; askGuess(() => readStatement([csv]));
+      close(); picked = []; readStatement([csv], 'clean');
     } }, 'Find my subscriptions');
-    show(h('h2', {}, 'This is all that leaves your device'),
-      SZPrivacy.panel(r, { variant: 'review', onChange: (x) => { excluded = x; send.disabled = excluded.length === r.series.length; }, onExpand: () => { opened = true; } }),
-      h('div', { class: 'btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { stopped: true, sample: !!sample }); close(); } }, 'Stop, send nothing')));
+    show(h('h2', {}, SZPrivacy.heading),
+      SZPrivacy.panel(r, { variant: me && me.variant === 'summary' ? 'summary' : 'review', feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); }, onChange: (x) => { excluded = x; send.disabled = excluded.length === r.series.length; }, onExpand: () => { opened = true; } }),
+      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant() }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 
+  /** The choice before reading: sent as it is (default), or personal details removed on this device first (beta). */
+  const anonNote = () => anon
+    ? 'Your name, IBAN, balance, transfers to people and every payment that does not repeat are removed in your browser. You see what is left and can untick or stop before anything is sent. This is a beta and can miss things.'
+    : 'Not ticked: the file you choose is sent as it is to our server over HTTPS, so it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
+  function anonChoice() {
+    const note = h('p', { class: 'note anon-note', id: 'f-anon-note' }, anonNote());
+    const box = h('input', { type: 'checkbox', id: 'f-anon', checked: anon, onchange: (e) => { anon = e.target.checked; note.textContent = anonNote(); } });
+    return h('div', { class: 'anon-choice' }, h('label', { class: 'check', for: 'f-anon' }, box, h('span', {}, h('b', {}, 'Remove my personal details on my device first'), ' (beta, may miss some)')), note);
+  }
+
+  // html.is-auth marks the login screen (it hides the dashboard title, total, account chip and pill). Set before the content is replaced, in the same task, so the dashboard chrome never flashes in front of the login.
+  // While the stored login is being checked (boot) a browser with no saved login is going to the login screen: start with it (key "sz-rt" is auth.js's).
+  const savedLogin = () => { try { return !!localStorage.getItem('sz-rt'); } catch { return false; } };
   function render() {
+    document.documentElement.classList.toggle('is-auth', stage === 'auth' || (stage === 'boot' && !savedLogin()));
     renderMain();
     if (window.SZInsights) SZInsights.render($('insights'), stage === 'list' ? subs : [], { money, currency });
-    renderHabits();
+    SZMoments.rendered(ctxOf());
+    checkGate();
   }
   function renderMain() {
     const panel = $('list');
-    if (stage === 'boot') { $('total').textContent = ''; panel.replaceChildren(h('div', { class: 'empty' }, h('p', {}, 'Loading…'))); return; }
+    if (stage === 'boot') { $('total').textContent = ''; panel.replaceChildren(savedLogin() ? h('div', { class: 'empty' }, h('p', {}, 'Loading…')) : []); return; }
     if (stage === 'auth') return renderAuth(panel);
     if (stage === 'reading') {
       $('total').textContent = 'Reading your statement…';
@@ -308,31 +342,32 @@
       $('total').textContent = 'Find out what you pay for every month.';
       const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,text/csv,application/pdf', multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
       const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Choose one or more bank statements, CSV or PDF',
-        onclick: () => input.click(),
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+        onclick: () => askGuess(() => input.click()),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); askGuess(() => input.click()); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
         ondragleave: () => zone.classList.remove('over'),
-        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); pick(e.dataTransfer.files); } },
+        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const dropped = Array.from(e.dataTransfer.files); askGuess(() => pick(dropped)); } },
         picked.length
           ? [h('b', {}, picked.length === 1 ? '1 statement added' : picked.length + ' statements added'), h('small', {}, 'click or drop to add more · up to ' + MAX_FILES + ' files')]
           : [h('b', {}, 'Drop your bank statement here'), h('small', {}, 'CSV or PDF · or click to choose · 3 months or more works best')]);
       const fileList = picked.length ? h('ul', { class: 'files' }, picked.map((f) => h('li', {}, h('span', { class: 'fname' }, f.name), h('small', {}, (f.size / 1024).toFixed(1) + ' KB'), h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + f.name, onclick: (e) => { e.preventDefault(); picked = picked.filter((x) => x !== f); auditErr = ''; render(); } }, 'Remove')))) : false;
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
-        h('p', {}, 'Subzero reads your statement on this device and removes your name, IBAN, balance and every payment that does not repeat. You see exactly what is left before anything is sent.'),
+        h('p', {}, 'Subzero finds the subscriptions in your bank statement. The file you choose is sent to our server over HTTPS and is not stored. Only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic. You can remove your personal details on your device first: tick the box below.'),
         zone, input, fileList,
+        anonChoice(),
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
-          h('button', { disabled: !picked.length, onclick: () => reviewPrivacy() }, 'Read my statement'),
-          h('button', { class: 'ghost', onclick: openAnonymise }, 'How is my data protected?'),
+          h('button', { disabled: !picked.length, onclick: () => askGuess(() => readNow()) }, 'Read my statement'),
+          h('button', { class: 'ghost', onclick: openAnonymise }, 'What happens to my statement?'),
           h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
-        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then((t) => reviewPrivacy(t)); } }, 'Use a sample statement'),
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); askGuess(() => fetch('/sample.csv').then((r) => r.text()).then((t) => readNow(t))); } }, 'Use a sample statement'),
           subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
     const active = subs.filter((s) => !s.cancelled);
     $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
     panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
-      h('div', { class: 'logo-c', style: 'background:' + colorOf(s.name) }, initials(s.name)),
+      h('div', { class: 'logo-c' }, initials(s.name)),
       h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
       h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
       h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
@@ -340,16 +375,24 @@
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
-    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : '';
+    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
   }
 
-  async function readStatement(csvs) {
+  async function readStatement(csvs, mode, spending) {   // spending: the answer to "which sign means money going out?", on the resend only
+    anonMode = mode;
     auditErr = ''; stage = 'reading'; render();
-    const adDone = playAd('statement');   // the ad plays while the statement is read
-    const res = api('/api/audit', 'POST', { csvs });
+    if (!spending) declinedOffer = false;   // only the ad of THIS read counts as "carried on without the offer"
+    const adDone = spending ? Promise.resolve() : playAd('statement');   // the ad plays while the statement is read (not again on the resend)
+    const res = api('/api/audit', 'POST', { csvs, ...(spending ? { spending } : {}) }, { headers: { 'x-anon-mode': mode }, keepalive: false });
     await adDone;
     const r = await res;
     if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
+    if (r.status === 422 && r.data.code === 'ambiguous-direction') {
+      stage = 'empty';
+      const i = (r.data.file || 1) - 1;
+      const s = await askDirection(csvs.length > 1 && picked[i] ? picked[i].name : null, exampleRow(csvs[i]));
+      return s ? readStatement(csvs, mode, s) : render();   // cancelled: back to the upload screen, nothing was sent
+    }
     if (!r.ok) {
       stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.';
       const bad = r.data.file && picked[r.data.file - 1];   // say which file by its name, not its position
@@ -365,7 +408,13 @@
     currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
     if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 }); }
+    // Moment "results": right after the AI results appear. Then, if the offer in the ad was passed by, moment "price" (after the decision, never before).
+    await SZMoments.run('results', { ...ctxOf(), anonMode, found: fresh, host: $('m-results'), refresh: () => { render(); foot(); } });
+    if (declinedOffer) { declinedOffer = false; await SZMoments.run('price', { decision: 'ad_continue', paid: false }); }
   }
+
+  // Moment "cancel": after the cancel step ends (checklist or agent), whether or not the subscription got cancelled.
+  const afterCancel = (s, via, outcome) => SZMoments.run('cancel', { service: s.name, via, outcome });
 
   // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before the last click), or a checklist. ----
   function confirmCancel(s) {
@@ -389,28 +438,28 @@
     pollAgent(s, r.data.id);
   }
   async function pollAgent(s, id) {
-    const stopped = () => show(h('h2', {}, 'Stopped'), h('p', {}, 'Nothing was cancelled. ' + s.name + ' is still active.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'OK')));
+    const stopped = () => show(h('h2', {}, 'Stopped'), h('p', {}, 'Nothing was cancelled. ' + s.name + ' is still active.'), h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'OK')));
     for (let i = 0; i < 240; i++) {                          // up to about 4 minutes
       const g = await api('/api/agent?id=' + encodeURIComponent(id));
       if (!g.ok) return agentStopped(s, 'The agent stopped working.', g.data.error);
       const d = g.data, steps = h('ul', { class: 'steps' }, (d.steps || []).map((t) => h('li', {}, t)));
       if (d.status === 'running') {
-        locked = true;
+        lock(true);
         show(h('h2', {}, 'Cancelling ' + s.name + '…'), steps, h('p', { class: 'note' }, 'The agent is working. Nothing is cancelled until you say so.'),
-          h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'stop', id }); track('agent_declined', { service: s.name }); locked = false; close(); } }, 'Stop')));
+          h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'stop', id }); track('agent_declined', { service: s.name }); lock(false); close(); } }, 'Stop')));
         await nap(1000); continue;
       }
-      locked = false;
+      lock(false);
       if (d.status === 'awaiting_approval') {
         return show(h('h2', {}, 'One click before cancelling'), steps, h('p', {}, 'The agent stopped on the last page. It will only press the final button if you agree.'),
           h('p', { class: 'ask' }, 'Cancel your ' + s.name + ' subscription now?'),
           h('div', { class: 'btns' },
-            h('button', { onclick: async () => { locked = true; show(h('h2', {}, 'Cancelling…'), h('p', {}, 'One moment.')); await api('/api/agent', 'POST', { action: 'decision', id, approve: true }); track('agent_confirmed', { service: s.name }); pollAgent(s, id); } }, 'Yes, cancel it'),
+            h('button', { onclick: async () => { lock(true); show(h('h2', {}, 'Cancelling…'), h('p', {}, 'One moment.')); await api('/api/agent', 'POST', { action: 'decision', id, approve: true }); track('agent_confirmed', { service: s.name }); pollAgent(s, id); } }, 'Yes, cancel it'),
             h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'decision', id, approve: false }); track('agent_declined', { service: s.name }); stopped(); } }, 'No, stop')));
       }
       if (d.status === 'done') {
         s.cancelled = true; track('marked_cancelled', { service: s.name, via: 'agent' }); saveSubs(); render();
-        return show(h('h2', {}, s.name + ' is cancelled'), steps, h('p', {}, d.message || 'The agent pressed the last button and saw the confirmation.'), h('p', { class: 'note' }, 'Keep the confirmation email, and check your next statement: there should be no new charge.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Done')));
+        return show(h('h2', {}, s.name + ' is cancelled'), steps, h('p', {}, d.message || 'The agent pressed the last button and saw the confirmation.'), h('p', { class: 'note' }, 'Keep the confirmation email, and check your next statement: there should be no new charge.'), h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Done')));
       }
       if (d.status === 'declined') return stopped();
       return agentStopped(s, d.status === 'needs_human' ? s.name + ' needs a step from you.' : 'The agent could not finish.', d.message, d.hint || s.hint);
@@ -418,9 +467,9 @@
     return agentStopped(s, 'The agent took too long.');
   }
   function agentStopped(s, title, detail, hint) {
-    locked = false;
+    lock(false);
     show(h('h2', {}, title), detail ? h('p', {}, detail) : false, hint ? h('p', { class: 'hintbox' }, hint) : false, h('p', { class: 'note' }, 'You can still do it yourself with the checklist.'),
-      h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: close }, 'Close')));
+      h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'Close')));
   }
   function openChecklist(s) {
     track('checklist_opened', { service: s.name, how: s.how || 'unknown' });
@@ -437,8 +486,8 @@
       h('ol', { class: 'how' }, steps),
       h('div', { class: 'btns' },
         !offline && link ? h('a', { class: 'btnlink', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the account page') : h('a', { class: 'btnlink', href: search, target: '_blank', rel: 'noopener noreferrer' }, 'Search how to cancel'),
-        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name }); saveSubs(); close(); render(); } }, 'I cancelled it'),
-        h('button', { class: 'ghost', onclick: close }, 'Not yet')));
+        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name }); saveSubs(); close(); render(); afterCancel(s, 'checklist', 'cancelled'); } }, 'I cancelled it'),
+        h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'checklist', 'not_cancelled'); } }, 'Not yet')));
   }
 
   // ---- manual entry ----
@@ -472,16 +521,22 @@
     name.focus();
   }
 
-  // What happens to a statement, in plain words (replaces the old "prepare the file by hand" instructions: the anonymizer does it now).
+  // What happens to a statement, in plain words: first what always happens, then what the box changes.
   function openAnonymise() {
     const step = (title, text) => h('li', {}, h('b', {}, title), text ? h('span', {}, ' ' + text) : false);
-    show(h('h2', {}, 'How your statement is protected'),
+    show(h('h2', {}, 'What happens to your statement'),
       h('ol', { class: 'how' },
-        step('Read on your device.', 'The file is opened by this page in your browser. It is not uploaded.'),
+        step('You choose a file.', 'A CSV is used as it is. A PDF is opened in your browser only to turn its lines into rows of text.'),
+        step('It is sent to our server.', 'Over HTTPS, as it is. If your name, address, IBAN or balance are in the file, they are in what is sent: nothing is removed on your device unless you tick the box.'),
+        step('The server cuts it down.', 'Before anything goes to an AI model, only the date, a cleaned-up description (IBANs, card, phone and reference numbers and e-mail addresses cut out) and the amount remain, and only for payments that repeat. Money coming in, transfers and standing orders it recognises and one-off payments are dropped. This is automatic and can miss things, for example a name inside a description.'),
+        step('The AI model names the subscriptions.', 'An AI model from Anthropic gets only that reduced list. It is not stored by Subzero. We keep subscription names, prices and cycles, and we do not store your statement or its rows.')),
+      h('p', {}, h('b', {}, 'If you tick "Remove my personal details on my device first" (beta):')),
+      h('ol', { class: 'how' },
+        step('Read on your device.', 'The file is opened in your browser and nothing is sent yet.'),
         step('Personal data removed on your device.', 'Your name, address, IBAN, account and card numbers, balance, salary, transfers to people, cash withdrawals and every purchase that does not repeat are removed. Names, e-mails, phone and reference numbers are cut out of what remains.'),
         step('You check what is left.', 'You see the list of regular payments and can untick any of them, or stop.'),
-        step('Only that list is sent.', 'Date, cleaned-up name and amount of each regular payment go to our server and an AI model, which names the subscriptions. The statement itself is never sent or stored.')),
-      h('p', { class: 'note' }, 'The removal is automatic and careful, but no tool knows what is personal to you. That is why you see the list before anything is sent.'),
+        step('Only that list is sent.', 'The server cuts it down again and the AI model gets the same reduced list as above.')),
+      h('p', { class: 'note' }, 'The removal on your device is automatic and still in beta: no tool knows what is personal to you, so it can miss things. That is why you see the list before anything is sent.'),
       h('div', { class: 'btns' }, h('button', { onclick: close }, 'Got it')));
     modal.classList.add('wide');
   }

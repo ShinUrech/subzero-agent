@@ -1,0 +1,95 @@
+/* Shared base, look "Day": reset, body and type, headings, links, the page chrome (header with a hairline under it, footer with a hairline), buttons (solid brand primary, outlined secondary, ghost),
+   text fields, the focus ring, press/hover/disabled feedback for every button-like control, hidden, notes.
+   Reads tokens.css. Only transform, opacity, colour, background and shadow are ever transitioned here. Nothing is keyed on an A/B variant or a price arm. */
+* { box-sizing:border-box; }
+html { background:var(--ground); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body { margin:0; font:var(--fs-m)/var(--lh-body) var(--font-text); letter-spacing:var(--tr-body); font-optical-sizing:auto; color:var(--ink); background:var(--ground); min-height:100vh;
+  -webkit-font-smoothing:antialiased; -webkit-tap-highlight-color:transparent;
+  overflow-x:clip; }   /* the header and footer hairlines run edge to edge (see below); whatever bleeds past the window is cut, never scrolled to */
+::selection { background:var(--ice); color:var(--ink); }
+h1,h2,h3 { font-family:var(--font-display); font-weight:var(--fw-display); letter-spacing:var(--tr-display); line-height:var(--lh-display); margin:0; text-wrap:balance; }
+h3 { letter-spacing:var(--tr-title); line-height:var(--lh-title); }
+legend { text-wrap:balance; }
+p, li, summary, .note, label { text-wrap:pretty; }
+small { font-size:var(--fs-xs); }
+button { font:inherit; cursor:pointer; touch-action:manipulation; }
+a, summary, label { touch-action:manipulation; }
+a { color:var(--brand); text-underline-offset:.22em; text-decoration-thickness:1px; }
+@media (hover:hover) { a:hover { text-decoration-thickness:2px; } }
+.wrap { max-width:720px; margin:0 auto; padding:0 20px 60px; }
+h1 { color:var(--ink); font-size:var(--fs-2xl); margin-top:var(--s5); }
+details { margin:var(--s2) 0 0; color:var(--ink3); font-size:var(--fs-s); }
+details summary { cursor:pointer; padding:11px 0; }
+pre { white-space:pre-wrap; background:var(--soft); border-radius:var(--r-m); padding:12px; font:var(--fs-xs)/1.45 ui-monospace,monospace; max-height:180px; overflow:auto; color:var(--ink); margin:8px 0 0; }
+.note { color:var(--ink3); font-size:var(--fs-xs); letter-spacing:var(--tr-small); margin:12px 0 0; }
+.good { color:var(--ok); }
+.badtxt { color:var(--bad); }
+[hidden] { display:none !important; }
+
+/* One focus ring for the whole product: 2px, offset 2px, brand blue, from tokens. A dark chip (the /preview bar) sets --ring itself. */
+:focus { outline:none; }
+:focus-visible { outline:var(--ring-w) solid var(--ring,var(--focus)); outline-offset:var(--ring-off); }
+input:focus-visible, textarea:focus-visible, select:focus-visible { border-color:var(--focus); }
+input[type=checkbox], input[type=radio] { accent-color:var(--brand); }
+
+/* ---- page chrome. The header and the footer are shared by every page that has a .top / .foot; the hairline under the header and over the footer runs from window edge to window edge. ---- */
+body .top { position:relative; height:auto; min-height:72px; padding:var(--s2) 0; color:var(--ink); }
+body .top::after, body .foot::before { content:""; position:absolute; left:50%; width:100vw; margin-left:-50vw; pointer-events:none; }
+body .top::after { bottom:0; border-bottom:1px solid var(--line); }
+body .logo { gap:var(--s2); font:var(--fw-ui) var(--fs-l)/1 var(--font-text); letter-spacing:var(--tr-title); color:var(--night); }
+body .logo > span:last-child { display:inline-block; }
+body .logo > span:last-child::first-letter { text-transform:uppercase; }
+body .logo b { color:inherit; font-weight:inherit; }
+body .mark { width:24px; height:24px; border-radius:0; background:none; box-shadow:none; }
+body .mark svg { width:24px; height:24px; stroke:var(--night); stroke-width:2; }
+body .pill, body .badge { border:1px solid var(--line-strong); border-radius:var(--r-s); background:none; color:var(--ink2); }
+body .badge { background:var(--tint); color:var(--brand); }
+body .acct-chip { border:1px solid var(--line-strong); border-radius:var(--r-s); background:var(--tint); color:var(--brand); font-weight:var(--fw-strong); }
+@media (hover:hover) { body .acct-chip:hover { background:var(--ghost-hover); border-color:var(--brand); } }
+body .total { color:var(--ink2); font-size:var(--fs-lead); margin:var(--s2) 0 var(--s6); }
+body .total b { color:var(--ink); font:var(--fw-strong) var(--fs-lead) var(--font-text); letter-spacing:var(--tr-title); }
+body .foot { position:relative; margin:var(--s6) 0 0; padding:var(--s5) 0; text-align:left; color:var(--ink2); font-size:var(--fs-s); letter-spacing:0; }
+body .foot::before { top:0; border-top:1px solid var(--line-strong); }
+body .foot:empty { display:none; }
+
+/* ---- buttons: solid brand primary (white text 6.2:1), outlined secondary, ghost (text only). Small radius, 44px tall (48px for a main action). Class names are for new markup; the existing
+   .btns button / .act / .btnlink keep their own files and get the same look from the tokens. ---- */
+.btn, .btn-secondary, .btn-ghost, .btnlink { display:inline-flex; align-items:center; justify-content:center; gap:var(--s2); min-height:var(--tap); padding:0 var(--s5); border:1px solid transparent; border-radius:var(--r-s); font:var(--fw-ui) var(--fs-m)/1.2 var(--font-text); text-align:center; text-decoration:none; background:var(--brand); color:#fff; }
+.btn-lg { min-height:var(--tap-lg); }
+.btn-secondary { background:var(--ground); color:var(--ink); border-color:var(--line-strong); }
+.btn-ghost { background:none; color:var(--brand); }
+.btn:disabled, .btn-secondary:disabled, .btn-ghost:disabled { cursor:not-allowed; }
+/* the outlined secondary on the buttons that already exist: .ghost in a button group and in the add row */
+.btns button.ghost, .addrow button.ghost { background:var(--ground); color:var(--ink); border:1px solid var(--line-strong); }
+.btns button.ghost:hover:not(:disabled) { background:var(--ghost-hover); }
+
+/* text fields: a baseline for any field a component does not style itself (zero specificity, so every component rule wins). Border --field-line (5.1:1), 16px text so a phone does not zoom. */
+:where(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden]), textarea, select) { font:inherit; font-size:var(--fs-m); color:var(--ink); background:var(--ground); border:1px solid var(--field-line); border-radius:var(--r-s); min-height:var(--tap); padding:0 var(--s3); }
+:where(textarea) { padding:var(--s3); }
+::placeholder { color:var(--ink3); opacity:1; }
+@media (hover:hover) { :where(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden]), textarea, select):hover { border-color:var(--ink2); } }
+
+/* Press feedback starts on pointer-down: scale .97 in 100ms, transform only. Colour/shadow steps ease in 200ms.
+   :where() keeps the specificity at zero, so a component can still set its own colours. */
+:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, summary, .acct a, .alt a) {
+  transition:transform var(--d-press) var(--ease), background-color var(--d-fade) ease, color var(--d-fade) ease, border-color var(--d-fade) ease, box-shadow var(--d-fade) ease, opacity var(--d-fade) ease; }
+:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, .acct a):active { transform:scale(.97); transition-duration:var(--d-press); }
+:where(summary):active { opacity:.7; }
+:where(button, input, textarea, select):disabled, [aria-disabled=true] { opacity:var(--disabled); cursor:not-allowed; }
+:where(button):disabled:active { transform:none; }
+/* hover only where there is a hover: a touch screen never shows a stuck hover */
+@media (hover:hover) {
+  .btn:hover:not(:disabled), .btnlink:hover { background:var(--brand-hover); }
+  .btn-secondary:hover:not(:disabled) { background:var(--ghost-hover); }
+  .btn-ghost:hover:not(:disabled) { background:var(--tint); }
+  .opt:hover:not(.on), .radio:hover { border-color:var(--brand); }
+  .offer:hover { text-decoration:underline; }
+  summary:hover { color:var(--brand); }
+}
+
+/* Reduced motion: no scale, no slide, only opacity and colour. */
+@media (prefers-reduced-motion:reduce) {
+  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, .acct a):active { transform:none; opacity:.8; }
+  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, summary, .acct a, .alt a) { transition-property:background-color,color,border-color,box-shadow,opacity; }
+  html { scroll-behavior:auto; }
+}

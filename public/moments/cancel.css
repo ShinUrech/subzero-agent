@@ -1,0 +1,3 @@
+/* Moment "cancel": styles for this moment only (the shared form styles are in /moments.css). The four questions are told apart by data-q. */
+.mm [data-q="cancel_pref"] .mm-opts, .mm [data-q="cancel_worry"] .mm-opts { flex-direction:column; flex-wrap:nowrap; align-items:stretch; }   /* long sentences: one per line */
+.mm [data-q="l_cancel_important"], .mm [data-q="l_agent_trust"] { margin-top:14px; }

@@ -2,10 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Subzero – preview</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/style.css">
+<link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/dash.css">
+<link rel="stylesheet" href="/sheet.css">
+<link rel="stylesheet" href="/sheet-motion.css">
+<link rel="stylesheet" href="/entry.css">
+<link rel="stylesheet" href="/auth.css">
+<link rel="stylesheet" href="/moments.css">
+<link rel="stylesheet" href="/moments/signup.css">
+<link rel="stylesheet" href="/moments/guess.css">
+<link rel="stylesheet" href="/moments/privacy.css">
+<link rel="stylesheet" href="/moments/results.css">
+<link rel="stylesheet" href="/moments/cancel.css">
+<link rel="stylesheet" href="/moments/price.css">
+<link rel="stylesheet" href="/moments/final.css">
 </head>
 <body>
 <main class="wrap">
@@ -20,16 +35,26 @@
 
   <section class="ins" id="insights" hidden></section>
   <section class="panel" id="list"></section>
+  <section class="mm-host" id="m-results" hidden></section>
   <section class="hab" id="habits" hidden></section>
   <p class="foot" id="foot"></p>
 </main>
 
-<div class="veil" id="veil" hidden><div class="modal" id="modal"></div></div>
+<div class="veil" id="veil" hidden><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
 <script src="/auth.js"></script>
 <script src="/preview.js"></script>
 <script src="/insights.js"></script>
 <script src="/anonymizer.js"></script>
 <script src="/privacy.js"></script>
+<script src="/moments.js"></script>
+<script src="/moments/signup.js"></script>
+<script src="/moments/guess.js"></script>
+<script src="/moments/privacy.js"></script>
+<script src="/moments/results.js"></script>
+<script src="/moments/cancel.js"></script>
+<script src="/moments/price.js"></script>
+<script src="/moments/final.js"></script>
+<script src="/sheet.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

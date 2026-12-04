@@ -1,0 +1,39 @@
+/* Sheet behaviour on top of sheet.css (load it after sheet.css, next to sheet.js). Reads tokens.css. Nothing here is keyed on a privacy variant or a price arm.
+   Every rule is scoped to .veil.sz-ready, a class sheet.js adds the first time it opens a dialog: loaded alone, this file changes nothing.
+   Motion itself (spring in and out, drag, reduced motion) is in sheet.js, which animates transform and opacity from the live value with the tokens --spring, --d-sheet, --d-sheet-out. */
+.veil[hidden] { display:none; }
+
+/* The scrim is its own element so it can fade without fading the dialog: the veil keeps only the layout and the click target. */
+.veil.sz-ready { background:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
+.sz-scrim { position:absolute; inset:0; background:var(--scrim); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur); }
+.veil.sz-ready .modal { position:relative; z-index:1; max-height:92vh; max-height:92dvh; }
+.veil.sz-ready .modal:focus { outline:none; }   /* focus lands on the dialog itself when it has no field to start in */
+
+/* The grab handle exists only on the bottom sheet and only draws when the sheet can be dragged. */
+.sz-grab { display:none; }
+
+/* Page behind: no scroll, and no shift when the scrollbar goes (sheet.js measures it into --sz-sbw). */
+html.sz-lock { overflow:hidden; overscroll-behavior:none; padding-right:var(--sz-sbw,0px); }
+
+/* Phone: a bottom sheet. Full width, sharp top corners (--r-l), the hairline ring and the ice rule on top, at most 92dvh, safe-area padding. */
+@media (max-width:560px) {
+  .veil.sz-ready { padding:0; place-items:end stretch; }
+  .veil.sz-ready .modal, .veil.sz-ready .modal.wide {
+    --sz-px:var(--s5);
+    max-width:none; width:100%;
+    border-radius:var(--r-l) var(--r-l) 0 0;
+    padding:0 var(--sz-px) calc(var(--s5) + env(safe-area-inset-bottom,0px));
+    /* ring + a faint lift upwards; the last shadow is a block under the sheet: a drag past the top edge (rubber band) never shows the page through a gap */
+    box-shadow:0 0 0 1px var(--line), 0 -8px 24px -16px rgba(7,26,51,.25), 0 120px 0 0 #fff;
+  }
+  /* sticky: the handle stays under the thumb while the content scrolls beneath it */
+  .veil.sz-ready .sz-grab { display:block; position:sticky; top:0; z-index:3; height:28px; margin:0 calc(-1 * var(--sz-px)); background:inherit; touch-action:none; cursor:grab; }
+  .veil.sz-ready .sz-grab::after { content:''; position:absolute; left:50%; top:10px; width:36px; height:4px; margin-left:-18px; border-radius:var(--r-s); background:var(--line-strong); }
+  .veil.sz-ready .modal[data-dismissable="false"] .sz-grab { cursor:default; touch-action:auto; }
+  .veil.sz-ready .modal[data-dismissable="false"] .sz-grab::after { display:none; }
+  .veil.sz-ready .modal.sz-dragging { -webkit-user-select:none; user-select:none; }
+  .veil.sz-ready .modal.sz-dragging .sz-grab { cursor:grabbing; }
+}
+
+/* Reduced transparency: the tokens already drop the blur and make the scrim near-opaque; say it here too so this file stands on its own. */
+@media (prefers-reduced-transparency:reduce) { .sz-scrim { -webkit-backdrop-filter:none; backdrop-filter:none; } }

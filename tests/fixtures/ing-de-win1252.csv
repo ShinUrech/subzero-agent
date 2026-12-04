@@ -1,0 +1,30 @@
+Umsatzanzeige;Datei erstellt am: 30.06.2026 12:00
+;Letztes Update: aktuell
+IBAN;DE89 3704 0044 0532 0130 00
+Kontoname;Extra-Konto
+Bank;ING
+Kunde;Lukas Fakemann
+Zeitraum;01.01.2026 - 30.06.2026
+Saldo;3.000,00;EUR
+
+Buchung;Valuta;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Saldo;Währung;Betrag;Währung
+01.01.2026;01.01.2026;Heidi Hauser;Dauerauftrag;Miete;3.020,40;EUR;-1.348,50;EUR
+03.01.2026;03.01.2026;DISNEY PLUS;Lastschrift;DISNEY PLUS Lukas Fakemann;3.026,60;EUR;-12,93;EUR
+04.01.2026;04.01.2026;COOP-1234 FAKEBURG;Lastschrift;COOP-1234 FAKEBURG Lukas Fakemann;3.029,70;EUR;-34,53;EUR
+06.01.2026;06.01.2026;NETFLIX.COM;Lastschrift;NETFLIX.COM Lukas Fakemann;3.035,90;EUR;-16,65;EUR
+09.01.2026;09.01.2026;SPOTIFY P3A91C1;Lastschrift;SPOTIFY P3A91C1 Lukas Fakemann;3.045,20;EUR;-12,04;EUR
+18.01.2026;18.01.2026;Praxis Dr. Anna Keller;Lastschrift;Praxis Dr. Anna Keller Lukas Fakemann;3.073,10;EUR;-139,50;EUR
+23.01.2026;23.01.2026;TWINT Max Muster;Lastschrift;TWINT Max Muster Lukas Fakemann;3.088,60;EUR;-12,09;EUR
+25.01.2026;25.01.2026;Fakewerk AG;Gutschrift;Fakewerk AG Lukas Fakemann;3.094,80;EUR;5.022,00;EUR
+28.01.2026;28.01.2026;TINDER GOLD;Lastschrift;TINDER GOLD Lukas Fakemann;3.104,10;EUR;-27,81;EUR
+01.02.2026;01.02.2026;Heidi Hauser;Dauerauftrag;Miete;3.037,70;EUR;-1.348,50;EUR
+03.02.2026;03.02.2026;DISNEY PLUS;Lastschrift;DISNEY PLUS Lukas Fakemann;3.043,90;EUR;-12,93;EUR
+06.02.2026;06.02.2026;NETFLIX.COM;Lastschrift;NETFLIX.COM Lukas Fakemann;3.053,20;EUR;-16,65;EUR
+09.02.2026;09.02.2026;SPOTIFY P3A91C2;Lastschrift;SPOTIFY P3A91C2 Lukas Fakemann;3.062,50;EUR;-12,04;EUR
+23.02.2026;23.02.2026;TWINT Max Muster;Lastschrift;TWINT Max Muster Lukas Fakemann;3.105,90;EUR;-13,02;EUR
+25.02.2026;25.02.2026;Fakewerk AG;Gutschrift;Fakewerk AG Lukas Fakemann;3.112,10;EUR;5.022,00;EUR
+28.02.2026;28.02.2026;TINDER GOLD;Lastschrift;TINDER GOLD Lukas Fakemann;3.121,40;EUR;-27,81;EUR
+03.03.2026;03.03.2026;DISNEY PLUS;Lastschrift;DISNEY PLUS Lukas Fakemann;3.061,20;EUR;-12,93;EUR
+06.03.2026;06.03.2026;NETFLIX.COM;Lastschrift;NETFLIX.COM Lukas Fakemann;3.070,50;EUR;-16,65;EUR
+09.03.2026;09.03.2026;SPOTIFY P3A91C3;Lastschrift;SPOTIFY P3A91C3 Lukas Fakemann;3.079,80;EUR;-12,04;EUR
+25.03.2026;25.03.2026;Fakewerk AG;Gutschrift;Fakewerk AG Lukas Fakemann;3.129,40;EUR;5.022,00;EUR

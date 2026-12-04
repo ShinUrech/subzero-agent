@@ -16,7 +16,8 @@
     "stripe:setup": "node --import tsx scripts/stripe-setup.mts",
     "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts",
     "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.mts",
-    "study:report": "node --import tsx scripts/study-report.mts"
+    "study:report": "node --import tsx scripts/study-report.mts",
+    "test:emulator": "firebase emulators:exec --only firestore --project demo-subzero --config firebase.emulator.json \"\\\"$npm_node_execpath\\\" node_modules/vitest/vitest.mjs run tests/firestore-store.emulator.test.ts\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

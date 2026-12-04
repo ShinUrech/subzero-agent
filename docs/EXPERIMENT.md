@@ -6,7 +6,7 @@ How many people would pay to remove ads, at three monthly prices? (Interest, mea
 ## Design
 - Everyone uses Subzero free, with simulated ads (15 s YouTube clips from `public/ads.json`) before each statement result and each cancel checklist.
 - Every ad carries "Remove ads for CHF X a month". The price X is fixed per account: **CHF 2.90, 3.90 or 5.90**, assigned at sign-up to the smallest group so the three stay equal in size (`src/experiment/store.ts`).
-- The offer leads straight to Stripe Checkout in TEST mode, as the real product would (Stripe's page shows the test-card hint `4242 4242 4242 4242`). A completed test payment switches ads off for that account, and only then three optional questions appear.
+- The offer leads straight to Stripe Checkout in TEST mode, as the real product would (Stripe's page shows the test-card hint `4242 4242 4242 4242`). A completed test payment switches ads off for that account. The optional price questions (moment `price`, see `docs/MOMENTS.md` section 6) come after the offer is decided, whether the account pays or not: after a paid checkout, after a cancelled one, or after the ad was continued without the offer.
 - Participants: classmates and friends, at most 100 to 150. Sign-up with email and password (Firebase), with a required consent box and an optional "you may email me" box.
 
 ## What we measure
@@ -16,7 +16,7 @@ How many people would pay to remove ads, at three monthly prices? (Interest, mea
 | Reached checkout | share that opened Stripe's page |
 | Paid (test) | share that completed the test payment (artificial: the card is handed out) |
 | Usage | statements read, subscriptions found, added by hand, checklists opened, "I cancelled it" clicks, ads started and finished |
-| After paying (optional) | how the price felt, what made them pay, one free comment. Only people who paid answer, so it says nothing about people who did not pay |
+| After the offer decision (optional) | `plan_choice`, `ads_ok`, `ad_format`, `premium_features`, then `price_bargain` and `price_too_much` last (so the price does not anchor the other answers). Asked of payers and non-payers alike (`m_price` carries `decision` and `paid`), so read the price answers by `decision` and `paid`, not as payer-only answers. Accounts from before the merge answered the older three questions (`survey`) after paying only |
 
 ## Stopping rule and reading the result
 - Fixed window: **10 days or 120 accounts, whichever comes first.** No stopping early because a price looks ahead.
@@ -37,7 +37,7 @@ Share of users who must pay for the AI cost to be covered: `c = (cost - ads) / (
 This covers the AI cost only, not hosting, payment fees (Stripe charges a fee per payment) or acquiring users. Write the number you choose here before the first participant signs up.
 
 ## Privacy and ethics
-- Stored per account: email (Firebase), price group, consent timestamp and contact choice, the list of subscription names, prices and cycles, and the event log. **Never** the bank statement, bank names or transactions: the statement is stripped, sent to the model, and not kept.
+- Stored per account: email (Firebase), price group, consent timestamp and contact choice, the list of subscription names, prices and cycles, and the event log. **Never** the bank statement, bank names or transactions. The file the user chooses is sent to our server over HTTPS (as it is by default, or cleaned on the device first if the user ticks the box), cut down on the server to date, scrubbed description and amount of repeating payments, and passed to the AI model; neither the file nor its rows are written anywhere or logged.
 - Participants are told at sign-up that it is a student experiment, ads are simulated and payments are in test mode. A debrief message at the end is still to be written.
 - Delete everything 30 days after the experiment closes: `npm run wipe:experiment` (dry run first, then `--yes`).
 - Not yet checked: whether EPFL requires an ethics sign-off for a class experiment with real people's emails. Ask the teaching staff.
