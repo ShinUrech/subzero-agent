@@ -18,7 +18,7 @@ class FakeSheet {
   getRange(r: number, c: number, nr = 1, nc = 1) {
     const sheet = this, ret: Record<string, unknown> = {};
     const cell = (i: number, j: number) => sheet.rows[r - 1 + i]?.[c - 1 + j] ?? '';
-    const range: Record<string, unknown> = new Proxy(ret, { get: (o, k: string) => (k in o ? o[k] : () => range) });   // formatting calls do nothing
+    const range: Record<string, any> = new Proxy(ret, { get: (o, k: string) => (k in o ? o[k] : () => range) });   // formatting calls do nothing
     Object.assign(ret, {
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => cell(i, j))),
       getValue: () => cell(0, 0),

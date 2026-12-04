@@ -1,4 +1,4 @@
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,12 +13,21 @@ import { accountText, logOutViaChip } from './helpers/account.js';
 // The preview pages (public/preview*.html) must work with NO server behind them: only static files, as on a Vercel deployment without any keys.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
+// The security headers of vercel.json (CSP, X-Frame-Options) of every rule whose source matches the path. Two rules that set the same header
+// send it twice (the browser then enforces both CSPs), so a later rule can never loosen an earlier one here.
+const RULES = (JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] }).headers;
+const vercelHeaders = (path: string) => {
+  const out: Record<string, string[]> = {};
+  for (const r of RULES) if (new RegExp('^' + r.source + '$').test(path)) for (const x of r.headers) (out[x.key] ??= []).push(x.value);
+  return out;
+};
 beforeAll(async () => {
   server = createServer((rq, rs) => {
-    let path = (rq.url ?? '/').split('?')[0]!;
+    const raw = (rq.url ?? '/').split('?')[0]!;
+    let path = raw;
     if (path === '/') path = '/index.html'; else if (!extname(path)) path += '.html';   // Vercel "cleanUrls"
     const file = join(process.cwd(), 'public', path);
-    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
+    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain', ...vercelHeaders(raw) }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -241,52 +250,120 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
-  /** Advance the fake clock until a button shows up (the agent works in steps, one second each). */
+  /** Advance the fake clock until a button shows up (each simulated agent step takes one second). */
   const until = async (p: Page, name: string | RegExp) => { for (let i = 0; i < 40; i++) { if (await p.getByRole('button', { name }).count()) return; await p.clock.runFor(1000); } throw new Error('never saw ' + String(name)); };
+  const agentTitle = (p: Page) => p.locator('#modal h2').first().textContent();
+  /** The agent window shows the simulated page of this site (public/preview-agent.html), never a real service. */
+  const simulatedPage = async (p: Page, name: string) => {
+    expect(await p.locator('iframe.agent-live').getAttribute('src')).toBe(base + '/preview-agent?service=' + encodeURIComponent(name));
+    await expect.poll(() => p.frameLocator('iframe.agent-live').locator('#sim').textContent()).toBe('Simulated ' + name + ' page (preview only, no real account)');
+  };
 
-  it('the agent, free tier: asks first, works, stops before the last click, and cancels only after "Yes"', async () => {
+  it('the agent, free tier: an ad, the simulated page to log in, a click to allow, and cancelled only after "Yes, it is cancelled"', async () => {
     const { p, errors } = await open();
     await toDashboard(p);
     await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
+    expect(await p.locator('#modal p.note').textContent()).toBe('Preview: the agent is simulated. A made-up account page opens here instead of Netflix, with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.');
     await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
     await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();       // the free tier sees an ad while the agent starts
-    await until(p, 'Yes, cancel it');
-    expect(await p.locator('.modal').innerText()).toContain('stopped on the last page');
+    await until(p, 'Start the agent');
+    expect(await agentTitle(p)).toBe('Log in to Netflix');
+    expect(await p.locator('.modal').innerText()).toContain('Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".');
+    expect(await p.locator('.modal').innerText()).not.toContain('as you normally do');
+    await simulatedPage(p, 'Netflix');
+    expect(await p.frameLocator('iframe.agent-live').locator('#nologin').textContent()).toBe('Nothing to log in to in the preview: press "Start the agent".');
+    expect(await p.locator('.modal').innerText()).toContain('Opened Netflix (simulated)');
+    await p.getByRole('button', { name: 'Start the agent' }).click();
+    await until(p, 'Yes, click it');
+    expect(await agentTitle(p)).toBe('The agent wants to click "Cancel membership"');
+    expect(await p.locator('.modal').innerText()).toContain('This is the button that ends the subscription.');
     expect(await p.locator('.row', { hasText: 'Netflix' }).innerText()).not.toContain('Cancelled');   // nothing cancelled yet
-    await p.getByRole('button', { name: 'Yes, cancel it' }).click();
-    await until(p, 'Done');
-    expect(await p.locator('.modal').innerText()).toContain('Netflix is cancelled');
-    await p.getByRole('button', { name: 'Done' }).click();
+    await p.getByRole('button', { name: 'Yes, click it' }).click();
+    await until(p, 'Yes, it is cancelled');
+    expect(await agentTitle(p)).toBe('The agent is done');
+    const done = await p.locator('.modal').innerText();
+    expect(done).toContain('Clicked "Account" (simulated)');
+    expect(done).toContain('Clicked "Cancel membership" (simulated)');
+    expect(done).toContain('Done (simulated): a real page would say the subscription ends on');
+    expect(done).toContain('Preview: this was a simulation. No real account was opened and nothing was cancelled at Netflix.');
+    expect(done).toContain('In the real product you would now check your e-mail or the Netflix account page for the confirmation. Mark Netflix as cancelled in this preview?');
+    expect(done).not.toContain('Is your Netflix subscription cancelled now?');
+    expect(await p.locator('iframe.agent-live').count()).toBe(0);                 // the window is gone at the end
+    expect(await p.locator('.row', { hasText: 'Netflix' }).innerText()).not.toContain('Cancelled');
+    await p.getByRole('button', { name: 'Yes, it is cancelled' }).click();
     expect(await p.locator('.row', { hasText: 'Netflix' }).innerText()).toContain('Cancelled');
     expect(await p.locator('.ins-tiles').innerText()).toContain('Saved by cancelling');
     expect(errors).toEqual([]);
   });
 
   it('the agent, any tier: "No, stop" cancels nothing; an ad-free account sees no ad', async () => {
-    const { p } = await open();
+    const { p, errors } = await open();
     await toDashboard(p);
     await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); d.accounts[d.current].adFree = true; localStorage.setItem('sz-preview-v2', JSON.stringify(d)); });
     await p.reload(); await p.locator('.row').first().waitFor();
     await p.locator('.row', { hasText: 'Spotify' }).getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
     expect(await p.locator('#skip-ad').count()).toBe(0);                            // ad-free: no ad
+    await until(p, 'Start the agent');
+    await simulatedPage(p, 'Spotify');
+    await p.getByRole('button', { name: 'Start the agent' }).click();
     await until(p, 'No, stop');
     await p.getByRole('button', { name: 'No, stop' }).click();
-    expect(await p.locator('.modal').innerText()).toContain('Nothing was cancelled');
+    await expect.poll(() => agentTitle(p)).toBe('Stopped');
+    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click.');
     await p.getByRole('button', { name: 'OK' }).click();
     expect(await p.locator('.row', { hasText: 'Spotify' }).innerText()).not.toContain('Cancelled');
+    expect(errors).toEqual([]);
   });
 
-  it('the agent: a service that cannot be cancelled online hands over to the human checklist', async () => {
-    const { p } = await open();
+  it('the agent: a service without a cancel page fails at the first step, clicks nothing and offers the checklist', async () => {
+    const { p, errors } = await open();
     await toDashboard(p);
     await p.locator('.row', { hasText: 'Fitness Park' }).getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
     await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
+    await until(p, 'Start the agent');
+    await simulatedPage(p, 'Fitness Park Zurich');
+    await p.getByRole('button', { name: 'Start the agent' }).click();
     await until(p, 'Show me how');
-    expect(await p.locator('.modal').innerText()).toContain('needs a step from you');
+    expect(await agentTitle(p)).toBe('The agent could not finish.');
+    expect(await p.locator('.modal').innerText()).toContain('This preview has no cancel page for Fitness Park Zurich, so the agent stopped. Nothing was clicked.');
     await p.getByRole('button', { name: 'Show me how' }).click();
     expect(await p.locator('.modal').innerText()).toContain('How to cancel');
+    expect(await p.locator('.row', { hasText: 'Fitness Park' }).innerText()).not.toContain('Cancelled');
+    expect(errors).toEqual([]);
+  });
+
+  it('the agent: Stop on the login screen cancels nothing; a service cancelled offline fails at the first step and clicks nothing', async () => {
+    const { p, errors } = await open();
+    await toDashboard(p);
+    await p.evaluate(() => {   // ad-free, plus a gym whose way to cancel depends on the franchise (how 'varies' in cancel-pages.json)
+      const d = JSON.parse(localStorage.getItem('sz-preview-v2')!), a = d.accounts[d.current];
+      a.adFree = true;
+      a.subs.push({ name: 'Anytime Fitness', amount: 39, cycle: 'month', lastCharge: null, manual: true, cancelled: false, how: 'varies', hint: 'The way to cancel depends on the franchise: read your contract.', cancelUrl: null });
+      localStorage.setItem('sz-preview-v2', JSON.stringify(d));
+    });
+    await p.reload(); await p.locator('.row', { hasText: 'Anytime Fitness' }).waitFor();
+    const startAgent = async () => {
+      await p.locator('.row', { hasText: 'Anytime Fitness' }).getByRole('button', { name: 'Cancel' }).click();
+      await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
+      await until(p, 'Start the agent');
+    };
+    await startAgent();
+    await p.getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(() => agentTitle(p)).toBe('Stopped');
+    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click.');
+    expect(await p.locator('iframe.agent-live').count()).toBe(0);
+    await p.getByRole('button', { name: 'OK' }).click();
+    expect(await p.locator('.row', { hasText: 'Anytime Fitness' }).innerText()).not.toContain('Cancelled');
+
+    await startAgent();
+    await p.getByRole('button', { name: 'Start the agent' }).click();
+    await until(p, 'Show me how');
+    expect(await agentTitle(p)).toBe('The agent could not finish.');
+    expect(await p.locator('.modal').innerText()).toContain('Subzero has no online cancel page for Anytime Fitness, so the agent stopped. Nothing was clicked.');
+    expect(await p.locator('.row', { hasText: 'Anytime Fitness' }).innerText()).not.toContain('Cancelled');
+    expect(errors).toEqual([]);
   });
 
   it('shows the dummy team results without a server or a code', async () => {

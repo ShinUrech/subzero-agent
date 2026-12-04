@@ -81,3 +81,7 @@
 .opt::before, .mm-opt span::before, .mm-pt span::before { content:''; position:absolute; top:-1px; right:-1px; width:16px; height:16px; background:var(--brand); border-radius:0 var(--r-s) 0 var(--r-s); opacity:0; transition:opacity var(--d-fade) ease; pointer-events:none; }
 .opt::after, .mm-opt span::after, .mm-pt span::after { content:''; position:absolute; top:2px; right:4.5px; box-sizing:border-box; width:5px; height:9px; border:solid #fff; border-width:0 2px 2px 0; transform:rotate(45deg); opacity:0; transition:opacity var(--d-fade) ease; pointer-events:none; }
 .opt.on::before, .opt.on::after, .mm-opt input:checked + span::before, .mm-opt input:checked + span::after, .mm-pt input:checked + span::before, .mm-pt input:checked + span::after { opacity:1; }
+/* The cancel agent (app.js pollAgent): the cloud browser sits in the dialog, so the dialog is wide and the browser tall enough to use a site in it.
+   The heading and buttons stay above it, so they fit on screen next to it. */
+.modal.agent-wide { max-width:min(1100px, 96vw); }
+.agent-live { display:block; width:100%; height:min(70vh, calc(92vh - 220px)); min-height:300px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--panel); margin:var(--s4) 0 var(--s2); }

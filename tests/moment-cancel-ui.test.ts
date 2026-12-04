@@ -37,9 +37,14 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
   await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession(o.finished ? [] : ['cancel']) })));
   await p.route('**/api/event', (r) => { events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
   await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
+  // The hosted agent: start -> login (the cloud browser, routed here to a blank page), go -> running, step -> finished or declined.
+  await p.route('https://live.browserbase.test/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>browser</p>' }));
   await p.route('**/api/agent**', (r) => {
-    if (r.request().method() === 'POST') return r.fulfill(ok({ id: 'a1' }));
-    return r.fulfill(ok(o.agent === 'declined' ? { status: 'declined', steps: ['Opened the page'] } : { status: 'done', steps: ['Opened the page', 'Pressed the last button'] }));
+    const a = (JSON.parse(r.request().postData() ?? '{}') as { action?: string }).action;
+    const view = (status: string, steps: string[]) => ok({ id: 'a1', status, steps, liveUrl: status === 'login' || status === 'running' ? 'https://live.browserbase.test/v' : null, pending: null, message: null });
+    if (a === 'start') return r.fulfill(view('login', ['Opened www.netflix.com']));
+    if (a === 'go') return r.fulfill(view('running', ['Opened www.netflix.com']));
+    return r.fulfill(o.agent === 'declined' ? view('declined', ['Opened www.netflix.com']) : view('finished', ['Opened www.netflix.com', 'Clicked "Finish cancellation"']));
   });
   await p.route('**/api/audit', (r) => r.fulfill(ok({ currency: 'CHF', stats: { seconds: 1 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }] })));
   await p.goto(base);
@@ -103,12 +108,13 @@ describe('moment cancel', () => {
     await b.p.context().close();
   });
 
-  it('the simulated agent: finished ("Done") and stopped ("OK") both lead to the questions', async () => {
-    for (const [agent, button, outcome] of [['done', 'Done', 'cancelled'], ['declined', 'OK', 'not_cancelled']] as const) {
+  it('the agent: finished ("Yes, it is cancelled") and declined ("OK") both lead to the questions', async () => {
+    for (const [agent, button, outcome] of [['done', 'Yes, it is cancelled', 'cancelled'], ['declined', 'OK', 'not_cancelled']] as const) {
       const { p, events } = await openApp({ agent });
       await toConfirm(p);
       await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
       await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+      await p.getByRole('button', { name: 'Start the agent' }).click();
       await p.getByRole('button', { name: button, exact: true }).click();
       await dlg(p).waitFor();
       await p.getByRole('radio', { name: /^5, / }).first().check();

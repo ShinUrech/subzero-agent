@@ -9,7 +9,7 @@
 
   // ---- state ----
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   const money = (n) => currency + ' ' + n.toFixed(2);
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
@@ -42,7 +42,7 @@
   const lock = (b) => { locked = b; SZSheet.setDismissable(!b); };   // locked: Escape, a click outside and a drag do nothing
   const onClose = () => { const was = dismissed; dismissed = null; locked = false; if (was) was(); };
   const show = (...kids) => {
-    modal.classList.remove('wide');
+    modal.classList.remove('wide', 'agent-wide');
     SZSheet.open(kids.filter((k) => k !== false && k != null), { dismissable: !locked, onClose });
   };
   const close = () => SZSheet.close();
@@ -408,7 +408,7 @@
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
-    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
+    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + (agentOn ? 'Prototype: the agent asks you before every click that is not plain navigation.' : 'Prototype: Subzero does not cancel anything for you.') + ' Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
   }
 
   // input: the CSV texts as they are (default path), or ONE redacted statement as a string (the opt-in path, body { statement }).
@@ -451,55 +451,122 @@
   // Moment "cancel": after the cancel step ends (checklist or agent), whether or not the subscription got cancelled.
   const afterCancel = (s, via, outcome) => SZMoments.run('cancel', { service: s.name, via, outcome });
 
-  // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before the last click), or a checklist. ----
+  // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before every click that is not plain navigation), or a checklist. ----
   function confirmCancel(s) {
     track('cancel_confirm_opened', { service: s.name });
     const later = async () => { await playAd('checklist'); openChecklist(s); };
     show(h('h2', {}, 'Cancel ' + s.name + '?'),
       h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount) + ' per ' + s.cycle + ')?'),
-      h('p', { class: 'note' }, agentOn ? 'Subzero can do it for you: its agent opens the account page and goes through the steps, then stops and asks you before the final click. Or you can do it yourself with a short checklist.' : 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'),
+      h('p', { class: 'note' }, !agentOn ? 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'
+        : agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
+        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. ' + browserNote() + ' Or do it yourself with a short checklist.'),
       h('div', { class: 'btns' },
         agentOn ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
   }
+  // Who runs the browser and when it closes: Browserbase ends a session after 20 minutes; Kernel deletes an idle browser about 5 minutes after the page stops showing it.
+  // What is seen and kept: each look sends the names of the page's buttons, links and other controls to Anthropic; agentRuns.steps keeps page paths and button names.
+  const agentData = ' The agent is an AI model from Anthropic: it sees the names of the buttons and links on each page, never your password. Subzero keeps a short list of the pages it opened and the buttons it clicked.';
+  const browserNote = () => (agentBy === 'Kernel' ? 'The browser is run for Subzero by Kernel. Kernel makes no video of it, and it is closed when the agent is done, or about 5 minutes after you close this page.'
+    : agentBy === 'Browserbase' ? 'The browser is run for Subzero by Browserbase. Browserbase makes no video of it, and it is closed when the agent is done, or after 20 minutes at the latest.'
+    : 'No video is made of the browser.') + agentData;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sessionEnded = () => { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); render(); };
+  // The agent runs in a cloud browser (Kernel or Browserbase; simulated in /preview) that the server drives one step at a time; the page shows that browser (live view) and asks the tester.
   async function runAgent(s) {
     track('agent_started', { service: s.name });
-    const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null, how: s.how || null });
-    await playAd('agent');                                   // an account without ad-free sees an ad while the agent gets going
+    const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null });
+    await playAd('agent');                                   // an account without ad-free sees an ad while the browser opens
+    lock(true); show(h('h2', {}, 'Opening a browser…'), h('p', {}, 'One moment.'));
     const r = await started;
-    if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); return render(); }
-    if (!r.ok || !r.data.id) return agentStopped(s, 'The agent is not available right now.', r.data.error);
-    pollAgent(s, r.data.id);
+    if (r.status === 401) return sessionEnded();
+    if (!r.ok || !r.data.id) return agentStopped(s, r.status === 429 ? 'No agent runs left today' : r.status === 503 ? 'The agent is not available right now.' : 'The agent could not start.', r.data.error);
+    pollAgent(s, r.data);
   }
-  async function pollAgent(s, id) {
-    const stopped = () => show(h('h2', {}, 'Stopped'), h('p', {}, 'Nothing was cancelled. ' + s.name + ' is still active.'), h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'OK')));
-    for (let i = 0; i < 240; i++) {                          // up to about 4 minutes
-      const g = await api('/api/agent?id=' + encodeURIComponent(id));
-      if (!g.ok) return agentStopped(s, 'The agent stopped working.', g.data.error);
-      const d = g.data, steps = h('ul', { class: 'steps' }, (d.steps || []).map((t) => h('li', {}, t)));
-      if (d.status === 'running') {
-        lock(true);
-        show(h('h2', {}, 'Cancelling ' + s.name + '…'), steps, h('p', { class: 'note' }, 'The agent is working. Nothing is cancelled until you say so.'),
-          h('div', { class: 'btns' }, h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'stop', id }); track('agent_declined', { service: s.name }); lock(false); close(); } }, 'Stop')));
-        await nap(1000); continue;
+  // One run, from the login screen to its end. The live part is painted in place: re-adding the iframe to the page would reload it and could lose the tester's login.
+  function pollAgent(s, v) {
+    const id = v.id;
+    let on = true, approved = false;                         // on: this page still drives the run (false after Stop or an end); approved: a click was allowed, so something may have changed
+    // The server ends a run after RUN_MAX_MS (18 min) only when it is called, and the login and approval screens call nothing: a tab left open
+    // there would keep the browser (and its bill) up. So the page stops the run itself a little before that (the run was created just before this).
+    const deadline = setTimeout(() => {
+      if (!on) return;
+      on = false;
+      api('/api/agent', 'POST', { action: 'stop', id });   // releases the browser
+      agentStopped(s, 'This took too long, so the agent stopped.', approved ? 'You allowed at least one click, so check the ' + s.name + ' account page to see whether it is still active.' : null);
+    }, 17 * 60_000);
+    const off = () => { on = false; clearTimeout(deadline); };
+    const ownSite = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch { return false; } };   // /preview shows a page of this site
+    if (!v.liveUrl || !(isHttps(v.liveUrl) || ownSite(v.liveUrl))) { clearTimeout(deadline); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent could not open a browser.'); }
+    const frame = h('iframe', { class: 'agent-live', src: v.liveUrl, title: s.name + ' in a browser run for Subzero', sandbox: 'allow-same-origin allow-scripts', allow: 'clipboard-read; clipboard-write' });
+    const title = h('h2', {}), body = h('div', {}), btns = h('div', { class: 'btns' }), steps = h('ul', { class: 'steps' });
+    const paint = (t, kids, buttons) => {
+      title.textContent = t; body.replaceChildren(...kids.filter(Boolean)); btns.replaceChildren(...buttons);
+      steps.replaceChildren(...(v.steps || []).map((x) => h('li', {}, x)));
+      if (!modal.contains(document.activeElement) && btns.firstChild) btns.firstChild.focus({ preventScroll: true });   // the pressed button is gone: keep the keyboard in the dialog
+    };
+    const call = async (req) => {                            // a failed call is tried again 3 times, 2 s apart
+      for (let i = 0; ; i++) {
+        const r = await api('/api/agent', 'POST', { ...req, id });
+        if (r.ok || r.status === 401 || r.status === 404 || i === 3) return r;
+        await nap(2000);
       }
-      lock(false);
-      if (d.status === 'awaiting_approval') {
-        return show(h('h2', {}, 'One click before cancelling'), steps, h('p', {}, 'The agent stopped on the last page. It will only press the final button if you agree.'),
-          h('p', { class: 'ask' }, 'Cancel your ' + s.name + ' subscription now?'),
+    };
+    const stopped = () => show(h('h2', {}, 'Stopped'),
+      h('p', {}, approved ? 'The agent stopped. You allowed at least one click, so check the ' + s.name + ' account page to see whether it is still active.' : 'The agent stopped, and you did not allow any click. Check the ' + s.name + ' account page if you want to be sure it is still active.'),
+      h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'OK')));
+    const stop = async (e) => {
+      if (!on) return;
+      off(); e.target.disabled = true;
+      track('agent_declined', { service: s.name });
+      await api('/api/agent', 'POST', { action: 'stop', id });   // the agent only moves when this page asks for a step, so it does nothing more either way
+      lock(false); stopped();
+    };
+    const stopBtn = () => h('button', { class: 'ghost', onclick: stop }, 'Stop');
+    const working = () => paint('The agent is working on ' + s.name, [h('p', { class: 'note' }, 'You can watch it in the window below. It asks you before every click that is not plain navigation.')], [stopBtn()]);
+    const decide = async (approve) => {
+      if (!on) return;
+      if (approve) approved = true;
+      track(approve ? 'agent_confirmed' : 'agent_declined', { service: s.name });
+      working();
+      drive(await call({ action: 'decision', approve }));   // "no": the server ends the run as declined at once and closes the browser
+    };
+    async function drive(r, fromStep) {
+      while (on) {
+        if (r.status === 401) { off(); return sessionEnded(); }
+        if (!r.ok || !r.data.status) { off(); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent stopped working.', r.data.error); }   // close the browser if the server can still be reached
+        const same = (r.data.steps || []).length === (v.steps || []).length;
+        v = r.data;
+        if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, agentBy === 'preview' ? 'Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".' : 'Log in in the window below, as you normally do. When you see your account, press "Start the agent".')],
+          [h('button', { onclick: async (e) => { e.target.disabled = true; working(); drive(await call({ action: 'go' })); } }, 'Start the agent'), stopBtn()]);
+        if (v.status === 'awaiting_approval') {
+          const p = v.pending || { name: '?', why: '' };
+          return paint('The agent wants to click "' + p.name + '"', [p.why ? h('p', {}, p.why) : null, h('p', { class: 'ask' }, 'Allow this click?')],
+            [h('button', { onclick: () => decide(true) }, 'Yes, click it'), h('button', { class: 'ghost', onclick: () => decide(false) }, 'No, stop')]);
+        }
+        if (v.status === 'running') {
+          working();
+          if (fromStep && same) await nap(1500);              // a step that did nothing (another one still holds the run): do not hammer the server
+          if (!on) return;
+          r = await call({ action: 'step' }); fromStep = true;
+          continue;
+        }
+        off(); lock(false);                                    // an end state: the server has closed the browser
+        if (v.status === 'finished') return show(h('h2', {}, 'The agent is done'), h('ul', { class: 'steps' }, (v.steps || []).map((x) => h('li', {}, x))), v.message ? h('p', {}, v.message) : false,
+          h('p', { class: 'ask' }, agentBy === 'preview'
+            ? 'In the real product you would now check your e-mail or the ' + s.name + ' account page for the confirmation. Mark ' + s.name + ' as cancelled in this preview?'
+            : 'Is your ' + s.name + ' subscription cancelled now? Check your e-mail or the ' + s.name + ' account page for the confirmation.'),
           h('div', { class: 'btns' },
-            h('button', { onclick: async () => { lock(true); show(h('h2', {}, 'Cancelling…'), h('p', {}, 'One moment.')); await api('/api/agent', 'POST', { action: 'decision', id, approve: true }); track('agent_confirmed', { service: s.name }); pollAgent(s, id); } }, 'Yes, cancel it'),
-            h('button', { class: 'ghost', onclick: async () => { await api('/api/agent', 'POST', { action: 'decision', id, approve: false }); track('agent_declined', { service: s.name }); stopped(); } }, 'No, stop')));
+            h('button', { onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name, via: 'agent' }); saveSubs(); render(); close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Yes, it is cancelled'),
+            h('button', { class: 'ghost', onclick: () => agentStopped(s, 'Not cancelled yet') }, 'No')));
+        if (v.status === 'declined' || v.status === 'stopped') return stopped();
+        return agentStopped(s, 'The agent could not finish.', v.message);
       }
-      if (d.status === 'done') {
-        s.cancelled = true; track('marked_cancelled', { service: s.name, via: 'agent' }); saveSubs(); render();
-        return show(h('h2', {}, s.name + ' is cancelled'), steps, h('p', {}, d.message || 'The agent pressed the last button and saw the confirmation.'), h('p', { class: 'note' }, 'Keep the confirmation email, and check your next statement: there should be no new charge.'), h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Done')));
-      }
-      if (d.status === 'declined') return stopped();
-      return agentStopped(s, d.status === 'needs_human' ? s.name + ' needs a step from you.' : 'The agent could not finish.', d.message, d.hint || s.hint);
     }
-    return agentStopped(s, 'The agent took too long.');
+    lock(true);
+    paint('Log in to ' + s.name, [], []);
+    show(title, body, btns, frame, steps); modal.classList.add('agent-wide');
+    drive({ ok: true, status: 200, data: v });
   }
   function agentStopped(s, title, detail, hint) {
     lock(false);
@@ -583,7 +650,7 @@
     fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
     fetch('/ads.json').then((r) => r.json()).then((a) => { ads = a; }).catch(() => {});
     const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
-    agentOn = cfg.agent === true;
+    agentOn = cfg.agent === true; agentBy = cfg.agentBy || null;   // agentBy: 'Kernel', 'Browserbase' or 'preview' (the simulation in /preview)
     if (!cfg.firebaseApiKey) { stage = 'auth'; authErr = 'The site is not set up yet. Please try again later.'; return render(); }
     SZAuth.init(cfg.firebaseApiKey);
     if (await SZAuth.restore()) return startSession(false);

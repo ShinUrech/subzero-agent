@@ -12,12 +12,16 @@ import { verifyStripeSignature } from './stripe.js';
 import { mirrorToSheet, SHEET_EVENT_TYPES } from './sheet-row.js';
 import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 import type { StudyStore } from '../study/handler.js';
+import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_LOCK_MS } from '../hosted/agent-run.js';
+import { AgentLimit, type AgentKit } from '../hosted/agent-types.js';
+import { BrowserBusy } from '../hosted/browserbase.js';
 
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string } | null>;
 export interface Env { [k: string]: string | undefined }
 /** sheet: the pilot's Google Sheet (SHEETS_WEBHOOK_URL + SHEETS_SECRET); each answer is also copied there, one row per account (src/experiment/sheet-row.ts). */
 /** defer: keeps work going after the response is sent (Vercel's waitUntil); without it the work is awaited before answering (tests, local). */
-export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; sheet?: StudyStore | null; defer?: (work: Promise<unknown>) => void }
+/** agent: the hosted cancel agent (a Kernel or Browserbase browser + Anthropic, built in deps.ts); null or absent when those keys are not set. */
+export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; sheet?: StudyStore | null; defer?: (work: Promise<unknown>) => void; agent?: AgentKit | null }
 /** The copy of this account's answers in the pilot's sheet, after the response when possible (it never fails or slows the request on Vercel). */
 const copyToSheet = async (d: Deps, uid: string) => { if (!d.sheet) return; const work = mirrorToSheet(d.sheet, d.store, uid, d.now); if (d.defer) d.defer(work); else await work; };
 
@@ -394,9 +398,42 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
   return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
 }
 
-/** /api/agent: the cancel agent (same for free and ad-free accounts). A browser agent needs a worker with Chrome; none is connected to the hosted site yet, so say so. */
+/**
+ * /api/agent: the hosted cancel agent (same for free and ad-free accounts; docs/HOSTED.md). Without a browser key (Kernel or Browserbase) and an Anthropic key (d.agent null) it says so.
+ * POST {action:'start', service, url} opens a cloud browser for the tester to log in; 'go' | 'step' | 'decision' (approve) | 'stop' with the run's id; GET ?id= reads it.
+ * Every answer is the run's view (src/hosted/agent-run.ts). A run is only visible to the account that started it.
+ */
 export async function handleAgent(request: Request, d: Deps): Promise<Response> {
   const who = await authenticate(request, d.verify);
   if (!who) return json({ error: 'Please log in.' }, 401);
-  return json({ error: 'The cancel agent is not connected to this site yet. Use the checklist instead.', code: 'agent_unavailable' }, 503);
+  const kit = d.agent;
+  if (!kit) return json({ error: 'The cancel agent is not connected to this site yet. Use the checklist instead.', code: 'agent_unavailable' }, 503);
+  const now = d.now();
+  const own = async (id: unknown) => { const r = typeof id === 'string' && id ? await kit.runs.get(id) : null; return r && r.uid === who.uid ? r : null; };
+  const notFound = () => json({ error: 'Not found.' }, 404);
+  if (request.method === 'GET') { const r = await own(new URL(request.url).searchParams.get('id')); return r ? json(await expireIfOld(kit, r, now).catch(() => view(r))) : notFound(); }   // an overdue run is ended on read too
+  const b = await readJson(request, 2000);
+  if (!b) return json({ error: 'Bad request.' }, 400);
+  if (b.action === 'start') {
+    if (typeof b.service !== 'string' || (b.url != null && typeof b.url !== 'string')) return json({ error: 'Bad request.' }, 400);
+    try { return json(await startRun(kit, who.uid, { service: b.service, url: typeof b.url === 'string' ? b.url : null }, now)); } catch (e) {
+      if (e instanceof AgentLimit) return json({ error: `You have used the agent ${kit.perDay} times today. Use the checklist, or try again tomorrow.`, code: 'agent_limit' }, 429);
+      if (e instanceof BrowserBusy) return json({ error: 'The agent browser is busy right now. Try again in a minute, or use the checklist.', code: 'agent_busy' }, 503);
+      if (e instanceof Error && e.message === 'service') return json({ error: 'Bad request.' }, 400);
+      return json({ error: 'The agent could not open a browser.', code: 'agent_error' }, 502);
+    }
+  }
+  if (!['go', 'step', 'decision', 'stop'].includes(b.action as string)) return json({ error: 'Unknown action.' }, 400);
+  if (b.action === 'decision' && typeof b.approve !== 'boolean') return json({ error: 'Bad request.' }, 400);
+  let run = await own(b.id);
+  if (!run) return notFound();
+  try {
+    if (b.action === 'go') return json(await goRun(kit, run, now));
+    if (b.action === 'decision') return json(await decideRun(kit, run, b.approve as boolean, now));
+    if (b.action === 'stop') return json(await stopRun(kit, run, now));
+    // step: one at a time per run (the page may call again while a step is still working); re-read after the lock so the step starts from the latest state.
+    if (!(await kit.runs.claim(run.id, now, STEP_LOCK_MS))) return json(view(run));
+    run = (await kit.runs.get(run.id)) ?? run;
+    return json(await stepRun(kit, run, now));
+  } catch { return json({ error: 'The agent hit an error. Try again, or use the checklist.', code: 'agent_error' }, 502); }
 }

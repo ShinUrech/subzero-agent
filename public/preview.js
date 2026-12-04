@@ -195,27 +195,50 @@
     })),
   });
 
-  // ---- the cancel agent, simulated (the real one needs a browser worker). Services without an online cancel page need a human step. ----
+  // ---- the cancel agent, simulated (the real one drives a cloud browser). Same protocol as /api/agent (src/hosted/agent-types.ts): ----
+  // the "live view" is /preview-agent, a fake account page on this site. Nothing real is opened, clicked or cancelled.
+  // A service without an online cancel page (how phone / in-person / varies, or no known link) fails at the first step.
   const runs = new Map();
-  const STEPS = ['Opened the account page', 'Found the membership section', 'Started the cancellation', 'Skipped the retention offer', 'Reached the last page, stopped before the final button'];
-  const agent = (a, method, path, body) => {
-    const id = path.includes('?id=') ? decodeURIComponent(path.split('?id=')[1]) : body && body.id;
+  const LIVE = new Set(['login', 'running', 'awaiting_approval']);
+  const PENDING = { name: 'Cancel membership', why: 'This is the button that ends the subscription.', page: '/account' };
+  const runView = (r) => ({ id: r.id, status: r.status, steps: [...r.steps], liveUrl: LIVE.has(r.status) ? r.liveUrl : null, pending: r.status === 'awaiting_approval' ? r.pending : null, message: r.message });
+  const agent = async (a, method, path, body) => {
     if (method === 'POST' && body && body.action === 'start') {
-      const nid = 'run' + (runs.size + 1) + Date.now();
-      const human = !body.url || (body.how && body.how !== 'online');
-      runs.set(nid, { t0: Date.now(), human, name: body.service, approved: null, stopped: false });
-      return json({ id: nid });
+      if (typeof body.service !== 'string' || !body.service.trim()) return json({ error: 'Bad request.' }, 400);
+      const name = body.service.trim().slice(0, 60), sub = (a.subs || []).find((s) => s.name === body.service);
+      const offline = !!sub && ['phone', 'in-person', 'varies'].includes(sub.how);
+      const id = 'run' + (runs.size + 1) + '-' + Date.now();
+      runs.set(id, { id, name, offline, noLink: !body.url, status: 'login', steps: ['Opened ' + name + ' (simulated)'], liveUrl: location.origin + '/preview-agent?service=' + encodeURIComponent(name), pending: null, message: null, approved: false, n: 0 });
+      return json(runView(runs.get(id)));
     }
-    const run = runs.get(id);
-    if (!run) return json({ error: 'Unknown run.' }, 404);
-    if (method === 'POST' && body.action === 'stop') { run.stopped = true; return json({ ok: true }); }
-    if (method === 'POST' && body.action === 'decision') { run.approved = body.approve === true; run.t1 = Date.now(); return json({ ok: true }); }
-    const e = Date.now() - run.t0, n = Math.min(STEPS.length, Math.floor(e / 1000));
-    if (run.stopped) return json({ status: 'declined', steps: STEPS.slice(0, n) });
-    if (run.human) return e < 2000 ? json({ status: 'running', steps: ['Opened the account page'].slice(0, n) }) : json({ status: 'needs_human', steps: ['Opened the account page'], message: 'This service cannot be cancelled online, so the agent cannot do it.' });
-    if (run.approved === false) return json({ status: 'declined', steps: STEPS.slice(0, n) });
-    if (run.approved === true) return Date.now() - run.t1 < 1500 ? json({ status: 'running', steps: STEPS }) : json({ status: 'done', steps: [...STEPS, 'Pressed the final button', 'Saw the confirmation page'], message: 'Simulated: in the real product the agent presses the last button and checks the confirmation page.' });
-    return n >= STEPS.length ? json({ status: 'awaiting_approval', steps: STEPS }) : json({ status: 'running', steps: STEPS.slice(0, n) });
+    const id = method === 'GET' ? new URLSearchParams(path.split('?')[1] || '').get('id') : body && body.id;
+    const r = runs.get(id);
+    if (!r) return json({ error: 'Not found.' }, 404);
+    if (method === 'GET') return json(runView(r));
+    const act = body.action, live = LIVE.has(r.status);
+    if (act === 'stop') { if (live) r.status = 'stopped'; return json(runView(r)); }
+    if (act === 'go') { if (r.status === 'login') r.status = 'running'; return json(runView(r)); }
+    if (act === 'decision') {
+      if (typeof body.approve !== 'boolean') return json({ error: 'Bad request.' }, 400);
+      if (r.status !== 'awaiting_approval') return json(runView(r));
+      r.pending = null;
+      if (body.approve) { r.approved = true; r.status = 'running'; } else r.status = 'declined';   // "no": nothing more is clicked
+      return json(runView(r));
+    }
+    if (act !== 'step') return json({ error: 'Unknown action.' }, 400);
+    if (r.status !== 'running') return json(runView(r));
+    await wait(1000);                                   // one step takes a moment, so the tester can follow
+    if (r.status !== 'running') return json(runView(r));   // stopped meanwhile
+    if (r.offline || r.noLink) {
+      r.status = 'failed';
+      r.message = r.offline ? 'Subzero has no online cancel page for ' + r.name + ', so the agent stopped. Nothing was clicked.' : 'This preview has no cancel page for ' + r.name + ', so the agent stopped. Nothing was clicked.';
+    } else if (r.approved) {
+      const end = new Date(Date.now() + 30 * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+      r.steps.push('Clicked "' + PENDING.name + '" (simulated)', 'Done (simulated): a real page would say the subscription ends on ' + end);
+      r.status = 'finished'; r.message = 'Preview: this was a simulation. No real account was opened and nothing was cancelled at ' + r.name + '.';
+    } else if (r.n++ === 0) r.steps.push('Clicked "Account" (simulated)');
+    else { r.status = 'awaiting_approval'; r.pending = PENDING; }
+    return json(runView(r));
   };
 
   // ---- what the feedback moments need from the session (same fields as POST /api/session on the server, docs/MOMENTS.md) ----
@@ -246,7 +269,7 @@
     if (!url.startsWith('/api/')) return origFetch(input, init);
     const path = url.split('?')[0], method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(init.body) : null, a = cur();
-    if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true });
+    if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview' });   // agentBy: the page says the agent is simulated
     if (path === '/api/results') return json(results());
     if (!a) return json({ error: 'Please log in.' }, 401);
     if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a) }); }

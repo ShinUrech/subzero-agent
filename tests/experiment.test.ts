@@ -245,7 +245,7 @@ describe('GET /api/results', () => {
 });
 
 describe('cancel agent endpoint', () => {
-  it('needs a login, and says clearly that no agent worker is connected yet', async () => {
+  it('needs a login, and says clearly that the agent is not connected when the site has no agent keys', async () => {
     const { deps } = mk({});
     expect((await handleAgent(new Request('http://x/api/agent', { method: 'POST' }), deps)).status).toBe(401);
     const r = await handleAgent(new Request('http://x/api/agent', { method: 'POST', headers: { authorization: 'Bearer tok-u1' } }), deps);
