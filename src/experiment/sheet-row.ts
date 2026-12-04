@@ -1,0 +1,164 @@
+/**
+ * The product's answers in the pilot's Google Sheet: one row per account in the `responses` tab, `source = mvp`.
+ * The row is rebuilt from ALL of the account's events every time (latest answer per question wins), so a failed write is repaired by
+ * the next one, and `npm run sheet:sync-mvp` can rewrite every row from Firestore. Every column the product writes is sent on every write
+ * (empty when there is nothing), so a cell never keeps a value the account no longer has.
+ * Firestore stays the source of truth; the sheet is a copy for reading. Never in the row: the e-mail address, the Firebase uid
+ * (the row id is a one-way hash of it), statement content.
+ */
+import { createHash } from 'node:crypto';
+import { cleanRecord } from '../study/fields.js';
+import type { StudyStore } from '../study/handler.js';
+import { PRICE_CHF, VARIANTS } from './plans.js';
+import { pickVariant, type EventDoc, type EventProps, type Store, type UserDoc } from './store.js';
+
+/** Row id in the sheet: "mvp-" and 24 hex characters of sha256(uid). The sheet script accepts [a-z0-9-]{8,40}. */
+export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('subzero-mvp:' + uid).digest('hex').slice(0, 24);
+
+/**
+ * Events that change what the row shows. `sub_verdict` is left out: the results moment sends one per marked subscription and only then
+ * `m_results` (public/moments/results.js), whose write carries them all. `survey` is the price survey of accounts from before the merge.
+ */
+export const SHEET_EVENT_TYPES = new Set(['m_signup', 'guess', 'guess_result', 'statement_read', 'privacy_review', 'm_privacy', 'm_results', 'habits', 'm_cancel', 'm_price', 'survey', 'm_final', 'checkout_completed']);
+
+/** Moment id -> its event type, for mvp_skipped (same ids as src/experiment/moments.ts). */
+const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['price', 'm_price'], ['final', 'm_final']];
+
+const COPY: Record<string, string[]> = {
+  m_signup: ['occupation', 'age', 'country', 'banks', 'tracking'],
+  m_privacy: ['l_priv_understand', 'l_priv_trust', 'l_priv_see'],
+  m_cancel: ['l_cancel_important', 'l_agent_trust', 'cancel_pref', 'cancel_worry'],
+  m_price: ['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much'],
+  m_final: ['l_easy', 'l_understand', 'l_needs', 'l_again', 'pmf', 'nps', 'data_pref', 'open_one_thing', 'open_worry', 'followup_ok', 'launch_ok'],
+};
+/** Event key -> sheet column, where the names differ. */
+const RENAME: Record<string, Record<string, string>> = {
+  m_results: { found_count: 't2_found', right_count: 't2_correct', wrong_count: 't2_not_sub', price_wrong_count: 't2_wrong_price', missed_count: 't2_missed', missed: 't2_missed_names', l_keep_list: 'l_keep_list' },
+  guess: { guess_count: 'mvp_guess_count', guess_chf: 'mvp_guess_chf' },
+  guess_result: { found_count: 'mvp_found_count', found_chf: 'mvp_found_chf' },
+  // cancel_time is the pilot's question with the same option ids; the surprise charge is NOT the pilot's unwanted_charge (another question)
+  habits: { unused_count: 'mvp_unused_count', unused_chf: 'mvp_unused_chf', surprise: 'mvp_surprise', surprise_chf: 'mvp_surprise_chf', cancel_time: 'cancel_time' },
+  // the privacy review screen, as the pilot's task 1 records it
+  privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind' },
+};
+/** Every column this file may fill (besides source, variant, started_at, mvp_price_chf, which are always set): sent empty when there is nothing. */
+const MANAGED = [...new Set([
+  ...Object.values(COPY).flat(), ...Object.values(RENAME).flatMap((m) => Object.values(m)),
+  'subs_count', 'subs_spend', 't1_privacy', 't1_choice', 't1_read_ok', 'subs_found', 't3_service', 't3_method', 't3_completed', 'mvp_cancel_outcome',
+  'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'finished', 'mvp_final_forced', 'mvp_skipped',
+])];
+
+/** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
+const countBucket = (n: number) => (n <= 0 ? '0' : n <= 2 ? '1_2' : n <= 5 ? '3_5' : n <= 10 ? '6_10' : '11p');
+const spendBucket = (n: number) => (n < 20 ? 'lt20' : n < 50 ? '20_50' : n < 100 ? '50_100' : n <= 200 ? '100_200' : 'gt200');
+const money = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(2) : '');
+const MARK: Record<string, string> = { right: '✓', wrong: '✗ not a subscription', wrong_price: '~ wrong price' };
+
+/** The sheet record for one account (column -> value), cleaned by the same rules as the pilot's records. */
+export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<string, string | number | boolean> {
+  const ev = [...events].filter((e) => e.uid === user.uid).sort((a, b) => a.ts - b.ts);
+  /** The latest answer of a type (a skip is not an answer). */
+  const last = (type: string): EventProps | null => { let p: EventProps | null = null; for (const e of ev) if (e.type === type && e.props.skipped !== true) p = e.props; return p; };
+  const latest = (type: string): EventProps | null => [...ev].reverse().find((e) => e.type === type)?.props ?? null;   // skips included
+  const rec: Record<string, unknown> = Object.fromEntries(MANAGED.map((k) => [k, '']));
+  Object.assign(rec, {
+    source: 'mvp',
+    // the privacy screen this account sees (as /api/session decides it for accounts from before the variants were stored)
+    variant: user.variant ?? pickVariant(Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Parameters<typeof pickVariant>[0], user.uid),
+    started_at: new Date(user.createdAt).toISOString(),
+    mvp_price_chf: PRICE_CHF[user.arm],
+  });
+  for (const [type, keys] of Object.entries(COPY)) { const p = last(type); if (p) for (const k of keys) if (k in p) rec[k] = p[k]; }
+  for (const [type, map] of Object.entries(RENAME)) { const p = last(type); if (p) for (const [k, col] of Object.entries(map)) if (k in p) rec[col] = p[k]; }
+  const guess = last('guess');
+  if (guess && typeof guess.guess_count === 'number') rec.subs_count = countBucket(guess.guess_count);
+  if (guess && typeof guess.guess_chf === 'number') rec.subs_spend = spendBucket(guess.guess_chf);
+
+  // the privacy review (only on the opt-in "remove my details first" way): the last time it was shown, continued or stopped
+  const review = latest('privacy_review');
+  if (review) {
+    rec.t1_privacy = review.stopped === true ? 'stopped' : 'continued';
+    if (typeof review.sample === 'boolean') rec.t1_choice = review.sample ? 'sample' : 'own';
+  }
+
+  // results: latest verdict per subscription, close to the pilot's subs_found ("Name 12.90 ✓"; the product has no rhythm here)
+  const verdicts = new Map<string, EventProps>();
+  for (const e of ev) if (e.type === 'sub_verdict' && typeof e.props.service === 'string') verdicts.set(e.props.service, e.props);
+  if (verdicts.size) rec.subs_found = [...verdicts.entries()].map(([name, p]) => [name, money(p.amount_chf), MARK[String(p.verdict)] ?? String(p.verdict)].filter(Boolean).join(' ')).join('; ');
+
+  const cancel = latest('m_cancel');   // a skipped cancel moment still says which one and how
+  if (cancel) {
+    if (typeof cancel.service === 'string') rec.t3_service = cancel.service;
+    if (typeof cancel.via === 'string') rec.t3_method = cancel.via;
+    if (typeof cancel.outcome === 'string') { rec.mvp_cancel_outcome = cancel.outcome; rec.t3_completed = cancel.outcome === 'cancelled'; }
+  }
+
+  const price = last('m_price') ?? latest('m_price');   // decision and paid are on skips too
+  if (price && typeof price.decision === 'string') rec.mvp_decision = price.decision;
+  // accounts from before the merge answered the older price survey (after paying) instead: same two prices
+  const old = last('survey');
+  if (old && !last('m_price')) {
+    if (typeof old.bargain_chf === 'number') rec.price_bargain = old.bargain_chf;
+    if (typeof old.too_expensive_chf === 'number') rec.price_too_much = old.too_expensive_chf;
+  }
+  rec.mvp_paid = user.adFree || price?.paid === true || old?.paid === true || ev.some((e) => e.type === 'checkout_completed');
+
+  const reads = ev.filter((e) => e.type === 'statement_read');
+  rec.mvp_reads = reads.length;
+  if (reads.length) rec.t1_read_ok = true;
+  const mode = reads.length ? reads[reads.length - 1]!.props.anon_mode : undefined;
+  if (mode === 'raw' || mode === 'clean') rec.mvp_anon_mode = mode;
+
+  const final = last('m_final');
+  rec.finished = typeof user.finalAt === 'number' || !!final;
+  if (final && typeof final.forced === 'boolean') rec.mvp_final_forced = final.forced;
+
+  rec.mvp_skipped = MOMENT_TYPE.filter(([, type]) => ev.some((e) => e.type === type && e.props.skipped === true) && !last(type)).map(([id]) => id).join(', ');
+  return cleanRecord(rec);
+}
+
+/** The full write: the row plus the server time (the pilot's rows carry it too). */
+export const sheetRecord = (user: UserDoc, events: readonly EventDoc[], now: Date) => ({ ...mvpRow(user, events), updated_at: now.toISOString() });
+
+/** At most this many sheet writes per account a minute (one per answer is a few a minute); more are left to the next write or the sync script. */
+const PER_MINUTE = 20;
+const recent = new Map<string, number[]>();
+/** Per account on this server instance: the write in flight, and whether another answer came in meanwhile (then it runs once more, from fresh events). */
+const inflight = new Map<string, { again: boolean; done: Promise<boolean> }>();
+
+async function writeOnce(sheet: StudyStore, store: Store, uid: string, now: () => number, log: (m: string) => void): Promise<boolean> {
+  const t = now(), list = (recent.get(uid) ?? []).filter((x) => t - x < 60_000);
+  if (list.length >= PER_MINUTE) { recent.set(uid, list); log('sheet copy skipped: too many writes for one account this minute'); return false; }
+  list.push(t); recent.set(uid, list);
+  try {
+    const user = await store.getUser(uid);
+    if (!user) return false;
+    await sheet.upsert(sheetId(uid), sheetRecord(user, await store.userEvents(uid), new Date(t)));
+    return true;
+  } catch (e) {
+    log('sheet copy failed: ' + String((e as Error)?.message ?? e).slice(0, 200));   // no answers or ids in the log
+    return false;
+  }
+}
+
+/** Tests only: forget the per-account limits and writes in flight. */
+export const resetSheetCopy = () => { recent.clear(); inflight.clear(); };
+
+/**
+ * Writes this account's row. Never throws: the answer is already in Firestore, and a lost copy is repaired by the next write or the sync script.
+ * Writes for one account never overlap on an instance (so an older snapshot cannot land after a newer one there); a burst becomes at most two writes.
+ */
+export function mirrorToSheet(sheet: StudyStore | null | undefined, store: Store, uid: string, now: () => number = Date.now, log: (m: string) => void = (m) => console.error(m)): Promise<boolean> {
+  if (!sheet) return Promise.resolve(false);
+  const cur = inflight.get(uid);
+  if (cur) { cur.again = true; return cur.done; }
+  const entry = { again: false, done: Promise.resolve(false) };
+  entry.done = (async () => {
+    let ok = false;
+    try { do { entry.again = false; ok = await writeOnce(sheet, store, uid, now, log); } while (entry.again); }
+    finally { inflight.delete(uid); }
+    return ok;
+  })();
+  inflight.set(uid, entry);
+  return entry.done;
+}

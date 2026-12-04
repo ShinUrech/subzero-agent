@@ -6,6 +6,8 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { waitUntil } from '@vercel/functions';
+import { sheetStore } from '../study/handler.js';
 import { FirestoreStore } from './firestore-store.js';
 import type { Deps, Verifier } from './handlers.js';
 
@@ -19,7 +21,9 @@ export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
     const d = await getAuth(app).verifyIdToken(token);
     return { uid: d.uid, email: d.email ?? '' };
   };
-  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch };
+  // The pilot's Google Sheet, when set up: every answer in the product is copied there too (one row per account, source = mvp).
+  const sheet = env.SHEETS_WEBHOOK_URL && env.SHEETS_SECRET ? sheetStore(env.SHEETS_WEBHOOK_URL, env.SHEETS_SECRET) : null;
+  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, sheet, defer: waitUntil };
   return cached;
 }
 

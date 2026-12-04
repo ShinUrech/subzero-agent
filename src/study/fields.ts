@@ -11,7 +11,7 @@ const f = (key: string, kind: Kind, note: string, max?: number): Field => ({ key
 
 /** Session and test behaviour. */
 const PILOT: Field[] = [
-  f('source', 'str', 'pilot = 10-minute test + questions; survey = questions only', 10),
+  f('source', 'str', 'pilot = 10-minute test + questions; survey = questions only; mvp = an account in the product (its answers to the questions asked inside the product)', 10),
   f('ref', 'str', 'where the link came from (?ref=… in the link, e.g. dp for design partners)', 20),
   f('variant', 'str', 'privacy screen shown: review (what was removed + the exact redacted statement on request) or summary (what was removed only); random 50/50', 10),
   f('started_at', 'str', 'browser time the session started (ISO)', 30),
@@ -74,7 +74,33 @@ const QUESTIONS: Field[] = (questions as { sections: { questions: Q[] }[] }).sec
     : q.type === 'check' ? f(q.id, 'bool', 'questionnaire')
       : f(q.id, 'str', 'questionnaire', q.type === 'text' ? (q.max ?? 200) : q.type === 'email' ? 120 : 200));
 
-export const FIELDS: Field[] = [...PILOT, ...QUESTIONS];
+/**
+ * Only on rows from the product (source = mvp, one row per account, written by the server from the account's events: src/experiment/sheet-row.ts).
+ * The product also fills the pilot's own columns wherever the meaning is the same (one column per question for both): variant, started_at, finished,
+ * t1_* of the privacy review, t2_*, subs_found, t3_service/method/completed, every questionnaire id it asks, subs_count/subs_spend (from the guess,
+ * in the same option ids) and cancel_time (from the habits card, same question and option ids).
+ * Added after the questionnaire, so the sheet (which appends new columns at the end) keeps every older column where it was.
+ */
+const MVP: Field[] = [
+  f('mvp_price_chf', 'num', 'product: the monthly price this account was shown (price group: 2.90, 3.90 or 5.90)'),
+  f('mvp_paid', 'bool', 'product: paid to remove the ads (Stripe test checkout completed)'),
+  f('mvp_decision', 'str', 'product: what happened at the ad-free offer: paid, checkout_cancelled or ad_continue', 20),
+  f('mvp_reads', 'num', 'product: statements read'),
+  f('mvp_anon_mode', 'str', 'product: way of the last read: raw (file sent as it is) or clean (personal details removed on the device first)', 10),
+  f('mvp_guess_count', 'num', 'product: subscriptions they thought they pay, asked before the statement is read'),
+  f('mvp_guess_chf', 'num', 'product: what they thought they pay a month in CHF, asked before the statement is read'),
+  f('mvp_found_count', 'num', 'product: subscriptions Subzero found in the read after the guess'),
+  f('mvp_found_chf', 'num', 'product: what those cost a month in CHF'),
+  f('mvp_unused_count', 'num', 'product habits card: subscriptions ticked as rarely used'),
+  f('mvp_unused_chf', 'num', 'product habits card: what those cost a month in CHF'),
+  f('mvp_surprise', 'str', 'product habits card: last surprise charge, one they did not expect (never, month, quarter, year, older); not the same question as unwanted_charge', 10),
+  f('mvp_surprise_chf', 'num', 'product habits card: amount of that charge in CHF'),
+  f('mvp_cancel_outcome', 'str', 'product: cancelled or not_cancelled, for the cancellation asked about', 20),
+  f('mvp_final_forced', 'bool', 'product: the final feedback was answered when it had become mandatory'),
+  f('mvp_skipped', 'str', 'product: question moments skipped and never answered later (signup, guess, privacy, results, habits, cancel, price, final)', 80),
+];
+
+export const FIELDS: Field[] = [...PILOT, ...QUESTIONS, ...MVP];
 /** Sheet columns: id and server time first. */
 export const COLUMNS = ['id', 'updated_at', ...FIELDS.map((x) => x.key)];
 export const COLUMN_NOTES = ['participant (random, made in the browser)', 'server time of the last save', ...FIELDS.map((x) => (x.note === 'questionnaire' ? 'questionnaire: ' + questionText(x.key) : x.note))];

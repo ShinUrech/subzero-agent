@@ -145,7 +145,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#rv-missed').fill('Disney+');
     await p.getByRole('radio', { name: /^4, / }).check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(w, 'sub_verdict').length).toBe(3);
+    await expect.poll(() => of(w, 'm_results').length).toBe(1);   // sent after the three sub_verdict events
+    expect(of(w, 'sub_verdict').length).toBe(3);
     expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, anon_mode: 'clean' }]);
 
     // (6) price, because the offer was passed by: after the decision, price questions last, the premium label shows this account's own price
@@ -209,7 +210,7 @@ describe('merged flow: the whole product with every question at its moment', () 
 
     // order and once-only: every moment event exactly once, in the order of the product
     const flow = w.mine().map((e) => e.type).filter((t) => /^(m_|guess|habits|sub_verdict)/.test(t));
-    expect(flow).toEqual(['m_signup', 'guess', 'm_privacy', 'guess_result', 'm_results', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_price', 'habits', 'm_cancel', 'm_final']);
+    expect(flow).toEqual(['m_signup', 'guess', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_price', 'habits', 'm_cancel', 'm_final']);
     expect(of(w, 'guess')).toEqual([{ guess_count: 3, guess_chf: 40 }]);
     noStatementData(w);
 

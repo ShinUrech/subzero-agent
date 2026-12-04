@@ -57,7 +57,7 @@
           if (keepAns != null) props.l_keep_list = keepAns;
           if (ctx.anonMode === 'raw' || ctx.anonMode === 'clean') props.anon_mode = ctx.anonMode;   // how the statement was prepared: lets the dashboard split precision by it
         }
-        await SZMoments.send('m_results', props);
+        // the marks first, then the answer: the server copies the row to the study sheet on m_results, with every mark already stored
         if (status === 'answered') {
           await Promise.all(ids.map((i) => {
             const s = found[i], v = { service: String(s.name).slice(0, 80), verdict: marks[i] };
@@ -65,6 +65,7 @@
             return SZMoments.send('sub_verdict', v);
           }));
         }
+        await SZMoments.send('m_results', props);
         close();
         resolve({ status, props });
       };

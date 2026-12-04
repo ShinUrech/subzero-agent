@@ -18,10 +18,12 @@
     "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.mts",
     "study:report": "node --import tsx scripts/study-report.mts",
     "test:emulator": "firebase emulators:exec --only firestore --project demo-subzero --config firebase.emulator.json \"\\\"$npm_node_execpath\\\" node_modules/vitest/vitest.mjs run tests/firestore-store.emulator.test.ts\"",
-    "redact": "node --import tsx scripts/redact.mts"
+    "redact": "node --import tsx scripts/redact.mts",
+    "sheet:sync-mvp": "node --env-file-if-exists=.env --import tsx scripts/sheet-sync-mvp.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "@vercel/functions": "^3.12.1",
     "firebase-admin": "^13.10.0",
     "playwright": "^1.64.1"
   },

@@ -9,11 +9,17 @@ import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
 import { ARMS, PRICE_CHF, VARIANTS, type Arm } from './plans.js';
 import { wilson } from './stats.js';
 import { verifyStripeSignature } from './stripe.js';
+import { mirrorToSheet, SHEET_EVENT_TYPES } from './sheet-row.js';
 import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
+import type { StudyStore } from '../study/handler.js';
 
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string } | null>;
 export interface Env { [k: string]: string | undefined }
-export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch }
+/** sheet: the pilot's Google Sheet (SHEETS_WEBHOOK_URL + SHEETS_SECRET); each answer is also copied there, one row per account (src/experiment/sheet-row.ts). */
+/** defer: keeps work going after the response is sent (Vercel's waitUntil); without it the work is awaited before answering (tests, local). */
+export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; sheet?: StudyStore | null; defer?: (work: Promise<unknown>) => void }
+/** The copy of this account's answers in the pilot's sheet, after the response when possible (it never fails or slows the request on Vercel). */
+const copyToSheet = async (d: Deps, uid: string) => { if (!d.sheet) return; const work = mirrorToSheet(d.sheet, d.store, uid, d.now); if (d.defer) d.defer(work); else await work; };
 
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
@@ -98,6 +104,8 @@ export async function handleEvent(request: Request, d: Deps): Promise<Response> 
   await d.store.addEvent({ uid: who.uid, arm: user.arm, type: b.type, ts: d.now(), props });
   // The final feedback: answering it (not skipping or closing it) marks this account, once. It is what lifts the mandatory screen.
   if (b.type === 'm_final' && props.skipped !== true && typeof user.finalAt !== 'number') await d.store.setFinal(who.uid, d.now());
+  // The answer is stored; its copy in the pilot's sheet never fails the request (the next write or `npm run sheet:sync-mvp` repairs a lost one).
+  if (SHEET_EVENT_TYPES.has(b.type)) await copyToSheet(d, who.uid);
   return json({ ok: true });
 }
 
@@ -149,6 +157,7 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
       const user = await d.store.getUser(who.uid);
       const mode = anonModeOf(request);
       if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}) } });
+      if (user) await copyToSheet(d, who.uid);
     } catch { /* the answer still goes back to the user */ }
   }
   return res;
@@ -188,7 +197,7 @@ export async function handleWebhook(request: Request, d: Deps): Promise<Response
     const s = ev.data?.object, uid = s?.client_reference_id;
     if (uid && (s?.payment_status === 'paid' || s?.payment_status === 'no_payment_required')) {
       const user = await d.store.getUser(uid);
-      if (user) { await d.store.setAdFree(uid, true); await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} }); }
+      if (user) { await d.store.setAdFree(uid, true); await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} }); await copyToSheet(d, uid); }
     }
   }
   return json({ received: true });
