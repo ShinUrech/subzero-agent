@@ -38,8 +38,10 @@ const RENAME: Record<string, Record<string, string>> = {
   guess_result: { found_count: 'mvp_found_count', found_chf: 'mvp_found_chf' },
   // cancel_time is the pilot's question with the same option ids; the surprise charge is NOT the pilot's unwanted_charge (another question)
   habits: { unused_count: 'mvp_unused_count', unused_chf: 'mvp_unused_chf', surprise: 'mvp_surprise', surprise_chf: 'mvp_surprise_chf', cancel_time: 'cancel_time' },
-  // the privacy review screen, as the pilot's task 1 records it
-  privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind' },
+  // the privacy review screen, as the pilot's task 1 records it (redacted = counts per kind, e.g. "name 2, iban 1": never the values;
+  // series / unticked come only from events of the older privacy screen, before the redactor)
+  privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind',
+    redacted: 't1_redacted', ocr: 't1_ocr', name_in_text: 't1_name_in_text' },
 };
 /** Every column this file may fill (besides source, variant, started_at, mvp_price_chf, which are always set): sent empty when there is nothing. */
 const MANAGED = [...new Set([

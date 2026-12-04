@@ -1,6 +1,7 @@
 // PREVIEW MODE: the whole site runs in the browser with no server, no Firebase, no Stripe and no model.
 //  - Accounts: sign up / log in work for real (stored in this browser). A test account always exists.
 //  - Statements: the uploaded CSV is really read here (columns found, recurring charges detected). A fake bank statement can be downloaded.
+//    With "remove my personal details on my device first" ticked, the statement redacted on the device (any kind: CSV, PDF, scan, photo) is read here by simple rules instead of the model.
 //  - Ads, cancel pop-up, checklist, offer, fake checkout, questions and the team results page all work.
 // Nothing leaves this browser. State: localStorage "sz-preview-v2" (memory only if the browser blocks it).
 (() => {
@@ -73,17 +74,21 @@
   const clean = (d) => d.toLowerCase().replace(/\d+/g, ' ').replace(/\b(card|payment|paiement|zahlung|to|from|sepa|twint|debit|direct|ref|visa|mastercard|purchase)\b/g, ' ').replace(/[^a-zà-ÿ+ ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
   const titled = (k) => k.replace(/\b\w/g, (c) => c.toUpperCase());
 
-  async function audit(csvs) {
-    const spend = [];
-    for (let f = 0; f < csvs.length; f++) {
-      const rows = csvRows(csvs[f]);
-      const at = rows.findIndex((r) => r.some((c) => /^(date|datum|booking date|started date|completed date)/i.test(c.trim())) && r.some((c) => /(descr|libell|detail|beschreib|merchant|reference|text)/i.test(c)) && r.some((c) => /(amount|montant|betrag|debit)/i.test(c)));
-      if (at < 0) return { status: 400, body: { error: (csvs.length > 1 ? 'File ' + (f + 1) + ': ' : '') + 'Could not find the date, description and amount columns in the file.', ...(csvs.length > 1 ? { file: f + 1 } : {}) } };
-      const head = rows[at].map((c) => c.trim().toLowerCase());
-      const ix = (re) => head.findIndex((c) => re.test(c));
-      const di = ix(/^(date|datum|booking date|started date|completed date)/), ti = ix(/(descr|libell|detail|beschreib|merchant|reference|text)/), ai = ix(/(amount|montant|betrag|debit)/);
-      for (const r of rows.slice(at + 1)) { const d = toDate(r[di] || ''), a = toNum(r[ai] || ''); if (d && Number.isFinite(a) && r[ti]) spend.push({ d, a, t: r[ti] }); }
-    }
+  const DATE_HEAD = /^(date|datum|booking date|started date|completed date)/i, TEXT_HEAD = /(descr|libell|detail|beschreib|merchant|reference|text)/i, AMOUNT_HEAD = /(amount|montant|betrag|debit)/i;
+  /** The dated payments of a CSV with a date / description / amount header row, or null when there is no such header. */
+  const csvSpend = (text) => {
+    const rows = csvRows(text);
+    const at = rows.findIndex((r) => r.some((c) => DATE_HEAD.test(c.trim())) && r.some((c) => TEXT_HEAD.test(c)) && r.some((c) => AMOUNT_HEAD.test(c)));
+    if (at < 0) return null;
+    const head = rows[at].map((c) => c.trim().toLowerCase());
+    const ix = (re) => head.findIndex((c) => re.test(c));
+    const di = ix(DATE_HEAD), ti = ix(TEXT_HEAD), ai = ix(AMOUNT_HEAD), spend = [];
+    if (new Set([di, ti, ai]).size < 3) return null;   // one cell holding all three ("Date | Description | Amount" of a PDF) is not a CSV header
+    for (const r of rows.slice(at + 1)) { const d = toDate(r[di] || ''), a = toNum(r[ai] || ''); if (d && Number.isFinite(a) && r[ti]) spend.push({ d, a, t: r[ti] }); }
+    return spend;
+  };
+  /** Recurring charges in the dated payments (same amount about every month or year). */
+  async function findSubs(spend, files, what) {
     await wait(1200);
     const neg = spend.some((x) => x.a < 0), out = spend.filter((x) => (neg ? x.a < 0 : x.a > 0) && !NOT_SUBS.test(x.t));
     const groups = new Map();
@@ -99,9 +104,47 @@
       const last = xs[xs.length - 1], svc = await service(xs[0].t);
       subs.push({ name: svc ? svc.name : titled(k), amount: Math.abs(last.a), cycle, lastCharge: iso(last.d), manual: false, cancelled: false, service: null, cancelUrl: svc ? svc.cancelUrl : null, how: svc ? svc.how : null, hint: svc ? svc.hint : null });
     }
-    if (!subs.length) return { status: 422, body: { error: 'No recurring charges found in that file.' } };
+    if (!subs.length) return { status: 422, body: { error: 'No recurring charges found in that ' + what + '.' } };
     subs.sort((a, b) => (b.cycle === 'year' ? b.amount / 12 : b.amount) - (a.cycle === 'year' ? a.amount / 12 : a.amount));
-    return { status: 200, body: { currency: 'CHF', subs, stats: { seconds: 2, files: csvs.length } } };
+    return { status: 200, body: { currency: 'CHF', subs, stats: { seconds: 2, files } } };
+  }
+
+  /** The default path: the files as they are (POST /api/audit { csvs }). */
+  async function audit(csvs) {
+    const spend = [];
+    for (let f = 0; f < csvs.length; f++) {
+      const xs = csvSpend(csvs[f]);
+      if (!xs) return { status: 400, body: { error: (csvs.length > 1 ? 'File ' + (f + 1) + ': ' : '') + 'Could not find the date, description and amount columns in the file.', ...(csvs.length > 1 ? { file: f + 1 } : {}) } };
+      spend.push(...xs);
+    }
+    return findSubs(spend, csvs.length, 'file');
+  }
+
+  // The opt-in path: ONE statement already redacted on this device (POST /api/audit { statement }, like src/hosted/audit-handler.ts). CSV and TXT
+  // keep the bank's layout; PDF and OCR text are lines with cells joined by " | " and "--- page N ---" markers; several files are "=== statement i of n ===" blocks.
+  // The real server sends the text to a model; here simple rules read it: a CSV header if there is one, otherwise every line with a date and an amount.
+  const DATES = /\b(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})\b/g, MONEY = /[-+]?\s?\d{1,3}(?:['’ ]?\d{3})*[.,]\d{2}\b/g;
+  const lineSpend = (text) => {
+    const spend = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/\[[A-Z ]+\]/g, ' ').replace(/−/g, '-'), dates = line.match(DATES), d = dates && toDate(dates[0]);
+      if (!d) continue;
+      const rest = line.replace(DATES, ' '), amounts = rest.match(MONEY);   // the first amount is the payment; a later one is usually the balance
+      if (!amounts) continue;
+      const a = toNum(amounts[0]), t = rest.replace(MONEY, ' ').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
+      if (Number.isFinite(a) && /[a-zà-ÿ]{3}/i.test(t)) spend.push({ d, a, t });
+    }
+    return spend;
+  };
+  async function auditStatement(b) {
+    if (b.csv !== undefined || b.csvs !== undefined || b.spending !== undefined || typeof b.statement !== 'string') return { status: 400, body: { error: 'Bad request.' } };
+    if (b.statement.length > 150000) return { status: 413, body: { error: 'That statement is too long (150,000 characters at most). Use a shorter period or fewer files.' } };
+    if (b.statement.trim().length < 20) return { status: 400, body: { error: 'There is too little text in that statement to read.' } };
+    const blocks = b.statement.split(/^=== statement \d+ of \d+ ===$/m).map((x) => x.replace(/^--- page \d+ ---$/gm, '')).filter((x) => x.trim());
+    const seen = new Map();   // files that overlap (the same month twice) count each payment once
+    for (const block of blocks) { const xs = csvSpend(block); for (const x of xs && xs.length ? xs : lineSpend(block)) seen.set(iso(x.d) + '|' + x.a + '|' + x.t, x); }
+    const spend = [...seen.values()];
+    return findSubs(spend, Math.min(5, Math.max(1, blocks.length)), 'statement');
   }
 
   // ---- a fake bank statement, dated up to today ----
@@ -216,7 +259,7 @@
       if (body && body.type === 'm_final' && !skipped) a.finalAt = Date.now();
       saveCur(a); return json({ ok: true });
     }
-    if (path === '/api/audit') { const r = await audit((body && body.csvs) || []); return json(r.body, r.status); }
+    if (path === '/api/audit') { const r = body && body.statement !== undefined ? await auditStatement(body) : await audit((body && body.csvs) || []); return json(r.body, r.status); }
     if (path === '/api/agent') return agent(a, method, url, body);
     if (path === '/api/checkout') return json({ url: '/preview-checkout' });
     return json({ error: 'Not part of the preview.' }, 404);

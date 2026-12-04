@@ -1,8 +1,8 @@
 # The on-device statement anonymizer
 
-`public/anonymizer.js` (logic) and `public/privacy.js` (reading files, the review screen). Used by the app (`/`, `/preview`) and the pilot test (`/pilot`).
+`public/anonymizer.js` (logic) and `public/privacy.js` (reading files, the review screen).
 
-> **Status in the product (`/`)**: the anonymizer is an opt-in (beta, may miss some), not the default. By default the statement is sent as it is and only the server-side minimisation in `src/audit.ts` applies. Everything below describes what the opt-in does.
+> **Status (Dec 2026): replaced by the redactor (`docs/REDACTOR.md`) in the product.** The product's opt-in "Remove my personal details on my device first" (`/` and `/preview`) no longer sends this anonymizer's list of regular payments: it now works like the pilot, with the redactor (the user types their name, the holder's identifiers are replaced by tags, the user sees what was removed, and the whole redacted statement is sent). The anonymizer still runs on the device inside `SZPrivacy.readStatements` / `readSample`, where it counts the rows shown on the privacy screen (and, in `/pilot`, finds the subscriptions when the AI is off); nothing of its result is sent by the product. By default (box not ticked) the statement is sent as it is and only the server-side minimisation in `src/audit.ts` applies. Everything below describes what the anonymizer does and what its opt-in sent until then.
 
 ## Why on the device
 Sending a raw statement to a server or an AI model sends everything on it: name, address, IBAN, balance, salary, rent, who you pay. The old path (`minimizeCsv` in `src/audit.ts`) cleaned the statement **on our server**, so the raw file still left the user's computer. Now the browser cleans it first and the user sees the result. The server-side cleaning stays as a second layer.
@@ -41,7 +41,7 @@ The downloaded files are not in the repo (licences, size). The tests (`tests/ano
 These are single-month statements, so no subscription can repeat in them; they test reading, not finding. A real statement export should cover 3 to 12 months.
 
 ## Should the user see the extracted data?
-We think yes, and we test it rather than guess: the pilot randomises **A** (summary + the list with tick boxes + the exact rows) against **B** (summary only) and compares who continues and how much they trust it (`docs/STUDY.md`). The app uses A until the evidence says otherwise. Our reasons: the list lets people untick what they consider private (rent, a payment to a person), it makes the "nothing else leaves" claim checkable, and it costs one screen.
+We think yes, and we test it rather than guess: the pilot randomised **A** (summary + the list with tick boxes + the exact rows) against **B** (summary only) and compared who continues and how much they trust it (`docs/STUDY.md`). With the redactor the same A/B runs in the product (`user.variant`): `review` = what was removed plus "Show exactly what will be sent", `summary` = what was removed only; there are no tick boxes any more (the whole redacted statement is sent). Our reasons: the list lets people untick what they consider private (rent, a payment to a person), it makes the "nothing else leaves" claim checkable, and it costs one screen.
 
 ## Limits
 - Heuristic, not a guarantee: a regular payment to a person whose description has no bank keyword and no common first name (e.g. a monthly debit to a landlord's company) can remain; that is why the list is shown and can be unticked.

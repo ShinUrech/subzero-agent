@@ -70,7 +70,9 @@
         final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
         h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')));
   }
-  function logout() { track('logout'); SZAuth.signOut(); SZMoments.reset(); me = null; subs = []; picked = []; guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
+  function signOut() { SZAuth.signOut(); me = null; subs = []; picked = []; holderName = ''; anon = false; }
+  function logout() { track('logout'); signOut(); SZMoments.reset(); guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
   // Final feedback (moment "final"): open it early at any time from the account area; mandatory (checkGate) once the server says finalRequired.
   const openFinal = () => SZMoments.run('final', { early: true, logout }).then((r) => { if (r.status === 'unavailable' || r.status === 'done') close(); updateAcct(); });   // nothing to show: do not leave the account sheet open
   let gate = null;   // the promise of the mandatory final feedback while it is open
@@ -83,7 +85,7 @@
   // ---- account ----
   async function startSession(contactOk) {
     const r = await api('/api/session', 'POST', { contactOk: !!contactOk });
-    if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; SZAuth.signOut(); stage = 'auth'; return render(); }
+    if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; signOut(); stage = 'auth'; return render(); }
     me = r.data; SZMoments.session(me); updateAcct();
     const signup = SZMoments.run('signup');   // moment "signup": right after the account exists, before anything else
     const s = await api('/api/subs');
@@ -146,7 +148,7 @@
       h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
       mkField('a-email', 'Email', email, 'e-email'),
       mkField('a-pw', 'Password', pw, 'e-pw'),
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored; only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic. Subzero stores my subscription names and prices.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my subscription names and prices.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
       up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
       err,
       h('div', { class: 'auth-actions' }, submitBtn),
@@ -225,17 +227,21 @@
   const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });
 
   // ---- uploading ----
-  // Several statements can be added (other months, accounts or banks), CSV or PDF. By DEFAULT they are sent as they are (a PDF as rows of text, see
-  // SZPrivacy.readRaw) and the server cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are they read ON THIS
-  // DEVICE by the anonymizer (anonymizer.js, privacy.js) and only the regular payments the user leaves ticked are sent.
+  // Several statements can be added (other months, accounts or banks). By DEFAULT (box not ticked) they are CSV or PDF and sent as they are (a PDF as rows of
+  // text, see SZPrivacy.readRaw) and the server cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are
+  // they read ON THIS DEVICE by the redactor, as in /pilot (redactor.js, redact-io.js, SZPrivacy.readStatements): CSV/TXT, text PDF, and scans or photos
+  // through text recognition (loaded only then). The holder's name (typed here, never sent or kept) and identifiers are replaced by tags, the user sees what was
+  // removed, and only that redacted statement is sent (body { statement }); the server redacts it once more and the AI model reads it whole.
   // anon_mode ('raw' | 'clean') is recorded with the read (x-anon-mode header -> statement_read) and with the events of the clean path.
   const MAX_FILES = 5, MAX_TOTAL = 15_000_000, MAX_RAW = 1_000_000;   // MAX_RAW: what the server takes per file (src/hosted/audit-handler.ts)
+  const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
   let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
+  let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
   async function pick(list) {
     auditErr = '';
     for (const f of Array.from(list || [])) {
-      const bad = SZPrivacy.check(f);
-      if (bad) { auditErr = f.name + ': ' + bad; continue; }
+      const bad = anon ? SZPrivacy.checkAny(f) : SZPrivacy.check(f);   // the redactor also reads scans and photos
+      if (bad) { auditErr = anon ? bad : f.name + ': ' + bad; continue; }
       if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
       if (picked.length >= MAX_FILES) { auditErr = 'You can add up to ' + MAX_FILES + ' files.'; break; }
       if (picked.reduce((n, p) => n + p.size, 0) + f.size > MAX_TOTAL) { auditErr = 'Those files are too large together.'; break; }
@@ -249,6 +255,8 @@
     let csvs;
     if (sample) csvs = [sample];
     else {
+      const odd = picked.find((p) => SZPrivacy.check(p.file));   // a photo or a scan added while the box was ticked: only the redactor reads those
+      if (odd) { auditErr = odd.name + ': ' + SZPrivacy.check(odd.file) + ' Photos and larger files are read only with "Remove my personal details on my device first" ticked.'; return render(); }
       const big = picked.find((p) => p.size > MAX_RAW && !SZPrivacy.isPdf(p.file));
       if (big) { auditErr = big.name + ' is too large to send as it is (1 MB at most). Tick "Remove my personal details on my device first" or use a shorter period.'; return render(); }
       show(h('h2', {}, 'Reading the file…'), h('p', {}, 'It is sent to our server next.'));
@@ -259,8 +267,8 @@
     readStatement(csvs, 'raw');   // `picked` stays until the read worked, so an error can name the file
   }
   // ---- "which sign means money going out?" ----
-  // A file that does not say which amounts are payments is never guessed: the server (raw path) or the reader on this device (clean path) refuses and the
-  // page asks. The answer is used for this read only, nothing is remembered; nothing was sent to the model before it.
+  // On the default path, a file that does not say which amounts are payments is never guessed: the server refuses and the page asks. The answer is used for
+  // this read only, nothing is remembered; nothing was sent to the model before it. (The redacted statement of the opt-in path goes to the model whole.)
   /** An error from reading a file, with its name when several files were chosen (privacy.js errors carry the index, not the name). */
   const fileErr = (e) => { const f = picked[e.file]; return (f && picked.length > 1 ? f.name + ': ' : '') + (e.message || 'Could not read that file.'); };
   /** One row to show as an example, only from the three columns we build for a PDF (date, description, amount): nothing else of a file is shown. */
@@ -279,43 +287,68 @@
         h('div', { class: 'btns' }, h('button', { onclick: answer('negative') }, 'Payments out are shown as minus (-)'), h('button', { onclick: answer('positive') }, 'Payments out are shown as plus (+)'), h('button', { class: 'ghost', onclick: answer(null) }, 'Cancel')));
     });
   }
-  const readNow = (sample) => (anon ? reviewPrivacy(sample) : sendAsIs(sample));
-  /** Opt-in: reads the statements here, shows what will leave the device, and sends only that. */
-  async function reviewPrivacy(sample) {
+  const readNow = (sample) => (anon ? readRedacted(sample) : sendAsIs(sample));
+
+  // ---- the opt-in: the redactor, on this device ----
+  const NAME_FIRST = 'Type your name first (it is removed on this device).';
+  /** The holder's name(s) as typed, as /pilot reads them (pilot.js): several separated by a comma; "Joe and Jane Smith" -> Joe Smith, Jane Smith. */
+  const typedNames = () => holderName.split(/[,;]/).map((x) => x.trim()).filter((x) => /\p{L}.*\p{L}.*\p{L}/u.test(x)).flatMap((part) => {
+    const pair = part.split(/\s+(?:and|&|\+|und|et|e|y|en)\s+/i);
+    if (pair.length !== 2) return [part];
+    const last = pair[1].trim().split(/\s+/);
+    return [pair[0].trim().split(/\s+/).length === 1 && last.length >= 2 ? pair[0].trim() + ' ' + last[last.length - 1] : pair[0].trim(), pair[1].trim()];
+  });
+  /** Opt-in: reads the statements here, replaces the holder's details by tags, shows what was removed, and sends only that redacted statement. */
+  async function readRedacted(sample) {
     auditErr = '';
-    show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
-    let r, spending;
-    for (;;) {
-      try { r = sample ? await SZPrivacy.readText('sample.csv', sample) : await SZPrivacy.read(picked.map((p) => p.file), spending ? { spending } : {}); break; }
-      catch (e) {
-        const asked = e.code === 'ambiguous-direction' && !spending;
-        spending = asked ? await askDirection(picked.length > 1 && picked[e.file] ? picked[e.file].name : null) : null;
-        if (!spending) { close(); if (!asked) auditErr = fileErr(e); return render(); }   // cancelled, or a real error: nothing was sent
-        show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
-      }
+    const names = sample ? [] : typedNames();   // the sample is made up: no name needed
+    if (!sample && !names.length) {   // nothing is read or sent without the name
+      auditErr = NAME_FIRST; render();
+      const f = $('f-name'); if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
+      return;
     }
-    if (!r.series.length) { close(); auditErr = SZPrivacy.emptyMessage(r, picked.length) + ' Or enter your subscriptions by hand.'; return render(); }
-    let excluded = [], opened = false, strip = null;
+    const state = h('p', { class: 'note', role: 'status' });
+    show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'), state);
+    let st;
+    try { st = sample ? SZPrivacy.readSample('sample.csv', sample) : await SZPrivacy.readStatements(picked.map((p) => p.file), names, (m) => { state.textContent = m.replace(/\bOCR\b/, 'Text recognition'); }); }
+    catch (e) { close(); auditErr = (e && e.message) || 'Could not read that file.'; return render(); }
+    finally { if (!sample) { holderName = ''; const f = $('f-name'); if (f) f.value = ''; } }   // used: the name is not kept, not even in the field
+    if (st.text.length > MAX_STATEMENT) { close(); auditErr = 'That statement is too long to send (150,000 characters at most). Use a shorter period or fewer files.'; return render(); }
+    let opened = false, strip = null;
     const send = h('button', { onclick: () => {
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
-      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: r.rowsRead, rows_sent: r.series.filter((s) => !excluded.includes(s.id)).reduce((n, s) => n + s.count, 0), series: r.series.length, unticked: excluded.length, opened_rows: opened, kind: r.kinds || 'csv', sample: !!sample });
-      const csv = SZAnon.toCsv(r, excluded);
-      close(); picked = []; readStatement([csv], 'clean');
+      // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
+      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText });
+      close(); readStatement(st.text, 'clean');   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
-    show(h('h2', {}, SZPrivacy.heading),
-      SZPrivacy.panel(r, { variant: me && me.variant === 'summary' ? 'summary' : 'review', feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); }, onChange: (x) => { excluded = x; send.disabled = excluded.length === r.series.length; }, onExpand: () => { opened = true; } }),
+    show(h('h2', {}, 'Check what leaves your device'),
+      SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
       h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant() }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 
   /** The choice before reading: sent as it is (default), or personal details removed on this device first (beta). */
   const anonNote = () => anon
-    ? 'Your name, IBAN, balance, transfers to people and every payment that does not repeat are removed in your browser. You see what is left and can untick or stop before anything is sent. This is a beta and can miss things.'
+    ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags. You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more and read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in. This is a beta and can miss things.'
     : 'Not ticked: the file you choose is sent as it is to our server over HTTPS, so it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
+  const ACCEPT_RAW = '.csv,.pdf,.txt,text/csv,application/pdf', ACCEPT_ANY = '.csv,.pdf,.txt,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,image/*';
+  const dropLabel = () => (anon ? 'Choose one or more bank statements: CSV, PDF or a photo' : 'Choose one or more bank statements, CSV or PDF');
+  const dropHint = () => (anon ? 'CSV, PDF (also scanned) or a photo' : 'CSV or PDF') + ' · or click to choose · 3 months or more works best';
   function anonChoice() {
     const note = h('p', { class: 'note anon-note', id: 'f-anon-note' }, anonNote());
-    const box = h('input', { type: 'checkbox', id: 'f-anon', checked: anon, onchange: (e) => { anon = e.target.checked; note.textContent = anonNote(); } });
-    return h('div', { class: 'anon-choice' }, h('label', { class: 'check', for: 'f-anon' }, box, h('span', {}, h('b', {}, 'Remove my personal details on my device first'), ' (beta, may miss some)')), note);
+    const nameIn = h('input', { type: 'text', id: 'f-name', autocomplete: 'name', maxlength: '120', spellcheck: 'false', placeholder: 'e.g. Laura Meier', 'aria-describedby': 'f-name-hint', oninput: (e) => { holderName = e.target.value; e.target.removeAttribute('aria-invalid'); if (auditErr === NAME_FIRST) { auditErr = ''; const x = document.querySelector('.empty .err'); if (x) x.textContent = ''; } } });
+    nameIn.value = holderName;
+    const nameField = h('div', { class: 'field anon-name', hidden: !anon },
+      h('label', { for: 'f-name' }, 'Your name, as on the account'), nameIn,
+      h('p', { class: 'note', id: 'f-name-hint' }, 'So it is removed wherever it appears in the statement. It stays on this device: it is not sent or saved. Joint account: both names, separated by a comma. Not needed for the sample statement.'));
+    const box = h('input', { type: 'checkbox', id: 'f-anon', checked: anon, onchange: (e) => {
+      anon = e.target.checked; note.textContent = anonNote(); nameField.hidden = !anon;
+      if (!anon) { holderName = ''; nameIn.value = ''; nameIn.removeAttribute('aria-invalid'); }
+      const input = $('f-file'), zone = $('f-drop');
+      if (input) input.accept = anon ? ACCEPT_ANY : ACCEPT_RAW;
+      if (zone) { zone.setAttribute('aria-label', dropLabel()); if (!picked.length) { const hint = zone.querySelector('small'); if (hint) hint.textContent = dropHint(); } }
+    } });
+    return h('div', { class: 'anon-choice' }, h('label', { class: 'check', for: 'f-anon' }, box, h('span', {}, h('b', {}, 'Remove my personal details on my device first'), ' (beta, may miss some)')), note, nameField);
   }
 
   // html.is-auth marks the login screen (it hides the dashboard title, total, account chip and pill). Set before the content is replaced, in the same task, so the dashboard chrome never flashes in front of the login.
@@ -340,8 +373,8 @@
     }
     if (stage === 'empty') {
       $('total').textContent = 'Find out what you pay for every month.';
-      const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,text/csv,application/pdf', multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
-      const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': 'Choose one or more bank statements, CSV or PDF',
+      const input = h('input', { type: 'file', accept: anon ? ACCEPT_ANY : ACCEPT_RAW, multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
+      const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), id: 'f-drop', tabindex: '0', role: 'button', 'aria-label': dropLabel(),
         onclick: () => askGuess(() => input.click()),
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); askGuess(() => input.click()); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
@@ -349,10 +382,10 @@
         ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const dropped = Array.from(e.dataTransfer.files); askGuess(() => pick(dropped)); } },
         picked.length
           ? [h('b', {}, picked.length === 1 ? '1 statement added' : picked.length + ' statements added'), h('small', {}, 'click or drop to add more · up to ' + MAX_FILES + ' files')]
-          : [h('b', {}, 'Drop your bank statement here'), h('small', {}, 'CSV or PDF · or click to choose · 3 months or more works best')]);
+          : [h('b', {}, 'Drop your bank statement here'), h('small', {}, dropHint())]);
       const fileList = picked.length ? h('ul', { class: 'files' }, picked.map((f) => h('li', {}, h('span', { class: 'fname' }, f.name), h('small', {}, (f.size / 1024).toFixed(1) + ' KB'), h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + f.name, onclick: (e) => { e.preventDefault(); picked = picked.filter((x) => x !== f); auditErr = ''; render(); } }, 'Remove')))) : false;
       panel.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Add your subscriptions'),
-        h('p', {}, 'Subzero finds the subscriptions in your bank statement. The file you choose is sent to our server over HTTPS and is not stored. Only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic. You can remove your personal details on your device first: tick the box below.'),
+        h('p', {}, 'Subzero finds the subscriptions in your bank statement. It goes to our server over HTTPS and is not stored there, and an AI model from Anthropic names the subscriptions. The box below decides what leaves your device: the file as it is, or the statement with your personal details removed on your device first.'),
         zone, input, fileList,
         anonChoice(),
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
@@ -378,16 +411,18 @@
     $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + 'Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
   }
 
-  async function readStatement(csvs, mode, spending) {   // spending: the answer to "which sign means money going out?", on the resend only
+  // input: the CSV texts as they are (default path), or ONE redacted statement as a string (the opt-in path, body { statement }).
+  async function readStatement(input, mode, spending) {   // spending: the answer to "which sign means money going out?", on the resend only (default path)
+    const csvs = typeof input === 'string' ? null : input;
     anonMode = mode;
     auditErr = ''; stage = 'reading'; render();
     if (!spending) declinedOffer = false;   // only the ad of THIS read counts as "carried on without the offer"
     const adDone = spending ? Promise.resolve() : playAd('statement');   // the ad plays while the statement is read (not again on the resend)
-    const res = api('/api/audit', 'POST', { csvs, ...(spending ? { spending } : {}) }, { headers: { 'x-anon-mode': mode }, keepalive: false });
+    const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode }, keepalive: false });
     await adDone;
     const r = await res;
-    if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
-    if (r.status === 422 && r.data.code === 'ambiguous-direction') {
+    if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
+    if (csvs && r.status === 422 && r.data.code === 'ambiguous-direction') {
       stage = 'empty';
       const i = (r.data.file || 1) - 1;
       const s = await askDirection(csvs.length > 1 && picked[i] ? picked[i].name : null, exampleRow(csvs[i]));
@@ -395,7 +430,7 @@
     }
     if (!r.ok) {
       stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.';
-      const bad = r.data.file && picked[r.data.file - 1];   // say which file by its name, not its position
+      const bad = csvs && r.data.file && picked[r.data.file - 1];   // say which file by its name, not its position
       if (bad) auditErr = auditErr.replace(/^File \d+( is|:)/, (m, w) => bad.name + (w === ' is' ? ' is' : ':'));
       return render();
     }
@@ -433,7 +468,7 @@
     const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null, how: s.how || null });
     await playAd('agent');                                   // an account without ad-free sees an ad while the agent gets going
     const r = await started;
-    if (r.status === 401) { SZAuth.signOut(); me = null; stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); return render(); }
+    if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); return render(); }
     if (!r.ok || !r.data.id) return agentStopped(s, 'The agent is not available right now.', r.data.error);
     pollAgent(s, r.data.id);
   }
@@ -532,11 +567,12 @@
         step('The AI model names the subscriptions.', 'An AI model from Anthropic gets only that reduced list. It is not stored by Subzero. We keep subscription names, prices and cycles, and we do not store your statement or its rows.')),
       h('p', {}, h('b', {}, 'If you tick "Remove my personal details on my device first" (beta):')),
       h('ol', { class: 'how' },
-        step('Read on your device.', 'The file is opened in your browser and nothing is sent yet.'),
-        step('Personal data removed on your device.', 'Your name, address, IBAN, account and card numbers, balance, salary, transfers to people, cash withdrawals and every purchase that does not repeat are removed. Names, e-mails, phone and reference numbers are cut out of what remains.'),
-        step('You check what is left.', 'You see the list of regular payments and can untick any of them, or stop.'),
-        step('Only that list is sent.', 'The server cuts it down again and the AI model gets the same reduced list as above.')),
-      h('p', { class: 'note' }, 'The removal on your device is automatic and still in beta: no tool knows what is personal to you, so it can miss things. That is why you see the list before anything is sent.'),
+        step('You type your name.', 'So it can be removed wherever it appears. It stays on this device: it is not sent or saved.'),
+        step('Read on your device.', 'The file is opened in your browser: a CSV or text file as it is, a PDF as text, a scan or a photo with text recognition. Nothing is sent yet.'),
+        step('Your personal details are replaced.', 'Your name and address, and IBANs, account, card, customer and phone numbers, e-mail addresses, tax or AHV numbers and your date of birth are replaced by tags such as [NAME].'),
+        step('You check it.', 'You see what was removed, and you can stop before anything is sent.'),
+        step('The rest of the statement is sent.', 'Over HTTPS to our server, which removes personal details once more and passes the statement to an AI model from Anthropic to name the subscriptions. Dates, descriptions, amounts, balances and the names of shops and of people you paid stay in. Subzero does not store the statement.')),
+      h('p', { class: 'note' }, 'The removal on your device is automatic and still in beta: no tool knows what is personal to you, so it can miss things. That is why you see what was removed before anything is sent.'),
       h('div', { class: 'btns' }, h('button', { onclick: close }, 'Got it')));
     modal.classList.add('wide');
   }

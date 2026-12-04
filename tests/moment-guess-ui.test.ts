@@ -59,6 +59,8 @@ const finish = async (p: Page) => {                                        // re
   await p.locator('.row').first().waitFor();
 };
 const fileOf = (name = 'statement.csv') => ({ name, mimeType: 'text/csv', buffer: SAMPLE });
+/** The holder's name, typed for the on-device removal: needed before an own file is read with the box ticked (not for the sample). */
+const typeName = (p: Page, name = 'Laura Meier') => p.locator('#f-name').fill(name);
 
 describe('moment guess (before the upload)', () => {
   it('opens before the file chooser, sends the guess, then lets the chooser open; the pairing result follows the read; never asked again', async () => {
@@ -75,7 +77,7 @@ describe('moment guess (before the upload)', () => {
     expect(guessEvents(events).map((e) => e.props)).toEqual([{ guess_count: 3, guess_chf: 40.5 }]);
     expect(audits).toHaveLength(0);
     // an own file, read through the on-device review (opt-in)
-    await p.locator('#f-anon').check();
+    await p.locator('#f-anon').check(); await typeName(p);
     await p.locator('#f-file').setInputFiles(fileOf());
     await p.getByText('1 statement added').waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
@@ -125,7 +127,7 @@ describe('moment guess (before the upload)', () => {
   it('"Read my statement" asks the guess when it was not asked yet (a file added earlier)', async () => {
     const o = await openApp();
     // add a file straight into the input (no click on the drop zone), then press Read
-    await o.p.locator('#f-anon').check();
+    await o.p.locator('#f-anon').check(); await typeName(o.p);
     await o.p.locator('#f-file').setInputFiles(fileOf());
     await o.p.getByText('1 statement added').waitFor();
     await o.p.getByRole('button', { name: 'Read my statement' }).click();

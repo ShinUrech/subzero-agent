@@ -70,6 +70,20 @@ describe('product answers in the pilot sheet', () => {
     expect('unwanted_charge' in r).toBe(false);   // the habits card asks another question than the pilot's unwanted_charge
   });
 
+  it('the privacy review of the redactor way: what was removed (counts only), text recognition and whether the typed name was in the text', async () => {
+    const { sheet, rows } = fakeSheet(), { deps } = mk(sheet);
+    await handleSession(post({}), deps);
+    await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'review', rows_read: 84, rows_sent: 84, kind: 'scan', sample: false, opened_rows: true, redacted: 'name 2, iban 1', ocr: true, name_in_text: true });
+    const r = rows.get(sheetId('u1'))!;
+    expect(r).toMatchObject({ t1_privacy: 'continued', t1_choice: 'own', t1_rows_read: 84, t1_rows_sent: 84, t1_kind: 'scan', t1_opened_rows: true, t1_redacted: 'name 2, iban 1', t1_ocr: true, t1_name_in_text: true, t1_series: '', t1_unticked: '' });
+    for (const k of Object.keys(r)) expect(COLUMNS).toContain(k);
+    // the sample statement (no holder data: nothing removed), then stopped: the stop wins and the redactor cells are emptied (a stop carries none of them)
+    await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'review', rows_read: 60, rows_sent: 60, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
+    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_choice: 'sample', t1_redacted: '', t1_ocr: false, t1_name_in_text: false });
+    await send(deps, 'privacy_review', { anon_mode: 'clean', stopped: true, sample: false, variant: 'review' });
+    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'stopped', t1_choice: 'own', t1_redacted: '', t1_ocr: '', t1_name_in_text: '', t1_rows_read: '' });
+  });
+
   it('a cell is emptied when the account no longer has that answer (every product column is sent on every write)', async () => {
     const { sheet, rows } = fakeSheet(), { deps } = mk(sheet);
     await handleSession(post({}), deps);

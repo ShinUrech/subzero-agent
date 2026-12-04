@@ -40,7 +40,9 @@ async function open(path = '/preview', live: string[] = []): Promise<{ p: Page; 
   return { p, errors };
 }
 const TEST = { email: 'test@subzero.demo', pw: 'Subzero-test1' };
-/** Log in with the test account, download the fake bank statement, upload it and read it. Ends on the dashboard. By default the statement is sent as it is (no review screen); `clean` ticks "Remove my personal details on my device first" and goes through the review. */
+/** Ticks "Remove my personal details on my device first" and types the holder's name (the field shows only while the box is ticked). */
+const optIn = async (p: Page, name = 'Laura Meier') => { await p.locator('#f-anon').check(); await p.locator('#f-name').fill(name); };
+/** Log in with the test account, download the fake bank statement, upload it and read it. Ends on the dashboard. By default the statement is sent as it is (no review screen); `clean` ticks "Remove my personal details on my device first", types the holder's name (needed for an own file) and goes through the review. */
 async function toDashboard(p: Page, guess = false, clean = false): Promise<void> {
   await p.getByRole('button', { name: 'Fill it in' }).click();
   await p.getByRole('button', { name: 'Log in' }).click();
@@ -49,7 +51,7 @@ async function toDashboard(p: Page, guess = false, clean = false): Promise<void>
   const file = join(tmpdir(), `fake-${Date.now()}.csv`);
   await dl.saveAs(file);
   await p.locator('#f-file').setInputFiles(file);
-  if (clean) await p.locator('#f-anon').check();
+  if (clean) await optIn(p);
   await p.getByRole('button', { name: 'Read my statement' }).click();
   if (guess) { await p.locator('#g-count').fill('4'); await p.locator('#g-total').fill('60'); await p.getByRole('button', { name: 'Continue' }).click(); }   // the guess comes before the statement is read
   if (clean) { await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); }   // the on-device privacy review
@@ -110,13 +112,12 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
-  it('opt-in upload: the box leads through the on-device removal and its review screen first', async () => {
+  it('opt-in upload: the box leads through the on-device removal and its review screen first, and the demo reads the redacted statement', async () => {
     const { p, errors } = await open();
-    await spyAnon(p);
-    await p.reload();
     await toDashboard(p, false, true);
-    expect(await p.locator('.row').count()).toBeGreaterThan(3);
-    expect((await anonCalls(p)).length).toBeGreaterThan(0);
+    expect(await p.locator('.row').count()).toBe(8);                 // the same 8 subscriptions as the file sent as it is
+    expect(await p.locator('#f-name').count()).toBe(0);
+    expect(await p.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('Laura Meier');   // the typed name is not kept
     expect(errors).toEqual([]);
   });
 
@@ -134,17 +135,22 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(await p.locator('.pv').count()).toBe(0);
   });
 
-  it('opt-in: a file that is not a statement shows an error and a bad upload does not crash', async () => {
-    const { p } = await open();
+  it('opt-in: the name comes first; a file with no statement text is refused on the device, and a bad upload does not crash', async () => {
+    const { p, errors } = await open();
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
     await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.locator('.err').waitFor();                           // refused on the device, before the privacy review and before any ad
-    expect(await p.locator('.err').innerText()).toContain('Could not find the date');
+    expect(await p.locator('.err').innerText()).toBe('Type your name first (it is removed on this device).');
+    await p.locator('#f-name').fill('Laura Meier');
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.err', { hasText: 'notes.csv' }).waitFor();  // refused on the device, before the privacy review and before any ad
+    expect(await p.locator('.err').innerText()).toBe('notes.csv: no text could be read from this file.');
     expect(await p.locator('.pv').count()).toBe(0);
+    expect(await p.locator('.adframe').count()).toBe(0);
+    expect(errors).toEqual([]);
   });
 
   it('insights: totals, a chart that follows the range, a tooltip, a table view and what is due soon', async () => {

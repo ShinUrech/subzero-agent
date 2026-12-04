@@ -1,14 +1,25 @@
 # Statement redactor (on the device)
 
 `public/redactor.js` (rules), `public/redact-io.js` (reading files, OCR), test page `/redact-lab`, command line `npm run redact -- <file>`.
-Wired into the pilot (`/pilot`, task 1, Dec 2026): name first, then the statement; the privacy screen shows the redacted text; the AI
-(when on) gets exactly that text, and `/api/study` runs the redactor over it once more before it goes on. Not in the app (`/preview`) yet.
+Used by:
+- **The product (`/` and the demo `/preview`), Dec 2026**, on the opt-in path only: when the user ticks "Remove my personal details
+  on my device first" (`#f-anon`). Name first (`#f-name`, not needed for the sample statement), then the statement (CSV/TXT, text PDF,
+  scanned PDF or photo; the OCR files load only on this path, and only when a scan or photo needs them). The privacy screen (`SZPrivacy.redactedPanel` with
+  `product: true`, both A/B variants) lists what was removed; the `review` variant also offers "Show exactly what will be sent".
+  On continue the redacted statement goes to `POST /api/audit` as `{ statement }` with `x-anon-mode: clean`; the server
+  (`src/hosted/redacted.ts`) runs the redactor over it once more and the AI model reads it whole. Unticked (the default), the file is
+  sent as it is, as before. `/preview` has no model: its mock in `public/preview.js` reads the redacted text with simple rules.
+- **The stand-alone pilot (`/pilot`, task 1)**, which is no longer used as a separate study (its questions now run inside the
+  product, `docs/STUDY.md`). There the AI (when on) gets the redacted text through `/api/study` (action `detect`), which also
+  redacts it once more.
 
 **The person's name is always asked first** (decided Dec 2026). A name has no shape or check digit, so the rules find the holder only
 from context (a label, the postal address under it); a statement that prints the name with neither would send it. The test page
 therefore takes the name before the file (a file dropped first waits for it; joint accounts: both names, comma-separated, or
-"Joe and Jane Smith"), and warns when the typed name does not occur in the text. The pilot does the same; **the app must too
-when the redactor goes there.**
+"Joe and Jane Smith"), and warns when the typed name does not occur in the text. The pilot and the product do the same: in the
+product a real file is not read without the name ("Type your name first (it is removed on this device)."). The typed name is
+kept in memory only, never sent, tracked or stored, and cleared once a read used it and on logout. The server's second pass runs
+without it, so it catches patterns, labels and the address block, not a holder name printed with neither.
 
 ## What it does
 Replaces the account holder's personal identifiers with tags and **keeps everything else exactly as it was**, so the AI reads the

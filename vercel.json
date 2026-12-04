@@ -6,7 +6,8 @@
   "cleanUrls": true,
   "functions": {
     "api/audit.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "public/redactor.js"
     },
     "api/study.ts": {
       "maxDuration": 60,

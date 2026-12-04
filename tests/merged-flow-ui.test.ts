@@ -37,10 +37,11 @@ const SUBS = [
 ];
 const ADMIN = 'team-code';
 
-interface World { p: Page; store: MemoryStore; deps: Deps; clock: { now: number }; mine: () => { type: string; props: Record<string, unknown> }[] }
+interface Audit { body: Record<string, unknown>; headers: Record<string, string> }
+interface World { p: Page; store: MemoryStore; deps: Deps; clock: { now: number }; audits: Audit[]; mine: () => { type: string; props: Record<string, unknown> }[] }
 /** A fresh server (in memory) and a page whose /api/session, /api/event, /api/subs and /api/results are answered by the real handlers. */
 async function openWorld(env: Deps['env'], startMs: number): Promise<World> {
-  const store = new MemoryStore(() => 0.5), clock = { now: startMs };
+  const store = new MemoryStore(() => 0.5), clock = { now: startMs }, audits: Audit[] = [];
   const deps: Deps = { store, now: () => clock.now, env: { ADMIN_CODE: ADMIN, ...env }, fetch: async () => new Response('{}', { status: 500 }), verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: 'ada@example.org' } : null) };
   const p = await (await browser.newContext()).newPage();
   await p.clock.install({ time: new Date(startMs) });
@@ -56,10 +57,10 @@ async function openWorld(env: Deps['env'], startMs: number): Promise<World> {
   await p.route('**/api/session', via(handleSession));
   await p.route('**/api/event', via(handleEvent));
   await p.route('**/api/subs', via(handleSubs));
-  await p.route('**/api/audit', (r) => r.fulfill(ok({ currency: 'CHF', stats: { seconds: 3 }, subs: SUBS })));
+  await p.route('**/api/audit', (r) => { audits.push({ body: JSON.parse(r.request().postData() ?? '{}'), headers: r.request().headers() }); return r.fulfill(ok({ currency: 'CHF', stats: { seconds: 3 }, subs: SUBS })); });
   await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: `${base}/?checkout=cancel` })));   // the test checkout is left without paying
   await p.goto(base);
-  return { p, store, deps, clock, mine: () => store.events.filter((e) => e.uid === 'u1').map((e) => ({ type: e.type, props: e.props })) };
+  return { p, store, deps, clock, audits, mine: () => store.events.filter((e) => e.uid === 'u1').map((e) => ({ type: e.type, props: e.props })) };
 }
 const signUp = async (p: Page) => {
   await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
@@ -84,6 +85,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('.adframe').waitFor();                                     // straight to the ad: no review screen in between
     expect(await p.locator('.pv').count()).toBe(0);
+    expect(Object.keys(w.audits[0]!.body)).toEqual(['csvs']);                  // the file as it is, marked raw
+    expect(w.audits[0]!.headers['x-anon-mode']).toBe('raw');
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#modal form.rv').waitFor();
     await p.getByRole('group', { name: /^Netflix/ }).getByLabel('Right', { exact: true }).check();
@@ -122,16 +125,20 @@ describe('merged flow: the whole product with every question at its moment', () 
     const variant = w.store.users.get('u1')!.variant;
     expect(['review', 'summary']).toContain(variant);
     expect(await p.locator('.pv').getAttribute('data-variant')).toBe(variant);
-    expect(await p.locator('.pv-list').count()).toBe(variant === 'review' ? 1 : 0);
-    expect(await p.locator('#modal h2').first().textContent()).toBe('Only the cleaned list of recurring payments shown or summarised here is sent');
+    expect(await p.getByText('Show exactly what will be sent').count()).toBe(variant === 'review' ? 1 : 0);   // the one difference between the two screens
+    expect(await p.locator('#modal h2').first().textContent()).toBe('Check what leaves your device');
     await strip(p).locator('[data-q=l_priv_understand]').getByRole('radio', { name: /^5, / }).check();
     await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^4, / }).check();
     await strip(p).locator('[data-q=l_priv_see]').getByRole('radio', { name: /^3, / }).check();
     await strip(p).getByRole('button', { name: 'Send feedback' }).click();
     await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_understand: 5, l_priv_trust: 4, l_priv_see: 3, variant, anon_mode: 'clean' }]);
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await expect.poll(() => of(w, 'privacy_review')[0]).toMatchObject({ variant, sample: true });
+    await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false }]);   // through the real cleanProps
     await p.locator('.adframe').waitFor();
+    expect(w.audits).toHaveLength(1);                                          // the redacted statement, as one string, marked clean
+    expect(Object.keys(w.audits[0]!.body)).toEqual(['statement']);
+    expect(w.audits[0]!.body.statement).toContain('NETFLIX');
+    expect(w.audits[0]!.headers['x-anon-mode']).toBe('clean');
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();   // the offer in the ad is passed by
 
     // (4) results: right after the AI results appear

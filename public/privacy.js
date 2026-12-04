@@ -1,6 +1,7 @@
 // The privacy step around the anonymizer: reads the chosen files on this device and shows what will leave it.
 // window.SZPrivacy.read(files) -> anonymizer result; SZPrivacy.panel(result, opts) -> DOM node with the review.
-// These two only run when the user ticks "Remove my personal details on my device first" (the opt-in, app.js).
+// These two are the older anonymizer path (no longer used by app.js). When the user ticks "Remove my personal details on my device first" (the opt-in), app.js
+// uses the redactor below instead: SZPrivacy.checkAny, readStatements / readSample and redactedPanel (with opts.product and opts.feedback), as /pilot does.
 // window.SZPrivacy.readRaw(files) -> CSV texts, the DEFAULT path: the file is sent as it is. It never touches window.SZAnon (the anonymizer).
 // Error messages never carry a file name (the pilot stores them): `error.file` is the index of the file, the page adds the name on its own screen.
 // Nothing here talks to a server. PDFs are read with pdf.js from /vendor (loaded only when a PDF is chosen).
@@ -271,34 +272,44 @@
     return el;
   }
   const WHAT = { name: ['Name', 'names'], address: ['Address line', 'address lines'], iban: ['IBAN', 'IBANs'], account: ['Account number', 'account numbers'], customer: ['Customer number', 'customer numbers'], card: ['Card number', 'card numbers'], phone: ['Phone number', 'phone numbers'], email: ['E-mail address', 'e-mail addresses'], tax: ['Tax or AHV number', 'tax or AHV numbers'], dob: ['Date of birth', 'dates of birth'] };
+  // The product's wording (opts.product, app.js): what happens next there (the server, the AI model) and nothing it does not do.
+  const PRODUCT_COPY = {
+    none: 'Nothing of yours was found to remove.',
+    warn: 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), stop here and read it again with your name typed that way.',
+    share: (rows) => ['Everything else in the statement, as read on this device: ', h('b', {}, String(rows)), ' rows with dates, descriptions, amounts and any balances.'],
+    hint: 'Names of shops, and of people you paid or who paid you, stay in. Our server removes personal details once more, then an AI model from Anthropic names your subscriptions. Subzero does not store the statement.',
+  };
   /**
    * The review of a redacted statement. opts.variant: 'review' (summary + "show exactly what will be sent") or 'summary' (summary only).
    * opts.sample: the sample statement. opts.typed: the names typed in. opts.onExpand(): the exact text was opened.
+   * Optional, for the product (app.js); /pilot passes none of them and gets the screen as before:
+   * opts.product: the product's look and wording (the SVG lock, data-variant on .pv, PRODUCT_COPY).
+   * opts.feedback(host): HOOK for the privacy feedback moment, as in panel(): an empty element at the end of the screen, in both variants.
    */
   function redactedPanel(st, opts = {}) {
-    const variant = opts.variant || 'review';
+    const variant = opts.variant || 'review', product = !!opts.product;
     const removed = Object.keys(WHAT).filter((k) => st.counts[k]).map((k) => {
       const vals = st.found.filter((f) => f.type === k).map((f) => f.value);
       return h('li', {}, h('b', {}, WHAT[k][0] + (st.counts[k] > 1 ? ' (' + st.counts[k] + ' places)' : '')), vals.length ? h('small', { class: 'pv-vals' }, vals.slice(0, 4).join(' · ') + (vals.length > 4 ? ' …' : '')) : false);
     });
     const head = h('div', { class: 'pv-head' },
-      h('div', { class: 'pv-lock', 'aria-hidden': 'true' }, '🔒'),
+      product ? lockIcon() : h('div', { class: 'pv-lock', 'aria-hidden': 'true' }, '🔒'),
       h('div', {}, h('b', {}, 'Read on this device, nothing sent yet'),
         h('small', {}, st.rowsRead + ' rows' + (st.files > 1 ? ' · ' + st.files + ' files' : '') + ' · ' + st.kinds.toUpperCase() + (st.ocr ? ' · read with text recognition' : ''))));
     const warn = !opts.sample && opts.typed && opts.typed.length && !st.nameInText
-      ? h('p', { class: 'hintbox' }, 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), go back and type it that way, or check the text below before you continue.')
+      ? h('p', { class: 'hintbox' }, product ? PRODUCT_COPY.warn : 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), go back and type it that way, or check the text below before you continue.')
       : false;
     const pre = h('pre', { class: 'pv-rows pv-text' });
     const exact = variant === 'review' ? h('details', { class: 'pv-exact', ontoggle: (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
-    return h('div', { class: 'pv' }, head, warn,
+    return h('div', { class: 'pv', 'data-variant': product ? variant : false }, head, warn,
       h('div', { class: 'pv-cols' },
         h('div', { class: 'pv-box pv-gone' }, h('b', {}, 'Removed on this device'),
-          removed.length ? h('ul', {}, removed) : h('p', { class: 'pv-hint' }, opts.sample ? 'The sample has no personal details (it is made up).' : 'No personal details were found besides what is listed.'),
+          removed.length ? h('ul', {}, removed) : h('p', { class: 'pv-hint' }, opts.sample ? 'The sample has no personal details (it is made up).' : product ? PRODUCT_COPY.none : 'No personal details were found besides what is listed.'),
           removed.length ? h('p', { class: 'pv-hint' }, 'Each one is replaced by a tag such as [NAME] or [IBAN].') : false),
         h('div', { class: 'pv-box pv-keep' }, h('b', {}, 'Shared with Subzero'),
-          h('p', { class: 'pv-share' }, 'The rest of the statement as it is: ', h('b', {}, String(st.rowsRead)), ' rows with dates, descriptions, amounts and balances.'),
-          h('p', { class: 'pv-hint' }, 'Names of shops, and of people you paid or who paid you, stay in. Your statement file itself is not uploaded or kept.'))),
-      exact);
+          product ? h('p', { class: 'pv-share' }, PRODUCT_COPY.share(st.rowsRead)) : h('p', { class: 'pv-share' }, 'The rest of the statement as it is: ', h('b', {}, String(st.rowsRead)), ' rows with dates, descriptions, amounts and balances.'),
+          h('p', { class: 'pv-hint' }, product ? PRODUCT_COPY.hint : 'Names of shops, and of people you paid or who paid you, stay in. Your statement file itself is not uploaded or kept.'))),
+      exact, opts.feedback ? feedback(opts.feedback) : false);
   }
 
   window.SZPrivacy = { check, read, readRaw, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted };

@@ -128,7 +128,7 @@ describe('moments kit', () => {
       await p.evaluate(() => (window as never as { SZMoments: { register(i: string, d: unknown): void } }).SZMoments.register('privacy', { event: 'm_privacy', title: 'Right now', questions: ['l_priv_understand', 'l_priv_trust', 'l_priv_see'], extra: (c: { variant: string }) => ({ variant: c.variant }) }));
       await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
       await p.locator('.pv #pv-feedback .mm-strip').waitFor();
-      expect(await p.locator('.pv-list').count()).toBe(variant === 'review' ? 1 : 0);
+      expect(await p.locator('.pv-exact').count()).toBe(variant === 'review' ? 1 : 0);   // "Show exactly what will be sent": the review screen only
       await p.locator('#pv-feedback').getByRole('radio', { name: /^5, / }).first().check();
       await p.locator('#pv-feedback').getByRole('button', { name: 'Send' }).click();
       await expect.poll(() => events.find((e) => e.type === 'm_privacy')?.props).toEqual({ l_priv_understand: 5, variant });

@@ -57,12 +57,13 @@ const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);
  *  - strings are clipped to 80 characters, except 280 for the free-text keys (comment, open_one_thing, open_worry, missed)
- *    and 200 for the keys that hold a list of chosen options joined by ", " (banks, tracking, ad_format, premium_features, cancel_worry);
+ *    and 200 for the keys that hold a list joined by ", " (banks, tracking, ad_format, premium_features, cancel_worry; redacted, the privacy review's
+ *    counts per kind such as "name 2, iban 1", up to ten kinds);
  *  - numbers: keys ending _count only as whole numbers 0..200 (checked first, so price_wrong_count is a count), keys ending _chf or starting price_ only from 0 to 1000,
  *    keys starting l_ (agree scale) only as whole numbers 1..5, nps only as a whole number 0..10; anything else is dropped, not clamped.
  */
 const TEXT_KEYS = new Set(['comment', 'open_one_thing', 'open_worry', 'missed']);
-const LIST_KEYS = new Set(['banks', 'tracking', 'ad_format', 'premium_features', 'cancel_worry']);
+const LIST_KEYS = new Set(['banks', 'tracking', 'ad_format', 'premium_features', 'cancel_worry', 'redacted']);
 /** Free text is stored with the account and shown on /results: anything that looks like an e-mail address, an IBAN or a long number (phone, account) is replaced. A safety net, not a guarantee. */
 const scrub = (t: string) => t
   .replace(/[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g, '[removed]')

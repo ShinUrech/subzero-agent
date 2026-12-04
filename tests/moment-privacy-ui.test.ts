@@ -6,7 +6,8 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { momentsSession } from './helpers/moments.js';
 
-// Moment "privacy": the feedback strip on the privacy review screen (public/moments/privacy.js, hook in public/privacy.js and app.js reviewPrivacy).
+// Moment "privacy": the feedback strip on the privacy review screen (public/moments/privacy.js, hook opts.feedback of SZPrivacy.redactedPanel, app.js readRedacted).
+// With the box ticked the statement is read by the redactor on this device; only the redacted statement is sent (body { statement }, x-anon-mode: clean).
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 beforeAll(async () => {
@@ -25,8 +26,9 @@ const ok = (body: unknown, status = 200) => ({ status, contentType: 'application
 interface Ev { type: string; props: Record<string, unknown> }
 interface Opts { session?: Record<string, unknown>; eventStatus?: number; width?: number; storage?: string }
 /** The app, logged in, with only the privacy moment live (everything else is done) and every network call answered by us. */
-async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
-  const events: Ev[] = [];
+interface Audit { body: Record<string, unknown>; headers: Record<string, string> }
+async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[]; audits: Audit[] }> {
+  const events: Ev[] = [], audits: Audit[] = [];
   const ctx = await browser.newContext({ viewport: { width: o.width ?? 1100, height: 800 } });
   const p = await ctx.newPage();
   await p.clock.install();
@@ -37,14 +39,25 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
   await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession(['privacy'], o.session ?? {}) })));
   await p.route('**/api/event', (r) => { events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true }, o.eventStatus ?? 200)); });
   await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
-  await p.route('**/api/audit', (r) => r.fulfill(ok({ currency: 'CHF', stats: { seconds: 1 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }] })));
+  await p.route('**/api/audit', (r) => { audits.push({ body: JSON.parse(r.request().postData() ?? '{}'), headers: r.request().headers() }); return r.fulfill(ok({ currency: 'CHF', stats: { seconds: 1 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }] })); });
   await p.goto(base);
   await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1'));
   await p.reload();
   await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-  return { p, events };
+  return { p, events, audits };
 }
 const review = async (p: Page) => { await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click(); await p.locator('.pv').waitFor(); };
+/** The holder's name, typed for the on-device removal: needed for an own file, not for the sample. */
+const typeName = (p: Page, name = 'Laura Meier') => p.locator('#f-name').fill(name);
+/** An own statement with the holder's name and IBAN in it. */
+const OWN = ['Konto: CH93 0076 2011 6238 5295 7', 'Inhaber: Laura Meier', 'Date,Description,Amount', '2026-08-14,NETFLIX.COM,-18.90', '2026-09-14,NETFLIX.COM,-18.90', '2026-10-14,NETFLIX.COM,-18.90',
+  '2026-08-20,TWINT an Laura Meier,-20.00', '2026-09-03,COOP BERN,-37.09', '2026-08-25,SPOTIFY,-12.95', '2026-09-25,SPOTIFY,-12.95', '2026-10-25,SPOTIFY,-12.95'].join('\n') + '\n';
+const reviewOwn = async (p: Page) => {
+  await p.locator('#f-anon').check(); await typeName(p);
+  await p.locator('#f-file').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(OWN) });
+  await p.getByRole('button', { name: 'Read my statement' }).click();
+  await p.locator('.pv').waitFor();
+};
 const strip = (p: Page) => p.locator('.pv #pv-feedback');
 const mp = (events: Ev[]) => events.filter((e) => e.type === 'm_privacy').map((e) => e.props);
 
@@ -55,12 +68,11 @@ describe('moment privacy: the strip on the review screen', () => {
       await review(p);
       await strip(p).locator('.mm-strip').waitFor();
       expect(await p.locator('.pv').getAttribute('data-variant')).toBe(variant);                  // the screen shown is the account's screen
-      expect(await p.locator('.pv-list').count()).toBe(variant === 'review' ? 1 : 0);
       expect(await p.locator('.pv-exact').count()).toBe(variant === 'review' ? 1 : 0);
       expect(await p.locator('#modal .pv + .btns, #modal .btns').last().getByRole('button', { name: 'Find my subscriptions' }).isEnabled()).toBe(true);   // not blocked
       expect(await strip(p).getByRole('radio').count()).toBe(15);                                // three questions of five
       expect(await strip(p).locator('fieldset').evaluateAll((f) => f.map((x) => x.getAttribute('data-q')))).toEqual(['l_priv_understand', 'l_priv_trust', 'l_priv_see']);
-      expect(await p.locator('#modal h2').first().textContent()).toBe('Only the cleaned list of recurring payments shown or summarised here is sent');   // still the same screen: no extra step
+      expect(await p.locator('#modal h2').first().textContent()).toBe('Check what leaves your device');   // still the same screen: no extra step
       await strip(p).locator('[data-q=l_priv_understand]').getByRole('radio', { name: /^5, / }).check();
       await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^2, / }).check();
       await strip(p).getByRole('button', { name: 'Send feedback' }).click();
@@ -208,6 +220,113 @@ describe('moment privacy: only on the opt-in path', () => {
     await p.getByRole('button', { name: 'Upload statements' }).click();
     await review(p);                                                            // now with the box ticked: the strip is there
     await strip(p).locator('.mm-strip').waitFor();
+    await p.context().close();
+  });
+});
+
+describe('the redacted review screen (opt-in): same in both variants apart from the exact text, and what is recorded and sent', () => {
+  /** The screen as markup, without the one designed difference ("Show exactly what will be sent") and the variant name itself. */
+  const chrome = (p: Page) => p.evaluate(() => {
+    const m = document.getElementById('modal')!.cloneNode(true) as HTMLElement;
+    m.querySelectorAll('.pv-exact').forEach((e) => e.remove());
+    m.querySelector('.pv')!.removeAttribute('data-variant');
+    return m.innerHTML;
+  });
+  const pr = (events: Ev[]) => events.filter((e) => e.type === 'privacy_review').map((e) => e.props);
+
+  it('review and summary show the same heading, summary, strip and buttons; only review has "Show exactly what will be sent"', async () => {
+    for (const own of [false, true]) {
+      const seen: Record<string, string> = {};
+      for (const variant of ['review', 'summary'] as const) {
+        const { p } = await openApp({ session: { variant } });
+        await (own ? reviewOwn(p) : review(p));
+        await strip(p).locator('.mm-strip').waitFor();
+        expect(await p.locator('.pv').getAttribute('data-variant')).toBe(variant);
+        expect(await p.locator('#modal h2').first().textContent()).toBe('Check what leaves your device');
+        expect(await p.getByText('Show exactly what will be sent').count()).toBe(variant === 'review' ? 1 : 0);
+        expect(await p.locator('.pv .pv-gone').innerText()).toMatch(own ? /Name \(2 places\)[\s\S]*Account number/ : /no personal details/);
+        expect(await p.locator('#modal button').evaluateAll((b) => b.map((x) => x.textContent))).toEqual(expect.arrayContaining(['Find my subscriptions', 'Stop, send nothing']));
+        seen[variant] = await chrome(p);
+        await p.context().close();
+      }
+      expect(seen.summary, own ? 'own file' : 'sample').toBe(seen.review);
+    }
+  });
+
+  it('the review variant shows the redacted text with tags on request; the typed name is never shown in it', async () => {
+    const { p } = await openApp({ session: { variant: 'review' } });
+    await reviewOwn(p);
+    await p.getByText('Show exactly what will be sent').click();
+    const text = await p.locator('.pv-exact pre').innerText();
+    expect(text).toContain('NETFLIX.COM');
+    expect(text).toContain('[NAME]'); expect(text).toContain('[ACCOUNT NO]');
+    expect(text).not.toMatch(/Laura|Meier|6238/);
+    await p.context().close();
+  });
+
+  it('continue: privacy_review carries the contract props (counts only), the strip answer is sent, and only the redacted statement leaves the page', async () => {
+    for (const variant of ['review', 'summary'] as const) {
+      const { p, events, audits } = await openApp({ session: { variant } });
+      await reviewOwn(p);
+      expect(await p.locator('#f-name').inputValue()).toBe('');                                  // the name was used and is gone, even from the field
+      if (variant === 'review') await p.getByText('Show exactly what will be sent').click();
+      await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^4, / }).check();
+      await strip(p).getByRole('button', { name: 'Send feedback' }).click();
+      await expect.poll(() => mp(events)).toEqual([{ l_priv_trust: 4, variant, anon_mode: 'clean' }]);
+      await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+      await p.locator('.adframe').waitFor();
+      const props = pr(events);
+      expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true }]);
+      expect(Object.keys(props[0]!).length).toBeLessThanOrEqual(12);
+      expect(audits).toHaveLength(1);
+      const a = audits[0]!;
+      expect(Object.keys(a.body)).toEqual(['statement']);                                          // contract 1: one string, no csv/csvs/spending
+      expect(a.headers['x-anon-mode']).toBe('clean');
+      expect(a.headers['content-type']).toContain('application/json');
+      expect(a.headers.authorization).toBe('Bearer tok-u1');
+      const statement = a.body.statement as string;
+      expect(statement).toContain('NETFLIX.COM'); expect(statement).toContain('TWINT an [NAME]'); expect(statement).toContain('[ACCOUNT NO]');
+      const leaks = /Laura|Meier|6238/;
+      expect(statement).not.toMatch(leaks);
+      expect(JSON.stringify(events)).not.toMatch(leaks);
+      expect(JSON.stringify(a.headers)).not.toMatch(leaks);
+      expect(await p.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toMatch(leaks);
+      await p.context().close();
+    }
+  });
+
+  it('the sample needs no name: continue records sample true; stop records only { anon_mode, stopped, sample, variant } and sends nothing', async () => {
+    for (const variant of ['review', 'summary'] as const) {
+      const { p, events, audits } = await openApp({ session: { variant } });
+      await review(p);
+      await p.getByRole('button', { name: 'Stop, send nothing' }).click();
+      await p.locator('#veil').waitFor({ state: 'hidden' });
+      expect(pr(events)).toEqual([{ anon_mode: 'clean', stopped: true, sample: true, variant }]);
+      expect(audits).toHaveLength(0);
+      await review(p);
+      await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+      await p.locator('.adframe').waitFor();
+      expect(pr(events)[1]).toEqual({ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
+      expect(Object.keys(audits[0]!.body)).toEqual(['statement']);
+      expect(audits[0]!.headers['x-anon-mode']).toBe('clean');
+      await p.context().close();
+    }
+  });
+
+  it('an own file without a name is not read or sent; the name field shows only while the box is ticked', async () => {
+    const { p, events, audits } = await openApp();
+    expect(await p.locator('#f-name').isVisible()).toBe(false);
+    await p.locator('#f-anon').check();
+    expect(await p.locator('#f-name').isVisible()).toBe(true);
+    expect(await p.locator('label[for=f-name]').count()).toBe(1);
+    await p.locator('#f-file').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(OWN) });
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.getByText('Type your name first (it is removed on this device).').waitFor();
+    expect(await p.locator('.pv').count()).toBe(0);
+    expect(audits).toHaveLength(0);
+    expect(pr(events)).toEqual([]);
+    await p.locator('#f-anon').uncheck();
+    expect(await p.locator('#f-name').isVisible()).toBe(false);
     await p.context().close();
   });
 });

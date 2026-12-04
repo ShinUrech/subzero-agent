@@ -1,6 +1,8 @@
 /**
  * POST /api/audit for the hosted site (Vercel). Same idea as the local statement reader (src/audit.ts), without Claude Code or any file:
  * strip the statement, ask a model, return the subscriptions. Cancels nothing.
+ * Two kinds of body: statements as they are (`csv` / `csvs`, cut down here to the payments that repeat), or ONE statement already redacted on the
+ * user's device (`statement`, public/redactor.js; the product's opt-in path), which is redacted once more here and goes to the model whole.
  * Backends (first configured wins): the Claude API (ANTHROPIC_API_KEY) or any OpenAI-compatible endpoint such as EPFL RCP AIaaS
  * (AI_BASE_URL + AI_MODEL + AI_API_KEY). The request body is never logged.
  */
@@ -8,6 +10,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { DirectionAmbiguousError, MAX_STATEMENTS, minimizeStatements, parseAudit, type FoundSub } from '../audit.js';
 import { usageCost } from '../pricing.js';
 import { lookupCancelPage } from './cancel-pages.js';
+import { checkRedacted, MAX_STATEMENT, MIN_STATEMENT, STATEMENT_NOTE } from './redacted.js';
 
 export interface HostedEnv {
   ANTHROPIC_API_KEY?: string | undefined; AUDIT_MODEL?: string | undefined;
@@ -66,6 +69,9 @@ export function defaultCall(env: HostedEnv): ModelCall | null {
   return null;
 }
 
+/** Links come from our own data, never from the model. */
+const withLinks = (subs: FoundSub[]) => subs.map((s) => { const page = lookupCancelPage(s.name); return { ...s, cancelUrl: page?.url ?? null, how: page?.how ?? null, hint: page?.hint ?? null, service: null }; });
+
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 export async function handleAudit(request: Request, env: HostedEnv, call: ModelCall | null = defaultCall(env)): Promise<Response> {
@@ -76,7 +82,8 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
   // Optional `spending` ('negative' | 'positive'): the user's answer when a file did not say which sign is money out.
   let csvs: string[] = [], spending: 'negative' | 'positive' | undefined;
   try {
-    const b = await request.json() as { csv?: unknown; csvs?: unknown; spending?: unknown };
+    const b = await request.json() as { csv?: unknown; csvs?: unknown; spending?: unknown; statement?: unknown };
+    if (b.statement !== undefined) return b.csv !== undefined || b.csvs !== undefined || b.spending !== undefined ? json({ error: 'Bad request.' }, 400) : readRedacted(b.statement, call);
     if (b.spending != null) { if (b.spending !== 'negative' && b.spending !== 'positive') return json({ error: 'Bad request.' }, 400); spending = b.spending; }
     if (Array.isArray(b.csvs)) { if (!b.csvs.every((c) => typeof c === 'string' && c.trim())) return json({ error: 'Bad request.' }, 400); csvs = b.csvs as string[]; }
     else if (typeof b.csv === 'string' && b.csv) csvs = [b.csv];
@@ -103,12 +110,27 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
       ? `Here are ${csvs.length} bank statements of the same person, merged into one CSV (they can be other months, accounts or banks, so date and amount formats may differ between rows). List each subscription once.\n\n${minimal}`
       : `Here is the bank statement (CSV):\n\n${minimal}`);
     const parsed = parseAudit(JSON.stringify({ result: text, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
-    // Links come from our own data, never from the model.
-    const subs = parsed.subs.map((s: FoundSub) => {
-      const page = lookupCancelPage(s.name);
-      return { ...s, cancelUrl: page?.url ?? null, how: page?.how ?? null, hint: page?.hint ?? null, service: null };
-    });
-    return json({ currency: parsed.currency, subs, stats: { seconds: parsed.stats.seconds, files: csvs.length } });
+    return json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files: csvs.length } });
+  } catch {
+    return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
+  }
+}
+
+/** Statements of several files joined on the device are marked "=== statement 1 of 3 ===" (public/privacy.js readStatements). */
+const filesIn = (text: string) => Math.min(MAX_STATEMENTS, Math.max(1, Number(/^=== statement \d+ of (\d+) ===$/m.exec(text)?.[1] ?? 1)));
+
+/** The opt-in path: one statement redacted on the device. Redacted again here (without the typed name, which never leaves the device), then sent whole to the model, like the pilot's detect. */
+async function readRedacted(statement: unknown, call: ModelCall): Promise<Response> {
+  if (typeof statement !== 'string') return json({ error: 'Bad request.' }, 400);
+  if (statement.length > MAX_STATEMENT) return json({ error: 'That statement is too long (150,000 characters at most). Use a shorter period or fewer files.' }, 413);
+  if (statement.trim().length < MIN_STATEMENT) return json({ error: 'There is too little text in that statement to read.' }, 400);
+  const text = await checkRedacted(statement);
+  if (text == null) return json({ error: 'Bad request.' }, 400);
+  const files = filesIn(text), t0 = Date.now();
+  try {
+    const { text: reply, costUsd } = await call(SYSTEM, `${STATEMENT_NOTE}\n\n${text}`);
+    const parsed = parseAudit(JSON.stringify({ result: reply, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
+    return json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files } });
   } catch {
     return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
   }

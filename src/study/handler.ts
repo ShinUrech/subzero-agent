@@ -13,7 +13,10 @@ import { dirname } from 'node:path';
 import { parseAudit, scrubDescription } from '../audit.js';
 import { defaultCall, SYSTEM, type HostedEnv, type ModelCall } from '../hosted/audit-handler.js';
 import { lookupCancelPage } from '../hosted/cancel-pages.js';
+import { checkRedacted, STATEMENT_NOTE } from '../hosted/redacted.js';
 import { cleanRecord, COLUMN_NOTES, COLUMNS } from './fields.js';
+
+export { checkRedacted };   // lives in src/hosted/redacted.ts, shared with the product's /api/audit
 
 export interface StudyStore { kind: 'sheet' | 'file'; upsert(id: string, record: Record<string, unknown>): Promise<void> }
 export interface StudyDeps { store: StudyStore | null; call: ModelCall | null; now?: () => Date; limits?: { savesPerIpHour: number; detectsPerIpHour: number; detectsPerDay: number } }
@@ -78,23 +81,6 @@ export function checkAnonymized(csv: unknown): string | null {
   }
   return out.join('\n');
 }
-
-type Redactor = { redact(i: { text: string }): { text: string } };
-let redactor: Redactor | null = null;
-/**
- * A statement redacted on the device: the redactor runs over it once more here (patterns with check digits, labels, the address
- * block), in case the browser missed something or was bypassed. Too short, too long or not text: refused.
- */
-export async function checkRedacted(statement: unknown): Promise<string | null> {
-  if (typeof statement !== 'string' || statement.trim().length < 20 || statement.length > 150_000) return null;
-  if (!redactor) {
-    // @ts-expect-error plain browser script without types: it sets globalThis.SZRedact
-    await import('../../public/redactor.js');
-    redactor = (globalThis as unknown as { SZRedact: Redactor }).SZRedact;
-  }
-  return redactor.redact({ text: statement.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ') }).text;
-}
-const STATEMENT_NOTE = 'Here is the bank statement. On the user\'s device the account holder\'s personal data was replaced by tags such as [NAME], [ADDRESS], [IBAN], [ACCOUNT NO], [CARD NO]; ignore the tags. Rows and columns are otherwise as the bank wrote them (PDF pages as lines, cells separated by " | ").';
 
 export async function handleStudy(request: Request, deps: StudyDeps): Promise<Response> {
   const now = (deps.now ?? (() => new Date()))();

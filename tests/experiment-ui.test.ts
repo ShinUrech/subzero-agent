@@ -24,7 +24,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
-interface Mock { audits: { csvs?: string[] }[]; auditHeaders: Record<string, string>[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number } & Record<string, unknown>; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
+interface Mock { audits: { csvs?: string[]; statement?: string }[]; auditHeaders: Record<string, string>[]; auditReply?: { status: number; body: unknown }; events: { type: string; props: Record<string, unknown> }[]; puts: { subs: { name: string; cancelled: boolean }[] }[]; session: { adFree: boolean; arm: string; priceChf: number } & Record<string, unknown>; signups: Record<string, unknown>[]; sessionBodies: Record<string, unknown>[]; auditStatus: number }
 
 /** A page with every network call answered by us: config, Firebase login, our API, YouTube. */
 /** `live`: moments to leave unanswered (all the others are pre-marked as done, tests/helpers/moments.ts). `guess: true` is short for live: ['guess']. */
@@ -57,7 +57,9 @@ const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = 
   await p.getByRole('button', { name: 'Create account' }).click();
 };
 const types = (m: Mock) => m.events.map((e) => e.type);
-/** The sample statement is sent as it is (the default). With `clean` the box "Remove my personal details on my device first" is ticked: the on-device removal and its review screen come first. */
+/** Opt in for an own file: tick "Remove my personal details on my device first" and type the holder's name (needed for an own file, removed on the device, never sent). */
+const optIn = async (p: Page, name = 'Ada Muster') => { await p.locator('#f-anon').check(); await p.locator('#f-name').fill(name); };
+/** The sample statement is sent as it is (the default). With `clean` the box "Remove my personal details on my device first" is ticked: the on-device removal and its review screen come first (the sample needs no name). */
 const sample = async (p: Page, clean = false) => {
   if (clean) await p.locator('#f-anon').check();
   await p.getByRole('link', { name: 'Use a sample statement' }).click();
@@ -300,18 +302,18 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
   const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
-  /** Netflix on the given days: the on-device anonymizer needs a payment that repeats to keep anything. */
+  /** Netflix on the given days. */
   const nf = (...dates: string[]) => 'Date,Description,Amount\n' + dates.map((d) => d + ',NETFLIX.COM,-18.90').join('\n') + '\n';
-  const read = async (p: Page) => { await p.locator('#f-anon').check(); await p.getByRole('button', { name: 'Read my statement' }).click(); await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); };
+  const read = async (p: Page) => { await optIn(p); await p.getByRole('button', { name: 'Read my statement' }).click(); await p.locator('.pv').waitFor(); await p.getByRole('button', { name: 'Find my subscriptions' }).click(); };
 
-  it('opt-in: several statements: add, remove, refuse a non-statement and a duplicate; read on the device, only the anonymized list is sent', async () => {
+  it('opt-in: several statements: add, remove, refuse a non-statement and a duplicate; read on the device, only the redacted statement is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await p.locator('#f-anon').check();
-    await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('february.csv', nf('2026-02-14')), { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('png') }]);
+    await optIn(p);
+    await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('february.csv', nf('2026-02-14')), { name: 'notes.docx', mimeType: 'application/msword', buffer: Buffer.from('doc') }]);
     await p.locator('.files li').nth(1).waitFor();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv']);
-    expect(await p.locator('.err').innerText()).toContain('photo.png: That is not a CSV or PDF file');
+    expect(await p.locator('.err').innerText()).toContain('notes.docx is not a statement file (CSV, PDF or a photo)');   // a photo would be accepted on this path
     expect(await p.locator('.drop b').innerText()).toBe('2 statements added');
     const march = 'Datum;Buchungstext;Betrag;Saldo\n14.02.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1200.00\n14.03.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1181.10\n20.03.2026;LOHN ACME AG;5400.00;6581.10\n';
     await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('march.csv', march)]);
@@ -322,47 +324,55 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.pv').waitFor();
     expect(m.audits).toHaveLength(0);                                    // nothing is sent while the review is open
-    expect(await p.locator('.pv').innerText()).toContain('NETFLIX.COM');
+    expect(await p.locator('.pv').innerText()).toContain('Card number');  // what was removed is listed
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    expect(m.audits[0]!.csvs).toHaveLength(1);                           // both files, merged into one anonymized list
-    const sent = m.audits[0]!.csvs![0]!;
-    expect(sent.split('\n')[0]).toBe('Date,Description,Amount,Currency');
-    expect(sent).toContain('2026-01-14'); expect(sent).toContain('2026-03-14');
-    expect(sent).not.toMatch(/4521|1234|LOHN|ACME|1181|Saldo/);
+    expect(Object.keys(m.audits[0]!)).toEqual(['statement']);           // both files, joined into one redacted statement
+    const sent = m.audits[0]!.statement!;
+    expect(sent).toMatch(/^=== statement 1 of 2 ===\n/); expect(sent).toContain('=== statement 2 of 2 ===');
+    expect(sent).toContain('2026-01-14'); expect(sent).toContain('14.03.2026');
+    expect(sent).toContain('NETFLIX.COM Karte [CARD NO]');
+    expect(sent).not.toMatch(/4521|XXXX 1234/);
+    expect(sent).toContain('LOHN ACME AG');                              // only the holder's details are removed: the rest of the statement stays
+    expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
     expect(types(m)).toContain('privacy_review');
     await p.context().close();
   });
 
-  it('opt-in: the user can stop (nothing is sent) or untick a payment (it is not sent)', async () => {
+  it('opt-in: the user can stop (nothing is sent); the name is asked again for the next read', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.locator('#f-anon').check();
-    await p.locator('#f-file').setInputFiles([csv('a.csv', 'Date,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
+    await optIn(p);
+    await p.locator('#f-file').setInputFiles([csv('a.csv', 'Kontoinhaber;Ada Muster\nDate,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     expect(m.audits).toHaveLength(0);
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.locator('.pv-list label', { hasText: 'SPOTIFY' }).locator('input').uncheck();
+    expect(await p.locator('.err').innerText()).toBe('Type your name first (it is removed on this device).');
+    expect(m.audits).toHaveLength(0);
+    await p.locator('#f-name').fill('Ada Muster');
+    await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    expect(m.audits[0]!.csvs![0]).toContain('NETFLIX'); expect(m.audits[0]!.csvs![0]).not.toContain('SPOTIFY');
+    const sent = m.audits[0]!.statement!;
+    expect(sent).toContain('NETFLIX'); expect(sent).toContain('SPOTIFY'); expect(sent).toContain('Kontoinhaber;[NAME]');
+    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, false]);
     await p.context().close();
   });
 
   it('opt-in: at most 5 files, and an unreadable file is named by its file name before anything is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await p.locator('#f-anon').check();
-    await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, i === 1 ? 'just some text\nnothing to read here\n' : nf(`2026-0${i + 1}-14`))));
+    await optIn(p);
+    await p.locator('#f-file').setInputFiles(Array.from({ length: 6 }, (_, i) => csv(`m${i + 1}.csv`, i === 1 ? ' \n-\n' : nf(`2026-0${i + 1}-14`))));
     await p.locator('.files li').nth(4).waitFor();
     expect(await p.locator('.files li').count()).toBe(5);
     expect(await p.locator('.err').innerText()).toContain('up to 5 files');
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.err', { hasText: 'm2.csv' }).waitFor();   // the earlier "up to 5 files" message is replaced
-    expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: Could not find/);
+    expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: no text could be read/);
     expect(m.audits).toHaveLength(0);
     expect(await p.locator('.files li').count()).toBe(5);   // the files are still there to fix and retry
     await p.context().close();
@@ -418,8 +428,10 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     expect(await box.isChecked()).toBe(false);
     expect(await p.locator('.anon-choice').innerText()).toContain('(beta, may miss some)');
     expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent as it is to our server over HTTPS.*does not store it/s);
+    expect(await p.locator('#f-name').isHidden()).toBe(true);           // the name is asked only on the opt-in path
     await box.check();
-    expect(await p.locator('#f-anon-note').innerText()).toContain('removed in your browser');
+    expect(await p.locator('#f-anon-note').innerText()).toMatch(/read in your browser.*replaced by tags.*stop before anything is sent/s);
+    expect(await p.locator('#f-name').isVisible()).toBe(true);
     expect(await p.locator('#list').innerText()).not.toMatch(/not uploaded|never leaves|stays on your device/i);
     await p.context().close();
   });
@@ -499,40 +511,41 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     await p.context().close();
   });
 
-  it('opt-in: a PDF goes through the anonymizer too (review first), and nothing is sent before "Find my subscriptions"', async () => {
+  it('opt-in: a PDF is read on the device too (review first), and nothing is sent before "Find my subscriptions"', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     const line = (d: string) => [[50, d], [150, 'NETFLIX.COM'], [400, '-18.90']] as [number, string][];
-    const pdf = textPdf([[[50, 'Date'], [150, 'Description'], [400, 'Amount']], line('14.01.2026'), line('14.02.2026'), line('14.03.2026')]);
-    await p.locator('#f-anon').check();
+    const pdf = textPdf([[[50, 'Account holder: Ada Muster']], [[50, 'Date'], [150, 'Description'], [400, 'Amount']], line('14.01.2026'), line('14.02.2026'), line('14.03.2026')]);
+    await optIn(p);
     await p.locator('#f-file').setInputFiles([{ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf }]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.pv').waitFor();
     expect(m.audits).toHaveLength(0);
-    expect(await anonCalls(p)).toContain('anonymise');
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    expect(m.audits[0]!.csvs![0]).toContain('NETFLIX.COM');
+    const sent = m.audits[0]!.statement!;
+    expect(sent).toContain('NETFLIX.COM'); expect(sent).toContain('[NAME]'); expect(sent).not.toMatch(/Ada|Muster/);
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
     await p.context().close();
   });
 
-  it('opt-in: the anonymizer runs on the device, the review screen comes first, and only the cleaned list is sent', async () => {
+  it('opt-in: the redactor runs on the device, the review screen comes first, and only the redacted statement is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
-    await p.locator('#f-anon').check();
+    await optIn(p);
     await chooseAndRead(p, [file('bank.csv', PERSONAL)]);
     await p.locator('.pv').waitFor();
     expect(m.audits).toHaveLength(0);                                    // nothing is sent while the review is open
-    expect((await anonCalls(p)).length).toBeGreaterThan(0);
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    const sent = m.audits[0]!.csvs![0]!;
-    expect(sent.split('\n')[0]).toBe('Date,Description,Amount,Currency');
-    expect(sent).not.toMatch(/Ada|Muster|CH93|LOHN|Keller|1181/);
+    expect(Object.keys(m.audits[0]!)).toEqual(['statement']);
+    const sent = m.audits[0]!.statement!;
+    expect(sent).toContain('Kontoinhaber;[NAME]'); expect(sent).toContain('IBAN;[IBAN]');
+    expect(sent).not.toMatch(/Ada|Muster|CH93/);
+    expect(sent).toContain('14.02.2026;NETFLIX.COM;-18.90;1181.10');    // the rest stays as the bank wrote it
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
-    await expect.poll(() => m.events.find((e) => e.type === 'privacy_review')?.props).toMatchObject({ anon_mode: 'clean', sample: false });
+    await expect.poll(() => m.events.find((e) => e.type === 'privacy_review')?.props).toMatchObject({ anon_mode: 'clean', sample: false, redacted: expect.stringMatching(/name \d+/), name_in_text: true, ocr: false });
     await p.context().close();
   });
 });

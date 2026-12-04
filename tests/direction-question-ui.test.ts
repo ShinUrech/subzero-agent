@@ -9,7 +9,7 @@ import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
 import { momentsSession } from './helpers/moments.js';
 
 /**
- * "Which sign means money going out?": a file that does not say is never guessed. The page talks to the REAL /api/audit handler (a recording model behind it),
+ * "Which sign means money going out?": a file that does not say is never guessed (default path only: the opt-in path sends the redacted statement whole). The page talks to the REAL /api/audit handler (a recording model behind it),
  * so what the dialog resends is checked against what the server then lets through. Also: the amount's column in a raw PDF, the review heading, and error
  * messages without file names.
  */
@@ -174,36 +174,23 @@ describe('the question "which sign means money going out?"', () => {
     await p.context().close();
   });
 
-  it('clean path (opt-in): the reader on this device asks too, before anything is read out or sent; the answer is used for this read only', async () => {
+  it('opt-in path: the redacted statement goes to the model whole, so the question is never asked', async () => {
     const w = await openApp(), { p } = w;
-    await p.locator('#f-anon').check();
-    await choose(p, [csv('bank.csv', AMBIGUOUS)]);
-    await question(p).waitFor();
+    await p.locator('#f-anon').check(); await p.locator('#f-name').fill('Ada Muster');
+    await choose(p, [csv('bank.csv', 'Kontoinhaber;Ada Muster\n' + AMBIGUOUS)]);
+    await p.locator('.pv').waitFor();                             // the review screen, no question before it
+    expect(await question(p).count()).toBe(0);
     expect(w.audits).toEqual([]);
-    expect(await question(p).getByRole('button').allInnerTexts()).toEqual([MINUS, PLUS, 'Cancel']);
-    await question(p).getByRole('button', { name: MINUS }).click();
-    await p.locator('.pv').waitFor();
-    expect(await p.locator('.pv').innerText()).toMatch(/NETFLIX/i);
-    expect(await p.locator('.pv').innerText()).not.toMatch(/Weber|Fakemieter|Meier/);
-    expect(w.audits).toEqual([]);                                 // still nothing sent: the review comes first
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
-    expect(w.statuses).toEqual([200]);                            // the cleaned list is clear to the server (spending is written as negative amounts)
-    expect(w.audits[0]).not.toHaveProperty('spending');
-    expect(w.modelSaw[0]).not.toMatch(/Weber|Fakemieter|Meier/);
-    await p.context().close();
-  });
-
-  it('clean path: Cancel on the question sends and shows nothing', async () => {
-    const w = await openApp(), { p } = w;
-    await p.locator('#f-anon').check();
-    await choose(p, [csv('bank.csv', AMBIGUOUS)]);
-    await question(p).getByRole('button', { name: 'Cancel' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await p.locator('.pv').count()).toBe(0);
-    expect(await p.locator('.err').count()).toBe(0);
-    expect(w.audits).toEqual([]);
+    expect(await question(p).count()).toBe(0);
+    expect(w.statuses).toEqual([200]);
+    expect(w.audits).toHaveLength(1);
+    expect(Object.keys(w.audits[0]!)).toEqual(['statement']);     // no spending, no csvs
+    expect(w.modelSaw[0]).toContain('[NAME]');
+    expect(w.modelSaw[0]).toMatch(/Honorar Kunde Anna Weber/);    // people who paid the holder stay in: only the holder's details are removed
+    expect(w.modelSaw[0]).not.toMatch(/Ada|Muster/);
     await p.context().close();
   });
 });
@@ -257,8 +244,8 @@ describe('review heading and error messages', () => {
       await p.context().close();
     }
     expect(texts[0]).toBe(texts[1]);
-    expect(texts[0]).toBe('Only the cleaned list of recurring payments shown or summarised here is sent');
-    expect(texts[0]).not.toMatch(/all that leaves/i);
+    expect(texts[0]).toBe('Check what leaves your device');
+    expect(texts[0]).not.toMatch(/all that leaves|only the cleaned list/i);
   });
 
   it('read errors carry no file name (the pilot stores them); the index says which file, and the page adds the name on its own screen', async () => {
