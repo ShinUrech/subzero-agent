@@ -23,7 +23,9 @@
   // Steps, in order. Questionnaire sections come from study-questions.json.
   const BASE = ['intro', 'warmup', 't1', 't1q', 't2', 't3'];
   let STEPS = BASE.concat(['done']);
-  const QSKIP = ['occupation', 'subs_count'];   // asked in the warm-up already
+  // occupation, subs_count: asked in the warm-up already. l_priv_trust: the same as trust_device, asked right after task 1
+  // (kept in /survey, where there is no task 1).
+  const QSKIP = ['occupation', 'subs_count', 'l_priv_trust'];
   const at = (step) => STEPS.indexOf(step) + 1;
   // ---- moving between pages. Every page is one entry in the browser history, so the phone's or browser's Back button goes to the
   // previous page instead of leaving the test. "Back" on a page does the same, and never leaves the site.
