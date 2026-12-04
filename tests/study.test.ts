@@ -18,6 +18,9 @@ describe('study records', () => {
     const r = cleanRecord({ source: 'pilot', t1_rows_read: '412', t1_read_ok: true, finished: 'yes', hacker: 'x', l_easy: 4, email: 'not-an-email', banks: ['ubs', 'revolut'] });
     expect(r).toEqual({ source: 'pilot', t1_rows_read: 412, t1_read_ok: true, l_easy: 4, banks: 'ubs, revolut' });
   });
+  it('turns an answer taken back (null or empty) into an empty cell, so the sheet clears it', () => {
+    expect(cleanRecord({ t1_sample_reason: null, t1_error: '', nps: null, unknown_field: null })).toEqual({ t1_sample_reason: '', t1_error: '', nps: '' });
+  });
   it('never lets text become a spreadsheet formula', () => {
     expect(cleanRecord({ open_worry: '=HYPERLINK("http://evil")', t2_missed_names: '+Spotify' })).toEqual({ open_worry: '\'=HYPERLINK("http://evil")', t2_missed_names: "'+Spotify" });
   });
@@ -62,6 +65,19 @@ describe('/api/study', () => {
     expect(d.engine).toBe('ai');
     expect(d.subs[0]).toMatchObject({ name: 'Netflix', cancelUrl: 'https://www.netflix.com/cancelplan' });
     expect(seen).toContain('NETFLIX.COM');
+  });
+  it('AI naming of a redacted statement: the server redacts it once more, and refuses an empty or huge one', async () => {
+    let seen = '';
+    const call = async (_s: string, u: string) => { seen = u; return { text: '{"currency":"CHF","subscriptions":[{"name":"Netflix","amount":18.9,"cycle":"month","lastCharge":"2026-10-06"}]}', costUsd: 0.001 }; };
+    // the browser missed the IBAN and the card (or was bypassed): they must not reach the model
+    const statement = 'Kontoinhaber;[NAME]\nIBAN;CH93 0076 2011 6238 5295 7\nDatum;Text;Belastung\n06.10.2026;NETFLIX.COM Karte 4111 1111 1111 1111;18.90\n06.11.2026;NETFLIX.COM;18.90';
+    const r = await handleStudy(post({ action: 'detect', id: ID, statement }, '5.5.5.7'), { store: null, call });
+    expect(r.status).toBe(200);
+    expect((await r.json() as { subs: { name: string }[] }).subs[0]!.name).toBe('Netflix');
+    expect(seen).toContain('NETFLIX.COM'); expect(seen).toContain('[NAME]'); expect(seen).toContain('18.90');
+    expect(seen).not.toMatch(/CH93|0076 2011|4111 1111/);
+    expect((await handleStudy(post({ action: 'detect', id: ID, statement: 'short' }, '5.5.5.8'), { store: null, call })).status).toBe(400);
+    expect((await handleStudy(post({ action: 'detect', id: ID, statement: 'x'.repeat(150_001) }, '5.5.5.9'), { store: null, call })).status).toBe(400);
   });
   it('cleans descriptions a second time on the server', () => {
     const out = checkAnonymized('Date,Description,Amount,Currency\n2026-10-06,"NETFLIX CH93 0076 2011 6238 5295 7 x@y.ch",-18.90,CHF')!;

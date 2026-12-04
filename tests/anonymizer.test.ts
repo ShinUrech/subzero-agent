@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-type Series = { id: string; label: string; cycle: string; count: number; amount: number; rows: { date: string; amount: number }[] };
+type Series = { id: string; label: string; cycle: string; count: number; amount: number; known?: boolean; rows: { date: string; amount: number }[] };
 type Result = { series: Series[]; rowsKept: number; transactions: number; removed: Record<string, any>; period: { from: string; to: string } | null };
 interface Anon {
   decode(b: Uint8Array): string;
@@ -177,6 +177,25 @@ describe('anonymizer: pieces', () => {
     expect(out).toBe('KAUF VOM NETFLIX.COM');
     expect(t).toMatchObject({ names: 1, ibans: 1, cards: 1, emails: 1, phones: 1 });
   });
+  it('cuts the person named in US direct debits (Bank of America INDN:, Chase IND NAME:) and the payment codes around it', () => {
+    const t: Record<string, number> = {};
+    expect(A.scrub('STATE FARM LIFE DES:L00SF6007 ID:XXXXXXXXXLU0720 INDN:JANE Q DOE 77MOR CO ID:9L00SF6007 PPD', [], t)).toBe('STATE FARM LIFE');
+    expect(A.scrub('DOMINION ENERGY DES:DRAFT ID:2210054339250 INDN:JANE Q DOE CO ID:9570248695 WEB', [], t)).toBe('DOMINION ENERGY');
+    expect(A.scrub('ORIG CO NAME:NETFLIX.COM ORIG ID:1234567890 DESC DATE:240801 CO ENTRY DESCR:SUBSCRIPT SEC:WEB TRACE#:021000021234567 EED:240801 IND ID:ABC123 IND NAME:JOHN SMITH TRN: 2141234567TC', [], t)).toBe('NETFLIX.COM');
+    expect(t.names).toBe(3);
+  });
+  it('one-month statement: keeps a single charge from a known subscription service, nothing else that is single', () => {
+    const csv = ['Date,Description,Amount',
+      '2026-11-03,DISNEY PLUS,-13.90', '2026-11-06,CARD PAYMENT NETFLIX.COM 4521,-15.90', '2026-11-09,SPOTIFY P3A91C2,-12.95', '2026-11-09,APPLE.COM/BILL,-2.90',
+      '2026-11-12,SWISSCOM (SCHWEIZ) AG,-65.00', '2026-11-04,COOP-1234 ZUERICH,-37.20', '2026-11-05,MIGROS ZUERICH HB,-52.85', '2026-11-07,AMAZON DE MARKETPLACE,-49.90',
+      '2026-11-08,APPLE STORE ZURICH,-1299.00', '2026-11-10,SBB CFF FFS RAILWAY TICKET,-27.00', '2026-11-11,TWINT an Claude Martin,-20.00', '2026-11-25,LOHN ACME AG,5400.00'].join('\n');
+    const r = A.anonymise([{ text: csv }]);
+    expect(r.series.map((s) => s.label).sort()).toEqual(['APPLE.COM/BILL', 'CARD PAYMENT NETFLIX.COM', 'DISNEY PLUS', 'SPOTIFY', 'SWISSCOM (SCHWEIZ) AG']);
+    expect(r.series.every((s) => s.cycle === 'once' && s.known)).toBe(true);
+    const subs = A.findSubscriptions(r, pages);
+    expect(subs.map((s) => s.name)).toEqual(expect.arrayContaining(['Netflix', 'Spotify', 'Disney+', 'Apple subscriptions']));
+    expect(subs.every((s) => s.cycle === 'month')).toBe(true);
+  });
   it('does not take groceries for a subscription when the price differs', () => {
     const csv = ['Date,Description,Amount', '2026-06-03,COOP BERN,-95.55', '2026-07-04,COOP BERN,-101.20', '2026-08-03,COOP BERN,-88.10', '2026-06-06,NETFLIX.COM,-15.90', '2026-07-06,NETFLIX.COM,-15.90'].join('\n');
     const labels = A.anonymise([{ text: csv }]).series.map((s) => s.label);
@@ -277,5 +296,23 @@ describe('anonymizer: which sign is money out', () => {
     expect(A.parseAmount('−' + '18,90')).toBe(-18.9);       // minus sign
     expect(A.parseAmount('–' + '18.90')).toBe(-18.9);       // en dash
     expect(A.parseAmount('CHF ‑' + '13.90')).toBe(-13.9);
+  });
+});
+
+// Revolut's consolidated statement (layout of a real fr-CH export, own values): ~300 summary lines first, then one transaction table
+// per currency account, amounts with the currency after them in one signed "Argent entrant/sortant" column.
+describe('anonymizer: several tables after a long summary (Revolut consolidated statement)', () => {
+  const pad = ',,,,,,,,,,,,,,';
+  const summary = Array.from({ length: 120 }, (_, i) => `"Solde moyen T${i}","9,95 CHF","Solde d'ouverture","2,61 CHF"${pad}`).join('\n');
+  const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin'];
+  const chf = months.flatMap((m, i) => [`"3 ${m} 2026",Netflix,Commerçant,"-18,90 CHF","${(500 - i * 20).toFixed(2).replace('.', ',')} CHF","0,00 CHF"${pad}`, `"9 ${m} 2026","Change en DKK",Changes,"-50,00 CHF","400,00 CHF","0,00 CHF"${pad}`]).join('\n');
+  const dkk = months.map((m) => `"12 ${m} 2026",Spotify,Commerçant,"-99,00 DKK","-12,95 CHF","1 603,10 DKK","197,22 CHF"${pad}`).join('\n');
+  const csv = [`"Comptes courants Récapitulatifs"${pad}`, summary, `---------${pad}`, `"Relevé des transactions"${pad}`,
+    `Date,Description,Catégorie,"Argent entrant/sortant",Solde,"Impôt retenu"${pad}`, chf, `---------${pad}`, `"Relevé des transactions"${pad}`,
+    `Date,Description,Catégorie,"Argent entrant/sortant","Argent entrant/sortant",Solde,Solde${pad}`, dkk].join('\n');
+  it('finds the tables below the summary and reads all of them', () => {
+    const r = A.anonymise([{ name: 'revolut.csv', text: csv }]);
+    expect(r.transactions).toBe(18);
+    expect(A.findSubscriptions(r, pages).map((s) => s.name)).toEqual(expect.arrayContaining(['Netflix', 'Spotify']));
   });
 });

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subzero – redaction test page</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/study.css">
+<style>
+  .wrap { max-width: 1180px; }
+  .panel.lab { padding: 22px 26px 26px; }
+  .labbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin: 10px 0 6px; }
+  .labbar .drop { margin: 0; flex: 1 1 320px; max-width: none; padding: 20px 14px; }
+  .labcols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .labcols h3 { margin: 0 0 6px; font: 700 17px "Space Grotesk", Inter, sans-serif; color: var(--ink); }
+  .out { white-space: pre; overflow: auto; max-height: 620px; background: var(--soft); border-radius: 12px; padding: 12px; font: 12.5px/1.5 ui-monospace, monospace; color: var(--ink); }
+  .out mark { background: #ffe1a8; color: #6b3d00; border-radius: 4px; padding: 0 2px; }
+  .found { width: 100%; border-collapse: collapse; font-size: 13px; } .found td, .found th { text-align: left; padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  .found th { color: var(--ink2); font-weight: 600; }
+  .stat { color: var(--ink2); font-size: 14px; margin: 8px 0 0; } .warnbox { background: #fff4e5; color: #7a4a00; border-radius: 12px; padding: 10px 12px; margin-top: 10px; font-size: 14px; }
+  @media (max-width: 860px) { .labcols { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <span class="logo"><span>sub<b>zero</b></span></span>
+    <span class="pill">Redaction test page · runs on this device only</span>
+  </header>
+  <h1>Statement redaction</h1>
+  <p class="total">Type your name, then drop a statement: CSV, text, PDF, a scanned PDF or a photo. It is read and redacted in this browser; nothing is uploaded.</p>
+  <section class="panel lab">
+    <div class="labbar">
+      <div>
+        <label class="qt sm" for="names" style="display:block;margin:0 0 4px">1. Your name, as on the account</label>
+        <input type="text" id="names" class="qin" style="max-width:300px" placeholder="e.g. Laura Meier" autocomplete="off" required aria-describedby="nameshint">
+        <small class="note" id="nameshint" style="display:block;max-width:300px;margin-top:4px">Needed so your name is removed even where the statement gives no clue it is yours. Joint account: both names, separated by a comma.</small>
+        <label class="check" style="margin-top:8px"><input type="checkbox" id="ocr"><span>Treat PDFs as scans (force OCR)</span></label>
+        <div class="btns" style="margin-top:8px"><button type="button" class="ghost" id="selftest">Test OCR with a made-up scanned page</button></div>
+      </div>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a statement"><b>2. Drop a statement here</b><small>CSV, TXT, PDF, PNG or JPG · or click to choose</small></div>
+      <input type="file" id="file" hidden accept=".csv,.tsv,.txt,.xml,.dat,.sta,.940,.pdf,.png,.jpg,.jpeg,.webp,text/*,application/pdf,image/*">
+    </div>
+    <p class="stat" id="status">No file yet.</p>
+    <div id="warn"></div>
+    <div class="labcols" id="cols" hidden>
+      <div>
+        <h3>What the AI would get</h3>
+        <div class="out" id="out"></div>
+        <div class="btns"><button type="button" class="ghost" id="dl">Download the redacted text</button></div>
+        <details style="margin-top:10px"><summary>Show the text before redaction (stays on this device)</summary><div class="out" id="src"></div></details>
+      </div>
+      <div>
+        <h3>What was redacted</h3>
+        <p class="stat" id="counts"></p>
+        <table class="found"><thead><tr><th>Kind</th><th>Value found (by label or address block)</th></tr></thead><tbody id="found"></tbody></table>
+        <p class="note">Patterns (IBAN, card numbers, phone, e-mail, AHV/SSN) are redacted wherever they occur and are counted above, but not listed one by one.</p>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="/redactor.js"></script>
+<script src="/redact-io.js"></script>
+<script src="/redact-lab.js"></script>
+</body>
+</html>

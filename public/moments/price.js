@@ -17,11 +17,13 @@
   const DECISIONS = Object.keys(TITLES);
   const own = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v.toFixed(2) : null);
 
-  // The plan_choice option says "CHF 2.90" in study-questions.json; show the price of this account's group instead (the option id stays premium_290).
+  // The plan_choice option in study-questions.json says "a monthly subscription" (the stand-alone pilot and /survey ask for the price separately); here the
+  // option names this account's group price (an older wording said "CHF 2.90": replaced too). The option id stays premium_290.
   function planFor(q, priceChf) {
     const p = own(priceChf);
     if (!q || !p) return q;
-    return { ...q, options: q.options.map(([v, l]) => [v, v === 'premium_290' ? l.replace(/CHF\s*\d+(?:[.,]\d+)?/, 'CHF ' + p) : l]) };
+    const named = (l) => (/CHF\s*\d+(?:[.,]\d+)?/.test(l) ? l.replace(/CHF\s*\d+(?:[.,]\d+)?/, 'CHF ' + p) : l.replace(/a monthly subscription/i, 'CHF ' + p + ' a month'));
+    return { ...q, options: q.options.map(([v, l]) => [v, v === 'premium_290' ? named(l) : l]) };
   }
 
   const run = async (ctx) => {

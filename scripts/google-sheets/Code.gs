@@ -33,19 +33,22 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sh = ss.getSheetByName('responses') || ss.insertSheet('responses');
+    var sh = responsesSheet(ss);
     // Header: the server's column order; new columns are added at the end, never reordered (old rows stay aligned).
+    // Cells keep their positions (an emptied header cell stays an empty column), so the values below never shift.
     var lastCol = Math.max(sh.getLastColumn(), 1);
-    var header = sh.getLastRow() ? sh.getRange(1, 1, 1, lastCol).getValues()[0].filter(String) : [];
+    var header = sh.getLastRow() ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String) : [];
+    while (header.length && header[header.length - 1] === '') header.pop();
     var missing = body.columns.filter(function (c) { return header.indexOf(c) < 0; });
     if (missing.length) {
       header = header.concat(missing);
       sh.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
-      sh.setFrozenRows(1); sh.setFrozenColumns(1);
+      sh.setFrozenRows(1);
       if (body.notes) writeCodebook(ss, header, body.columns, body.notes);
     }
-    // One row per participant: find it by id (column A) or add it.
-    var found = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).createTextFinder(body.id).matchEntireCell(true).findNext() : null;
+    // One row per participant: find it by id (in the "id" column, wherever it is) or add it.
+    var idCol = header.indexOf('id') + 1;
+    var found = sh.getLastRow() > 1 ? sh.getRange(2, idCol, sh.getLastRow() - 1, 1).createTextFinder(body.id).matchEntireCell(true).findNext() : null;
     var rowIx = found ? found.getRow() : sh.getLastRow() + 1;
     var current = found ? sh.getRange(rowIx, 1, 1, header.length).getValues()[0] : header.map(function () { return ''; });
     var rec = body.record || {};
@@ -65,12 +68,28 @@ function doPost(e) {
   return out({ ok: true });
 }
 
+/**
+ * The responses tab, with our column names in row 1. If row 1 is not our header (it was deleted, so a participant's row moved up,
+ * or it was typed over), the tab is set aside exactly as it is (renamed "responses-broken-<date-time>", nothing deleted) and a
+ * fresh tab is started, so new answers never mix with a broken layout.
+ */
+function responsesSheet(ss) {
+  var sh = ss.getSheetByName('responses');
+  if (!sh) return ss.insertSheet('responses', 0);
+  if (sh.getLastRow() === 0) return sh;
+  var row1 = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String);
+  if (row1.indexOf('id') >= 0 && row1.indexOf('updated_at') >= 0 && row1.indexOf('source') >= 0) return sh;
+  sh.setName('responses-broken-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd-HHmmss'));
+  return ss.insertSheet('responses', 0);
+}
+
 /** Rebuilds the Summary tab from all rows (also runnable by hand from the editor). */
 function refreshSummary() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName('responses');
   // No rows (or no tab) still rebuilds the Summary, with 0 participants, so deleted test rows disappear from it.
-  var values = sh && sh.getLastRow() > 0 ? sh.getDataRange().getValues() : [[]], header = values[0];
+  var values = sh && sh.getLastRow() > 0 ? sh.getDataRange().getValues() : [[]], header = values[0].map(String);
+  if (header.indexOf('id') < 0) values = [[]];   // no column names in row 1: count nothing rather than count garbage (the next answer repairs the tab)
   var rows = values.slice(1).map(function (r) { var o = {}; header.forEach(function (h, i) { o[h] = r[i]; }); return o; });
   var m = studyMetrics(rows);   // from Metrics.gs (scripts/study/metrics.cjs)
   var sum = ss.getSheetByName('Summary') || ss.insertSheet('Summary');

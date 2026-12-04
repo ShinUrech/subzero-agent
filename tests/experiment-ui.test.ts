@@ -361,7 +361,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     expect(await p.locator('.files li').count()).toBe(5);
     expect(await p.locator('.err').innerText()).toContain('up to 5 files');
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.locator('.err').waitFor();
+    await p.locator('.err', { hasText: 'm2.csv' }).waitFor();   // the earlier "up to 5 files" message is replaced
     expect(await p.locator('.err').innerText()).toMatch(/^m2\.csv: Could not find/);
     expect(m.audits).toHaveLength(0);
     expect(await p.locator('.files li').count()).toBe(5);   // the files are still there to fix and retry

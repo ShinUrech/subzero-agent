@@ -36,14 +36,16 @@
       pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');
       pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
     }
+    // pdf.js 6: the loading task (not the document) is what gets destroyed to free memory and the worker's copy.
     const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, verbosity: 0 });
-    const doc = await task.promise;
     const items = [];
-    for (let p = 1; p <= Math.min(doc.numPages, 40); p++) {
-      const tc = await (await doc.getPage(p)).getTextContent();
-      for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p });
-    }
-    await task.destroy();   // the loading task, not the document: pdf.js 6 has no doc.destroy()
+    try {
+      const doc = await task.promise;
+      for (let p = 1; p <= Math.min(doc.numPages, 40); p++) {
+        const tc = await (await doc.getPage(p)).getTextContent();
+        for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p });
+      }
+    } finally { task.destroy().catch(() => {}); }
     if (!items.length) throw new Error('That PDF has no text (it may be a scan). Export a CSV or a text PDF from your e-banking instead.');
     return items;
   }
@@ -145,11 +147,19 @@
     r.kinds = [...new Set(files.map((f) => (isPdf(f) ? 'pdf' : 'csv')))].join('+');
     return r;
   }
+  /** What to say when nothing was found. Most banks issue one statement a month, so say how to add more months. */
+  function emptyMessage(r, files) {
+    const days = r.period ? (Date.parse(r.period.to) - Date.parse(r.period.from)) / 864e5 : 0;
+    const these = files > 1 ? 'these statements' : 'this statement';
+    return days <= 45
+      ? 'No subscriptions found: ' + these + ' cover' + (files > 1 ? '' : 's') + ' about one month, and none of the payments comes from a subscription service we know. Add your other monthly statements as well (you can choose several files at once).'
+      : 'No subscriptions found in ' + these + ': no payment repeats at a steady rhythm or comes from a subscription service we know.';
+  }
   /** The sample statement, read the same way. */
   async function readText(name, text) { const r = SZAnon.anonymise([{ name, text }]); r.kinds = 'csv'; r.ms = 0; return r; }
 
   const money = (n, cur) => (cur || 'CHF') + ' ' + n.toFixed(2);
-  const every = { week: 'weekly', month: 'monthly', '2 months': 'every 2 months', quarter: 'quarterly', 'half-year': 'twice a year', year: 'yearly' };
+  const every = { week: 'weekly', month: 'monthly', '2 months': 'every 2 months', quarter: 'quarterly', 'half-year': 'twice a year', year: 'yearly', once: 'seen once, a known subscription service' };
   const month = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 
   const feedback = (mount) => { const host = h('div', { class: 'pv-feedback mm-host', id: 'pv-feedback', 'data-moment': 'privacy' }); mount(host); return host; };
@@ -168,7 +178,7 @@
     const shareLine = h('p', { class: 'pv-share' });
     const pre = h('pre', { class: 'pv-rows' });
     const refresh = () => {
-      shareLine.replaceChildren(h('b', {}, String(sentRows())), ' of ' + r.rowsRead + ' rows will be shared: ', h('b', {}, String(kept().length)), kept().length === 1 ? ' payment that repeats' : ' payments that repeat', ' (date, name, amount).');
+      shareLine.replaceChildren(h('b', {}, String(sentRows())), ' of ' + r.rowsRead + ' rows will be shared: ', h('b', {}, String(kept().length)), kept().length === 1 ? ' regular or subscription payment' : ' regular or subscription payments', ' (date, name, amount).');
       pre.textContent = SZAnon.toCsv(r, [...excluded]);
       if (opts.onChange) opts.onChange([...excluded]);
     };
@@ -200,5 +210,96 @@
   // review variant lists and tick boxes and the summary variant counts: never the statement itself.
   const heading = 'Only the cleaned list of recurring payments shown or summarised here is sent';
 
-  window.SZPrivacy = { check, read, readRaw, readText, panel, isPdf, heading };
+  // ================================================================ the redactor (redactor.js + redact-io.js)
+  // The whole statement is kept; only the holder's personal identifiers are replaced by tags. That redacted text is what would
+  // leave the device (to the AI). The older anonymizer still runs on the device as the subscription finder when the AI is off.
+  const isImage = (f) => /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(f.name) || /^image\//.test(f.type);
+  /** Checks a picked file before reading (redactor): CSV/TXT, PDF (also scans) or a photo, up to 15 MB. */
+  function checkAny(file) {
+    if (!isPdf(file) && !isCsv(file) && !isImage(file)) return file.name + ' is not a statement file (CSV, PDF or a photo).';
+    if (file.size > 15_000_000) return file.name + ' is too large (15 MB at most).';
+    return null;
+  }
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const KIND = { CSV: 'csv', text: 'text', 'PDF (text)': 'pdf', 'PDF (OCR)': 'scan', 'image (OCR)': 'image' };
+  /**
+   * Files -> one redacted statement. names: the holder's name(s) as typed (always redacted).
+   * Returns { text, counts, found, kinds, ocr, holderAuto, nameInText, local, rowsRead, files, ms }. Throws with a readable message.
+   */
+  async function readStatements(files, names, onProgress) {
+    const t0 = performance.now(), say = onProgress || (() => {});
+    const parts = [], counts = {}, found = [], kinds = new Set(), local = [];
+    let holderAuto = false, nameInText = false, ocr = false;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i], pre = files.length > 1 ? 'Statement ' + (i + 1) + ' of ' + files.length + ': ' : '';
+      const r = await SZRedactIO.read(f, { names, onProgress: (m) => say(pre + m) });
+      if (!r.result.text.trim() || r.source.replace(/[-\s|]|page \d+/g, '').length < 20) throw new Error(f.name + ': no text could be read from this file.');
+      parts.push(files.length > 1 ? '=== statement ' + (i + 1) + ' of ' + files.length + ' ===\n' + r.result.text : r.result.text);
+      for (const [k, n] of Object.entries(r.result.counts)) counts[k] = (counts[k] || 0) + n;
+      for (const x of r.result.found) if (!found.some((y) => y.type === x.type && y.value === x.value)) found.push(x);
+      kinds.add(KIND[r.kind] || 'other'); if (/OCR/.test(r.kind)) ocr = true;
+      // found by the rules alone (label, address block), not only because it was typed in
+      if (SZRedact.redact(r.items ? { items: r.items, yDown: r.yDown } : { text: r.text, kind: r.kind === 'CSV' ? 'csv' : undefined }).holderFound) holderAuto = true;
+      for (const n of names) {
+        const w = n.trim().split(/\s+/), last = w[w.length - 1];
+        if (new RegExp(esc(n.trim()).replace(/\s+/g, '\\s+'), 'i').test(r.source) || (last.length >= 4 && new RegExp('\\b' + esc(last) + '\\b', 'i').test(r.source))) nameInText = true;
+      }
+      // for the subscription finder on this device: CSV/text as it is, PDF and OCR words as lines (OCR y grows downwards)
+      local.push(r.items ? { name: 's' + i, lines: SZAnon.groupPdfItems(r.yDown ? r.items.map((it) => ({ ...it, y: -it.y })) : r.items) } : { name: 's' + i, text: r.text });
+    }
+    let localResult = null, localError = '';
+    try { localResult = SZAnon.anonymise(local); } catch (e) { localError = String(e.message || e); }
+    const text = parts.join('\n\n');
+    return { text, counts, found, kinds: [...kinds].join('+'), ocr, holderAuto, nameInText, local: localResult, localError, files: files.length,
+      rowsRead: localResult ? localResult.rowsRead : text.split('\n').filter((l) => /\d/.test(l) && l.trim()).length, ms: Math.round(performance.now() - t0) };
+  }
+  /** The sample statement, the same way (it carries no holder data). */
+  function readSample(name, text) {
+    const r = SZRedact.redact({ text, kind: 'csv' });
+    const local = SZAnon.anonymise([{ name, text }]);
+    return { text: r.text, counts: r.counts, found: r.found, kinds: 'csv', ocr: false, holderAuto: r.holderFound, nameInText: false, local, localError: '', files: 1, rowsRead: local.rowsRead, ms: 0 };
+  }
+  /** "name 2, iban 1": counts only (never the values), for the sheet. */
+  const countsLine = (counts) => Object.entries(counts).map(([k, n]) => k + ' ' + n).join(', ');
+
+  const TAGS = /\[(?:NAME|ADDRESS|IBAN|ACCOUNT NO|CUSTOMER NO|CARD NO|PHONE|EMAIL|TAX ID|DATE OF BIRTH)\]/g;
+  /** Text with the tags highlighted, as DOM (never innerHTML of statement text). */
+  function highlighted(el, text) {
+    el.replaceChildren(); let at = 0, m; TAGS.lastIndex = 0;
+    while ((m = TAGS.exec(text))) { el.append(text.slice(at, m.index)); el.append(h('mark', {}, m[0])); at = m.index + m[0].length; }
+    el.append(text.slice(at));
+    return el;
+  }
+  const WHAT = { name: ['Name', 'names'], address: ['Address line', 'address lines'], iban: ['IBAN', 'IBANs'], account: ['Account number', 'account numbers'], customer: ['Customer number', 'customer numbers'], card: ['Card number', 'card numbers'], phone: ['Phone number', 'phone numbers'], email: ['E-mail address', 'e-mail addresses'], tax: ['Tax or AHV number', 'tax or AHV numbers'], dob: ['Date of birth', 'dates of birth'] };
+  /**
+   * The review of a redacted statement. opts.variant: 'review' (summary + "show exactly what will be sent") or 'summary' (summary only).
+   * opts.sample: the sample statement. opts.typed: the names typed in. opts.onExpand(): the exact text was opened.
+   */
+  function redactedPanel(st, opts = {}) {
+    const variant = opts.variant || 'review';
+    const removed = Object.keys(WHAT).filter((k) => st.counts[k]).map((k) => {
+      const vals = st.found.filter((f) => f.type === k).map((f) => f.value);
+      return h('li', {}, h('b', {}, WHAT[k][0] + (st.counts[k] > 1 ? ' (' + st.counts[k] + ' places)' : '')), vals.length ? h('small', { class: 'pv-vals' }, vals.slice(0, 4).join(' · ') + (vals.length > 4 ? ' …' : '')) : false);
+    });
+    const head = h('div', { class: 'pv-head' },
+      h('div', { class: 'pv-lock', 'aria-hidden': 'true' }, '🔒'),
+      h('div', {}, h('b', {}, 'Read on this device, nothing sent yet'),
+        h('small', {}, st.rowsRead + ' rows' + (st.files > 1 ? ' · ' + st.files + ' files' : '') + ' · ' + st.kinds.toUpperCase() + (st.ocr ? ' · read with text recognition' : ''))));
+    const warn = !opts.sample && opts.typed && opts.typed.length && !st.nameInText
+      ? h('p', { class: 'hintbox' }, 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), go back and type it that way, or check the text below before you continue.')
+      : false;
+    const pre = h('pre', { class: 'pv-rows pv-text' });
+    const exact = variant === 'review' ? h('details', { class: 'pv-exact', ontoggle: (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
+    return h('div', { class: 'pv' }, head, warn,
+      h('div', { class: 'pv-cols' },
+        h('div', { class: 'pv-box pv-gone' }, h('b', {}, 'Removed on this device'),
+          removed.length ? h('ul', {}, removed) : h('p', { class: 'pv-hint' }, opts.sample ? 'The sample has no personal details (it is made up).' : 'No personal details were found besides what is listed.'),
+          removed.length ? h('p', { class: 'pv-hint' }, 'Each one is replaced by a tag such as [NAME] or [IBAN].') : false),
+        h('div', { class: 'pv-box pv-keep' }, h('b', {}, 'Shared with Subzero'),
+          h('p', { class: 'pv-share' }, 'The rest of the statement as it is: ', h('b', {}, String(st.rowsRead)), ' rows with dates, descriptions, amounts and balances.'),
+          h('p', { class: 'pv-hint' }, 'Names of shops, and of people you paid or who paid you, stay in. Your statement file itself is not uploaded or kept.'))),
+      exact);
+  }
+
+  window.SZPrivacy = { check, read, readRaw, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted };
 })();

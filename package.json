@@ -17,7 +17,8 @@
     "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts",
     "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.mts",
     "study:report": "node --import tsx scripts/study-report.mts",
-    "test:emulator": "firebase emulators:exec --only firestore --project demo-subzero --config firebase.emulator.json \"\\\"$npm_node_execpath\\\" node_modules/vitest/vitest.mjs run tests/firestore-store.emulator.test.ts\""
+    "test:emulator": "firebase emulators:exec --only firestore --project demo-subzero --config firebase.emulator.json \"\\\"$npm_node_execpath\\\" node_modules/vitest/vitest.mjs run tests/firestore-store.emulator.test.ts\"",
+    "redact": "node --import tsx scripts/redact.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
@@ -25,8 +26,13 @@
     "playwright": "^1.64.1"
   },
   "devDependencies": {
+    "@tesseract.js-data/deu": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/fra": "^1.0.0",
+    "@tesseract.js-data/ita": "^1.0.0",
     "@types/node": "^26.6.5",
     "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"

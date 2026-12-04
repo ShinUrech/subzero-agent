@@ -145,8 +145,8 @@
     notText: /ref|nummer|number|\bnr\b|\bno\.?$|\bid\b|iban|bic|swift|account|konto|rekening|compte|conto|card|karte|mandat|e2e|end.?to|category|kategorie|tag|emoji|receipt|address|adresse|locality|ort|city|currency|wahrung|devise/,
     amount: /amount|betrag|montant|importo|importe|bedrag|valeur|summe|umsatz|einzelbetrag|kwota|belopp|beløb|value|^\$|^chf$|^eur$|^usd$|^gbp$/,
     amountBad: /original|local|foreign|fremd|exchange|fee|gebuhr|frais|tax|steuer|wechsel/,
-    debit: /debit|soll|belastung|lastschrift|ausgang|withdrawal|paid out|money out|charges?\b|cheques? et debits|addebit|cargo|uitgaven|outflow|spent|ausgabe|outgoing|\bout\b/,
-    credit: /credit|haben|gutschrift|eingang|deposit|paid in|money in|depots|accredit|abono|inflow|received|incoming|\bin\b/,
+    debit: /debit|soll|belastung|lastschrift|ausgang|withdrawal|paid out|money out|charges?\b|cheques? et debits|addebit|cargo|uitgaven|outflow|spent|ausgabe|outgoing|\bout\b|sortant|ausgehend|uscita/,
+    credit: /credit|haben|gutschrift|eingang|deposit|paid in|money in|depots|accredit|abono|inflow|received|incoming|\bin\b|entrant|eingehend|entrata/,
     currency: /currency|wahrung|^whg|devise|ccy|moneda|^valuta$|munt/,
     type: /^type$|transaction type|transaktionstyp|buchungsart|bewegungstyp|activity type|art der|tipo|soort|operation type|^product$/,
     state: /^state$|^status$|^etat$|^zustand$/,
@@ -186,6 +186,10 @@
     let s = ' ' + String(text || '') + ' ';
     const cut = (re, key) => { s = s.replace(re, () => { if (tally) tally[key] = (tally[key] || 0) + 1; return ' '; }); };
     for (const n of names || []) if (n.length >= 5) cut(new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '\\b', 'gi'), 'names');
+    // US direct debits (ACH) name the person the payment is for: Bank of America "INDN:JANE DOE", Chase "IND NAME:JANE DOE".
+    // That person need not be the account holder, so the field is cut whatever it holds (up to the next field).
+    cut(/\b(?:INDN|IND\s+NAME|RECEIVER\s+NAME|RECV\s+NAME)\s*:\s*.*?(?=\s+(?:CO\s+ID|CO\s+ENTRY|ORIG|SEC|TRN|TRACE|EED|DES|PPD|WEB|CCD|TEL|PMT\s+INFO)\b|\s+CO\b|\s*$)/gi, 'names');
+    cut(/\b(?:IND\s+ID|ORIG\s+ID|CO\s+ID|TRACE#?|TRN|EED|ID)\s*:\s*\S+/gi, 'refs');
     cut(/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi, 'ibans');
     cut(/\b(?:karten?|cards?|cartes?|kaart|carta)\s*(?:nr\.?|no\.?|number|nummer|n°)?\s*[:#]?\s*[\dXx*•.]{4,}[\d]*/gi, 'cards');
     cut(/\b\d{4}[ -]?(?:[Xx*•]{4}|\d{4})[ -]?(?:[Xx*•]{4}|\d{4})[ -]?\d{4}\b/g, 'cards');
@@ -199,6 +203,8 @@
     cut(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, 'refs');
     cut(/\b(?=[A-Z0-9]*\d[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}\b/gi, 'refs');
     cut(/\b\d{4,}\b/g, 'refs');
+    // Leftover ACH field labels and entry codes ("DES:", "CO", "PPD", "WEB") say nothing about the merchant.
+    s = s.replace(/\b(?:CO\s+ENTRY\s+DESCR|DES|SEC|PMT\s+INFO)\s*:\s*\S*|\bDESC\s+DATE\s*:\s*\d*/gi, ' ').replace(/\b(?:CO|PPD|WEB|CCD|TEL|PMT)\b(?=\s*$|\s+(?:PPD|WEB|CCD|TEL|CO)\b)/g, ' ').replace(/\b(?:PPD|WEB|CCD|TEL)\b/g, ' ').replace(/\bORIG\s+CO\s+NAME\s*:\s*/gi, ' ');
     s = s.replace(/\s*[,;:|#]\s*(?=[,;:|#]|\s*$)/g, ' ').replace(/^\s*[,;:|#/-]+/, '').replace(/[,;:|#/-]+\s*$/, '');
     return s.replace(/\s+/g, ' ').trim();
   }
@@ -272,20 +278,43 @@
     if (rows.length < 2) throw new Error('This file has no transactions we can read.');
 
     // Header row: the line with the most column names we know, followed by lines that start with a date in that column.
-    let best = null;
-    for (let i = 0; i < Math.min(rows.length - 1, 80); i++) {
+    // Searched in the whole file: some exports (Revolut's consolidated statement) put hundreds of summary lines first.
+    const heads = [];
+    for (let i = 0; i < Math.min(rows.length - 1, 5000); i++) {
       const roles = rows[i].map(roleOf);
-      const nDate = roles.filter((r) => r === 'date').length, nAmt = roles.filter((r) => r === 'amount' || r === 'debit' || r === 'credit').length;
+      // "Money in/out", "Argent entrant/sortant": one signed amount column (or an in/out indicator, decided by its values later)
+      const nDate = roles.filter((r) => r === 'date').length, nAmt = roles.filter((r) => r === 'amount' || r === 'debit' || r === 'credit' || r === 'indicator?').length;
       const nText = roles.filter((r) => r === 'text' || r === 'merchant').length;
       if (!nDate || !nAmt || rows[i].some((c) => Number.isFinite(parseAmount(c)) && /\d[.,]\d{2}\b/.test(c))) continue;
       const di = roles.indexOf('date');
       const follow = rows.slice(i + 1, i + 6).filter((r) => r.length >= rows[i].length - 1 && parseDateParts(r[di] || '', 'dmy')).length;
       const score = nDate + nAmt * 2 + nText * 2 + follow * 3;
-      if (follow && (!best || score > best.score)) best = { i, score };
+      if (follow) heads.push({ i, score });
     }
+    const best = heads.reduce((m, x) => (!m || x.score > m.score ? x : m), null);
+    // Several transaction tables in one file (one per account or currency, e.g. Revolut's consolidated statement): each is read
+    // with its own header row, and the rows are merged.
+    const tables = best ? heads.filter((x) => x.score >= best.score * 0.5) : [];
+    if (tables.length > 1) {
+      const parts = [];
+      tables.forEach((t, k) => {
+        try { parts.push(readTable(rows.slice(t.i, k + 1 < tables.length ? tables[k + 1].i : rows.length), sep, 0, k === 0 ? rows.slice(0, t.i) : [])); }
+        catch { /* a table without the columns we need (an interest or fee summary) */ }
+      });
+      if (parts.length) {
+        const main = parts.reduce((m, p) => (p.tx.length > m.tx.length ? p : m));
+        return { format: 'csv', sep, tx: parts.flatMap((p) => p.tx), unreadable: parts.reduce((n, p) => n + p.unreadable, 0), headerLines: parts[0].headerLines,
+          droppedColumns: parts.flatMap((p) => p.droppedColumns).filter((c, i, a) => a.findIndex((x) => x.name === c.name) === i),
+          names: [...new Set(parts.flatMap((p) => p.names))], columns: main.columns };
+      }
+    }
+    return readTable(rows, sep, best ? best.i : null, best ? rows.slice(0, best.i) : null);
+  }
+  /** One transaction table: rows, with the header row at index hi (null: no header row, the columns are guessed from the values). */
+  function readTable(rows, sep, hi, preRows) {
     let header, names, roles, start, pre;
-    if (best) {
-      start = best.i + 1; header = rows[best.i]; pre = rows.slice(0, best.i);
+    if (hi != null) {
+      start = hi + 1; header = rows[hi]; pre = preRows;
       names = header;
       roles = header.map(roleOf);
     } else {
@@ -502,6 +531,35 @@
   }
 
   // ---------------------------------------------------------------- what may leave: regular spending only
+  /**
+   * Services that are subscriptions whatever the rhythm: one charge from them is enough to keep it (a monthly bank statement has
+   * only one Netflix charge). The cancel-page list (public/cancel-pages.json) plus Swiss and European services, with strict patterns:
+   * "apple" alone would keep an Apple Store laptop, "railway" a train ticket, "claude" a transfer to someone called Claude.
+   * Matched on the lower-case description without accents.
+   */
+  const KNOWN_SERVICES = [
+    // video, music, audio books
+    'netflix', 'spotify', 'disney ?(\\+|plus)', 'disneyplus', 'hulu', 'hbo ?max', 'max\\.com', 'paramount ?(\\+|plus)', 'peacock', 'youtube ?(premium|music|tv)', 'google \\*?youtube',
+    'apple\\.com/bill', 'itunes', 'icloud', 'apple (one|music|tv\\+?)', 'amazon ?prime', 'amzn ?prime', 'prime ?video', 'audible', 'kindle unlimited', 'deezer', 'tidal', 'crunchyroll', 'dazn',
+    'sky (show|sport|ticket|deutschland|schweiz)', 'wow tv', 'canal ?\\+', 'zattoo', 'teleboy', 'blue ?(\\+|tv)', 'mubi', 'twitch', 'playstation (plus|network)', 'xbox (game ?pass|live)',
+    'nintendo switch online', 'ea play', 'storytel', 'bookbeat', 'blinkist', 'scribd', 'siriusxm', 'sirius xm',
+    // software, storage, AI
+    'google (one|storage)', 'microsoft ?\\*?365', 'office 365', 'onedrive', 'dropbox', '1password', 'bitwarden', 'lastpass', 'nordvpn', 'expressvpn', 'surfshark', 'proton(mail|vpn)?( ag)?',
+    'chatgpt', 'openai', 'claude\\.ai', 'anthropic', 'midjourney', 'github', 'replit', 'cursor\\.(sh|com)', 'anysphere', 'elevenlabs', 'railway\\.app', 'vercel', 'notion\\.so', 'notion labs',
+    'superhuman', 'todoist', 'evernote', 'x premium', 'twitter blue', 'discord ?\\*?nitro', 'linkedin ?(premium|\\*)', 'slack technologies', 'slack\\.com', 'adobe', 'canva', 'figma',
+    'grammarly', 'zoom\\.us', 'zoom video', 'duolingo', 'babbel', 'headspace', 'calm\\.com', 'strava', 'komoot', 'tinder', 'bumble', 'hinge', 'patreon',
+    // news
+    'new york times', 'nytimes', 'wall street journal', 'wsj', 'washington post', 'the athletic', 'substack', 'medium\\.com', 'the economist', 'financial times',
+    'nzz', 'tages-?anzeiger', 'tamedia', 'blick ?\\+', 'republik', 'le temps', 'spiegel ?\\+', 'zeit (online|abo)',
+    // fitness
+    'classpass', 'peloton', 'equinox', '24 hour fitness', 'planet fitness', 'la fitness', 'anytime fitness', 'basefit', 'activ fitness', 'update fitness', 'fitness ?park', 'kieser',
+    // phone, internet, TV
+    'swisscom', 'sunrise (communications|mobile|upc|gmbh|ag)', 'sunrise\\.ch', 'salt (mobile|ag)', 'salt\\.ch', 'wingo', 'yallo', 'm-?budget mobile', 'quickline',
+    'verizon', 'at ?& ?t', 't-?mobile', 'vodafone', 'xfinity', 'comcast',
+  ];
+  const KNOWN = new RegExp('(^|[^a-z0-9])(' + KNOWN_SERVICES.join('|') + ')(?![a-z0-9])');
+  const isKnownService = (text) => KNOWN.test(fold(text));
+
   const CYCLES = [['week', 5, 9], ['month', 26, 35], ['2 months', 55, 66], ['quarter', 84, 100], ['half-year', 170, 195], ['year', 350, 380]];
   const cycleOf = (gap) => (CYCLES.find(([, a, b]) => gap >= a && gap <= b) || [null])[0];
   /** Does a run of dates repeat at a steady rhythm? Missing one charge (a double gap) is allowed. */
@@ -585,7 +643,8 @@
     }
     const series = [];
     for (const [key, list] of byKey) {
-      if (list.length < 2) { removed.oneOff += list.length; continue; }
+      const known = list.some((t) => isKnownService(t.clean) || isKnownService(t.text));
+      if (list.length < 2 && !known) { removed.oneOff += list.length; continue; }
       for (const g of priceGroups(list)) {
         const byDate = [...g].sort((a, b) => (a.date < b.date ? -1 : 1));
         const dedup = byDate.filter((t, i) => !i || t.date !== byDate[i - 1].date || t.amount !== byDate[i - 1].amount);
@@ -595,6 +654,8 @@
         const steady = amts.every((a) => Math.abs(a - mid) <= mid * tol + 0.01);
         let cycle = dedup.length >= 2 && steady ? rhythm(dedup.map((t) => t.date)) : null;
         if (dedup.length === 2 && cycle && !/^(month|quarter|year)$/.test(cycle)) cycle = null;
+        // A known subscription service is kept without a rhythm: seen once (a one-month statement), or at an uneven rhythm.
+        if (!cycle && known) cycle = dedup.length === 1 ? 'once' : 'month';
         if (!cycle) { removed[g.length < 2 ? 'oneOff' : 'irregular'] += g.length; continue; }
         // The label shown and shared: the most common scrubbed description, scrubbed again with counting.
         const labels = new Map(); for (const t of dedup) labels.set(t.clean, (labels.get(t.clean) || 0) + 1);
@@ -603,7 +664,7 @@
         for (const t of dedup.slice(1)) scrub(t.text, read.names, tally);
         const amounts = dedup.map((t) => Math.abs(t.amount)).sort((a, b) => a - b);
         series.push({
-          id: 's' + series.length, key, label: label.slice(0, 60), cycle, count: dedup.length,
+          id: 's' + series.length, key, label: label.slice(0, 60), cycle, count: dedup.length, known,
           amount: Math.round(Math.abs(dedup[dedup.length - 1].amount) * 100) / 100,
           median: amounts[Math.floor(amounts.length / 2)],
           first: dedup[0].date, last: dedup[dedup.length - 1].date,
@@ -682,7 +743,8 @@
       const page = (pages || []).find((p) => { try { return new RegExp(p.match, 'i').test(s.label); } catch { return false; } });
       if (!page && NOT_SUB.test(fold(s.label))) continue;
       let amount = s.amount, cycle = s.cycle;
-      if (cycle === 'week') { amount = Math.round(amount * 52 / 12 * 100) / 100; cycle = 'month'; }
+      if (cycle === 'once') cycle = 'month';   // one charge from a known service: monthly is by far the most common
+      else if (cycle === 'week') { amount = Math.round(amount * 52 / 12 * 100) / 100; cycle = 'month'; }
       else if (cycle === '2 months') { amount = Math.round(amount / 2 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'quarter') { amount = Math.round(amount / 3 * 100) / 100; cycle = 'month'; }
       else if (cycle === 'half-year') { amount = Math.round(amount * 2 * 100) / 100; cycle = 'year'; }

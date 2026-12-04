@@ -294,7 +294,7 @@
         show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'));
       }
     }
-    if (!r.series.length) { close(); auditErr = 'No payments that repeat at a steady rhythm were found in ' + (picked.length > 1 ? 'these files' : 'this file') + '. Try a longer period (3 months or more), or enter your subscriptions by hand.'; return render(); }
+    if (!r.series.length) { close(); auditErr = SZPrivacy.emptyMessage(r, picked.length) + ' Or enter your subscriptions by hand.'; return render(); }
     let excluded = [], opened = false, strip = null;
     const send = h('button', { onclick: () => {
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
