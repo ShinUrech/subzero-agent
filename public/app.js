@@ -50,7 +50,8 @@
   SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
   const ctxOf = () => ({ stage, subs, me, currency, money, monthly });
 
-  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, "Final feedback" (while it is open to this account) and "Log out".
+  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, "Final feedback" (while it is open to this account),
+  // "About this test" (once the final feedback is answered) and "Log out".
   // The chip is kept (only its letter changes) so that a sheet opened from it can give the keyboard back to it.
   function updateAcct() {
     const a = $('acct');
@@ -68,6 +69,8 @@
       h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.email), me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : false),
       h('div', { class: 'btns' },
         final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
+        // after the final feedback: what the test was about (shown once right after it, public/moments/final.js), to read again
+        SZMoments.ready('debrief') && SZMoments.isDone('final') ? h('button', { type: 'button', class: 'ghost', onclick: () => SZMoments.run('debrief', { force: true }) }, 'About this test') : false,
         h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')));
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
