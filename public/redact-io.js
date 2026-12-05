@@ -15,7 +15,7 @@
 
   let pdfjs = null;
   async function pdf() {
-    if (!pdfjs) { pdfjs = await import('/vendor/pdfjs/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs'; }
+    if (!pdfjs) { pdfjs = await import('/vendor/pdfjs-6.5.438/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs-6.5.438/pdf.worker.min.mjs'; }
     return pdfjs;
   }
   let worker = null;
@@ -23,9 +23,9 @@
   async function ocrWorker(onProgress) {
     progress = onProgress || null;
     if (!worker) {
-      if (!window.Tesseract) await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = '/vendor/tesseract/tesseract.min.js'; s.onload = ok; s.onerror = () => bad(new Error('Could not load the OCR engine.')); document.head.append(s); });
+      if (!window.Tesseract) await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = '/vendor/tesseract-7.0.0/tesseract.min.js'; s.onload = ok; s.onerror = () => bad(new Error('Could not load the OCR engine.')); document.head.append(s); });
       worker = await Tesseract.createWorker(OCR_LANGS, 1, {
-        workerPath: '/vendor/tesseract/worker.min.js', corePath: '/vendor/tesseract/core', langPath: '/vendor/tesseract/lang',
+        workerPath: '/vendor/tesseract-7.0.0/worker.min.js', corePath: '/vendor/tesseract-7.0.0/core', langPath: '/vendor/tesseract-7.0.0/lang',
         workerBlobURL: false, gzip: true, cacheMethod: 'none',
         logger: (m) => { if (progress && m.status) progress(m.status + (m.progress != null ? ' ' + Math.round(m.progress * 100) + '%' : '')); },
       });
@@ -76,7 +76,7 @@
     const say = opts.onProgress || (() => {});
     if (isImage(file)) { say('reading the picture'); return { items: await ocrImage(file, 1, say), yDown: true }; }
     const lib = await pdf();
-    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs/wasm/', standardFontDataUrl: '/vendor/pdfjs/standard_fonts/' });
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs-6.5.438/wasm/', standardFontDataUrl: '/vendor/pdfjs-6.5.438/standard_fonts/' });
     try { return { items: await ocrPages(await task.promise, say), yDown: true }; } finally { task.destroy().catch(() => {}); }
   }
 
@@ -91,7 +91,7 @@
       const lib = await pdf();
       // wasmUrl: scanners store pages as fax (CCITT) or JBIG2 images, which pdf.js decodes with these modules; without them the
       // page is drawn blank and OCR reads nothing. standardFontDataUrl: fonts for PDFs that do not embed them (forced OCR).
-      const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs/wasm/', standardFontDataUrl: '/vendor/pdfjs/standard_fonts/' });
+      const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs-6.5.438/wasm/', standardFontDataUrl: '/vendor/pdfjs-6.5.438/standard_fonts/' });
       try {
         const doc = await task.promise;
         const n = Math.min(doc.numPages, MAX_PAGES);

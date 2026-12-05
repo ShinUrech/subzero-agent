@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { vercelHeaders } from './helpers/vercel.js';
 
 // The installed app (PWA): manifest, icons, the <head> of every user-facing page, the service worker's choices and the vercel.json headers.
 const pub = (p: string) => join(process.cwd(), 'public', p);
@@ -74,27 +75,29 @@ describe('the <head> of every user-facing page', () => {
 });
 
 /** Runs public/sw.js in a sandbox with a fake `self`, `caches` and `fetch`, and returns its event listeners. */
-function loadSw() {
+function loadSw(shell: string[] = []) {
   const listeners: Record<string, (e: unknown) => void> = {};
   const fetched: unknown[] = [];
-  const cache = { add: async () => undefined, match: async () => 'OFFLINE PAGE' };
+  const added: unknown[] = [];
+  const cache = { add: async (r: { url: string }) => { added.push(r.url); }, addAll: async (l: string[]) => { added.push(...l); }, match: async (u: string) => (u === '/offline' ? 'OFFLINE PAGE' : String(u).includes('?v=') ? 'CACHED ' + u : undefined) };
   const deleted: string[] = [];
   const ctx = {
     self: { location: { origin: 'https://subzero-agent.vercel.app' }, addEventListener: (t: string, f: (e: unknown) => void) => { listeners[t] = f; }, skipWaiting: async () => undefined, clients: { claim: async () => undefined } },
-    caches: { open: async () => cache, keys: async () => ['subzero-offline-v0', 'subzero-offline-v1', 'other-app'], delete: async (k: string) => { deleted.push(k); return true; } },
+    caches: { open: async () => cache, keys: async () => ['subzero-offline-v0', 'subzero-shell-dev', 'subzero-shell-old', 'other-app'], delete: async (k: string) => { deleted.push(k); return true; } },
     fetch: async (r: unknown) => { fetched.push(r); throw new TypeError('offline'); },
     Request: class { constructor(public url: string, public init: unknown) {} },
     Response: { error: () => 'ERROR' },
     URL,
   };
-  runInNewContext(read('sw.js'), ctx);
-  return { listeners, fetched, deleted, route: (ctx as unknown as { route: (r: unknown, o: string) => string | null }).route };
+  runInNewContext(read('sw.js').replace('const SHELL = [];', 'const SHELL = ' + JSON.stringify(shell) + ';'), ctx);
+  return { listeners, fetched, deleted, added, route: (ctx as unknown as { route: (r: unknown, o: string) => string | null }).route };
 }
 const O = 'https://subzero-agent.vercel.app';
 const req = (url: string, over: Record<string, unknown> = {}) => ({ url, method: 'GET', mode: 'navigate', ...over });
 
-describe('sw.js: only same-origin page loads, network first, with the offline page as the fallback', () => {
-  const { route } = loadSw();
+describe('sw.js: page loads network first with the offline page as the fallback; the stamped app shell from its own versioned cache; nothing else', () => {
+  const SHELL = ['/app.js?v=0123456789', '/tokens.css?v=abcdef0123'];
+  const { route } = loadSw(SHELL);
   it('handles page loads of this site', () => {
     expect(route(req(O + '/'), O)).toBe('network-or-offline');
     expect(route(req(O + '/?checkout=success'), O)).toBe('network-or-offline');
@@ -105,9 +108,13 @@ describe('sw.js: only same-origin page loads, network first, with the offline pa
     expect(route(req(O + '/api'), O)).toBeNull();
     expect(route(req(O + '/', { method: 'POST' }), O)).toBeNull();
     for (const u of ['https://checkout.stripe.com/c/pay/x', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', 'https://securetoken.googleapis.com/v1/token', 'https://www.youtube-nocookie.com/embed/x', 'https://abc.kernel.sh/live', 'https://x.onkernel.com:8443/']) expect(route(req(u), O), u).toBeNull();
-    expect(route(req(O + '/app.js', { mode: 'no-cors' }), O)).toBeNull();
-    expect(route(req(O + '/app.js', { mode: 'cors' }), O)).toBeNull();
+    expect(route(req(O + '/app.js', { mode: 'no-cors' }), O)).toBeNull();   // no ?v=: not a shell file
+    expect(route(req(O + '/app.js?v=ffffffffff', { mode: 'no-cors' }), O)).toBeNull();   // another version of it: the network decides
     expect(route(req(O + '/tokens.css', { mode: 'no-cors' }), O)).toBeNull();
+    expect(route(req(O + '/vendor/tesseract-7.0.0/lang/eng.traineddata.gz', { mode: 'cors' }), O)).toBeNull();   // no persistent text-recognition cache here
+    expect(route(req(O + '/api/audit?v=0123456789', { mode: 'cors' }), O)).toBeNull();
+    expect(route(req('https://other.example/app.js?v=0123456789', { mode: 'no-cors' }), O)).toBeNull();
+    expect(route(req(O + '/app.js?v=0123456789', { mode: 'no-cors', method: 'POST' }), O)).toBeNull();
     expect(route(req('not a url'), O)).toBeNull();
   });
   it('the fetch handler answers only those page loads: from the network, or the cached offline page when that fails', async () => {
@@ -125,18 +132,33 @@ describe('sw.js: only same-origin page loads, network first, with the offline pa
     expect(await calls[0]).toBe('OFFLINE PAGE');   // the fake network is down
     expect(fetched).toHaveLength(1);
   });
+  it('a shell file (exact URL with its ?v=) is answered from the cache, the network is not asked', async () => {
+    const { listeners, fetched, route: r } = loadSw(SHELL);
+    expect(r(req(O + '/app.js?v=0123456789', { mode: 'no-cors' }), O)).toBe('shell');
+    expect(r(req(O + '/tokens.css?v=abcdef0123', { mode: 'cors' }), O)).toBe('shell');
+    const calls: Promise<unknown>[] = [];
+    listeners.fetch!({ request: req(O + '/app.js?v=0123456789', { mode: 'no-cors' }), respondWith: (p: Promise<unknown>) => calls.push(p) });
+    expect(await calls[0]).toBe('CACHED ' + O + '/app.js?v=0123456789');
+    expect(fetched).toHaveLength(0);
+  });
+  it('install caches the offline page and the shell, and the shell has at most what the build allows (1 MB, checked in stamp.test.ts)', async () => {
+    const { listeners, added } = loadSw(SHELL);
+    let done: Promise<unknown> = Promise.resolve();
+    listeners.install!({ waitUntil: (p: Promise<unknown>) => { done = p; } });
+    await done;
+    expect(added).toEqual(['/offline', ...SHELL]);
+  });
   it('activate deletes the older Subzero caches only', async () => {
     const { listeners, deleted } = loadSw();
     let done: Promise<unknown> = Promise.resolve();
     listeners.activate!({ waitUntil: (p: Promise<unknown>) => { done = p; } });
     await done;
-    expect(deleted).toEqual(['subzero-offline-v0']);
+    expect(deleted).toEqual(['subzero-offline-v0', 'subzero-shell-old']);   // the current cache (subzero-shell-dev) and other apps' caches stay
   });
 });
 
 describe('vercel.json', () => {
-  const rules = (JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] }).headers;
-  const headers = (path: string) => { const o: Record<string, string[]> = {}; for (const r of rules) if (new RegExp('^' + r.source + '$').test(path)) for (const x of r.headers) (o[x.key] ??= []).push(x.value); return o; };
+  const headers = vercelHeaders;
   it('keeps the security headers on the pages, the guide, the worker and the manifest', () => {
     for (const p of ['/', '/install', '/pilot', '/survey', '/sw.js', '/manifest.webmanifest', '/offline']) {
       const h = headers(p);

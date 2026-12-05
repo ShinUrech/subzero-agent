@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,25 +9,20 @@ import { lastStep } from './helpers/steps.js';
 import { anonCalls, spyAnon } from './helpers/anon.js';
 import { preMarkPreview } from './helpers/moments.js';
 import { accountText, logOutViaChip } from './helpers/account.js';
+import { vercelHeaders } from './helpers/vercel.js';
 
 // The preview pages (public/preview*.html) must work with NO server behind them: only static files, as on a Vercel deployment without any keys.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 // The security headers of vercel.json (CSP, X-Frame-Options) of every rule whose source matches the path. Two rules that set the same header
 // send it twice (the browser then enforces both CSPs), so a later rule can never loosen an earlier one here.
-const RULES = (JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] }).headers;
-const vercelHeaders = (path: string) => {
-  const out: Record<string, string[]> = {};
-  for (const r of RULES) if (new RegExp('^' + r.source + '$').test(path)) for (const x of r.headers) (out[x.key] ??= []).push(x.value);
-  return out;
-};
 beforeAll(async () => {
   server = createServer((rq, rs) => {
     const raw = (rq.url ?? '/').split('?')[0]!;
     let path = raw;
     if (path === '/') path = '/index.html'; else if (!extname(path)) path += '.html';   // Vercel "cleanUrls"
     const file = join(process.cwd(), 'public', path);
-    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain', ...vercelHeaders(raw) }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
+    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain', ...vercelHeaders(rq.url ?? '/') }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

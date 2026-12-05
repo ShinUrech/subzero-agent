@@ -1,7 +1,7 @@
 {
   "framework": null,
   "outputDirectory": "public",
-  "buildCommand": "",
+  "buildCommand": "node build/stamp.mjs",
   "installCommand": "npm install --omit=dev --ignore-scripts",
   "cleanUrls": true,
   "functions": {
@@ -83,6 +83,65 @@
         {
           "key": "Cache-Control",
           "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/((?!api/).*)",
+      "has": [
+        {
+          "type": "query",
+          "key": "v",
+          "value": "[0-9a-f]{10}"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/vendor/(pdfjs|tesseract)-(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/((?!api/|vendor/|sw\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
+      "missing": [
+        {
+          "type": "query",
+          "key": "v",
+          "value": "[0-9a-f]{10}"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/favicon.ico",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
         }
       ]
     }
