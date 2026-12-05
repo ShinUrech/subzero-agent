@@ -295,6 +295,7 @@ describe('GET /api/results', () => {
     const ev = async (i: number, type: string, props = {}) => { await handleEvent(post({ type, props }, `tok-u${i}`), deps); };
     for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
     await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(2, 'offer_clicked');
+    expect((await handleEvent(post({ type: 'checkout_started' }, 'tok-u2'), deps)).status).toBe(400);   // only /api/checkout records it: the page cannot fake "Reached checkout"
     await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_started', ts: NOW, props: {} });     // what /api/checkout records
     await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_completed', ts: NOW, props: {} });   // what the webhook records
     await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'subscription_ended', ts: NOW + 1, props: { status: 'canceled', via: 'deleted' } });   // the plan ended later: still paid once
@@ -313,6 +314,7 @@ describe('GET /api/results', () => {
     type Arms = { arm: string; reachedCheckout: { k: number }; paidTest: { k: number }; planEnded: number }[];
     const a1 = (out.arms as unknown as Arms).find((a) => a.arm === armOf(1))!;
     expect([a1.reachedCheckout.k, a1.paidTest.k, a1.planEnded]).toEqual([1, 1, 1]);   // counted from the events, though u1 has ads again
+    expect((out.arms as unknown as Arms).reduce((s, a) => s + a.reachedCheckout.k, 0)).toBe(1);   // u2's posted checkout_started was refused
     expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
     type Sv = { arm: string; survey: { answers: number; declined: number; bargain: { n: number; median: number | null }; tooExpensive: { n: number; median: number | null }; decision: Record<string, number> } };
     const all = out.arms as unknown as Sv[], surveys = all.find((a) => a.arm === armOf(1))!.survey;

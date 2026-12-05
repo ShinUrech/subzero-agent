@@ -191,9 +191,14 @@ export async function choose(page: Page, name: string, option: string, why: stri
   }
   try {
     if (option && isSelect) await target.selectOption({ label: option }, { timeout: 8000 });
-    else if (option) {   // a custom dropdown: open it, then click the option
+    else if (option) {   // a custom dropdown: open it, then click the option INSIDE it (never one of the same name in another list on the page)
       await target.click({ timeout: 8000 });
-      await page.getByRole('option', { name: option, exact: true }).first().click({ timeout: 8000 });
+      const choice = await optionIn(page, target, option);
+      if (!choice) {
+        ctx.log({ kind: 'refused', page: path, name, option, why: 'no such option in that dropdown' });
+        return `Could not choose ${label} (that dropdown has no such option). Call \`look\` and use exact names from the listing.`;
+      }
+      await choice.click({ timeout: 8000 });
     } else if (what === 'aria') await target.click({ timeout: 8000 });
     else await target.check({ timeout: 8000 });
   } catch (e) {
@@ -202,6 +207,22 @@ export async function choose(page: Page, name: string, option: string, why: stri
   }
   ctx.log({ kind: 'choose', page: path, name, option, why });
   return listing(page, ctx);
+}
+
+/**
+ * The option named `option` of the custom dropdown `target`: among its own descendants, else in the popup it names with aria-controls / aria-owns.
+ * null when neither holds it, so a choice never lands in a different list that happens to have an option of the same name.
+ */
+async function optionIn(page: Page, target: Locator, option: string): Promise<Locator | null> {
+  const opts = { name: option, exact: true };
+  const own = target.getByRole('option', opts);
+  if ((await own.count().catch(() => 0)) > 0) return own.first();
+  const ids = await target.evaluate((e) => [e.getAttribute('aria-controls'), e.getAttribute('aria-owns')].join(' ').split(/\s+/).filter(Boolean)).catch(() => [] as string[]);
+  for (const id of ids) {
+    const popup = page.locator(`[id="${id.replace(/["\\]/g, '\\$&')}"]`).getByRole('option', opts);
+    try { await popup.first().waitFor({ state: 'attached', timeout: 3000 }); return popup.first(); } catch { /* not in this popup */ }
+  }
+  return null;
 }
 
 /** The owner logs in (or types a code) themselves in the window; give them time, then show the page again. */

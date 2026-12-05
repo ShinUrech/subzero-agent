@@ -2,7 +2,7 @@
  * Endpoint logic for the hosted experiment. Each handler takes a Web `Request` and returns a `Response`, with its dependencies
  * (store, token check, fetch, clock, env) passed in, so it runs the same on Vercel and in tests. Request bodies are never logged.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { handleAudit, type ModelCall } from '../hosted/audit-handler.js';
 import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
 import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
@@ -62,7 +62,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
     emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
 /**
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);
@@ -414,19 +414,35 @@ export function momentsSummary(users: readonly UserDoc[], events: Ev[], forceFro
  * Who may be e-mailed about Subzero: ticked "You may e-mail me about Subzero later" at sign-up, confirmed the address (Firebase's verification link),
  * and has not asked for deletion. Newest first.
  */
-const contactList = (users: readonly UserDoc[]) => users.filter((u) => u.contactOk && u.emailVerified === true && u.deletionRequestedAt == null)
-  .map((u) => ({ email: u.email, at: u.contactAt ?? u.consentAt })).sort((a, b) => b.at - a.at);
+const contactRows = (users: readonly UserDoc[], confirmed: boolean) => users.filter((u) => u.contactOk && (u.emailVerified === true) === confirmed && u.deletionRequestedAt == null)
+  .map((u) => ({ email: u.email, at: u.contactAt ?? u.consentAt, confirmed })).sort((a, b) => b.at - a.at);
+const contactList = (users: readonly UserDoc[]) => contactRows(users, true);
+/** `unconfirmed`: opted in but never confirmed the address (all accounts from before the confirmation e-mail existed), without a deletion request; the team decides. */
 function contactSummary(users: readonly UserDoc[]) {
   const optedIn = users.filter((u) => u.contactOk), list = contactList(users);
-  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, list };
+  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, list, unconfirmed: contactRows(users, false) };
 }
-/** How many /contact messages GET /api/results returns (newest first). */
-export const CONTACT_SHOWN = 200;
+/** How many tries (right or wrong code) one IP gets at GET /api/results per UTC day. Counted before the code is compared, so parallel tries cannot get past it. */
+export const ADMIN_TRIES_PER_DAY = 50;
+const ipOf = (r: Request) => (r.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || r.headers.get('x-real-ip') || 'local';
+/**
+ * The key of a daily count per IP (contact form, admin code): a hash of the IP, never the address itself. With IP_KEY_SECRET set it is an HMAC with that
+ * secret, so the address cannot be found again by hashing every IPv4 address; without it, a plain SHA-256 (which can be reversed that way).
+ */
+const ipKey = (env: Env, use: 'contact' | 'admin', ip: string) => {
+  const secret = env.IP_KEY_SECRET;
+  const h = secret ? createHmac('sha256', secret).update(use + ':' + ip) : createHash('sha256').update(`subzero-${use}:` + ip);
+  return `${use}-ip-` + h.digest('hex').slice(0, 32);
+};
 
-/** GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. Also the team's lists: who may be e-mailed, deletion requests, /contact messages. */
+/**
+ * GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. Also the team's lists: who may be e-mailed, deletion requests,
+ * every /contact message. These hold e-mail addresses, so ADMIN_CODE must be a long random secret (docs/HOSTED.md); each IP gets ADMIN_TRIES_PER_DAY tries a day.
+ */
 export async function handleResults(request: Request, d: Deps): Promise<Response> {
   const code = d.env.ADMIN_CODE;
   if (!code) return json({ error: 'Not set up.' }, 503);
+  if (!(await d.store.bumpLimit(ipKey(d.env, 'admin', ipOf(request)), new Date(d.now()).toISOString().slice(0, 10), ADMIN_TRIES_PER_DAY))) return json({ error: 'Too many tries from this network today. Try again tomorrow.' }, 429);
   if (!same(request.headers.get('x-admin-code') ?? '', code)) return json({ error: 'Wrong code.' }, 401);
   const [users, events] = await Promise.all([d.store.allUsers(), d.store.allEvents()]);
   const arms = ARMS.map((arm: Arm) => {
@@ -452,13 +468,10 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
   });
   const sizes = arms.map((a) => a.accounts);
   const [deletions, messages] = await Promise.all([d.store.allDeletionRequests(), d.store.allContactMessages()]);
-  return json({ accounts: users.length, contactable: contactList(users).length, contact: contactSummary(users), deletionRequests: [...deletions].sort((a, b) => b.at - a.at), contactMessages: [...messages].sort((a, b) => b.at - a.at).slice(0, CONTACT_SHOWN), balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
+  return json({ accounts: users.length, contactable: contactList(users).length, contact: contactSummary(users), deletionRequests: [...deletions].sort((a, b) => b.at - a.at), contactMessages: [...messages].sort((a, b) => b.at - a.at), balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
 }
 
 export const CONTACT_PER_DAY = 5, CONTACT_ALL_PER_DAY = 200, CONTACT_MAX_CHARS = 2000;
-const ipOf = (r: Request) => (r.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || r.headers.get('x-real-ip') || 'local';
-/** The key of the contact form's limit per IP: a one-way hash, so the address itself is never stored. */
-const ipKey = (ip: string) => 'contact-ip-' + createHash('sha256').update('subzero-contact:' + ip).digest('hex').slice(0, 32);
 const EMAIL = /^[^\s@<>()]{1,64}@[^\s@<>()]{1,180}\.[^\s@<>()]{2,}$/;
 
 /**
@@ -466,7 +479,7 @@ const EMAIL = /^[^\s@<>()]{1,64}@[^\s@<>()]{1,180}\.[^\s@<>()]{2,}$/;
  *  - { kind: 'deletion' } (logged in): "Delete my data" records one request per account (deletionRequests/{uid}); the team deletes the account and its data by hand.
  *    A second call answers with the first request (`already: true`).
  *  - { kind: 'message', message, replyTo? } (login optional): a message from /contact (contactMessages). At most CONTACT_PER_DAY a day per IP, and per account when
- *    logged in, and CONTACT_ALL_PER_DAY for the whole site. The message is linked to the account when the sender is logged in.
+ *    logged in, and CONTACT_ALL_PER_DAY a day for all senders without a login together. The message is linked to the account when the sender is logged in.
  */
 export async function handleContact(request: Request, d: Deps): Promise<Response> {
   const b = await readJson(request, 8000);
@@ -486,9 +499,10 @@ export async function handleContact(request: Request, d: Deps): Promise<Response
   const replyTo = typeof b.replyTo === 'string' ? b.replyTo.trim() : '';
   if (replyTo && (replyTo.length > 254 || !EMAIL.test(replyTo))) return json({ error: 'Enter a valid e-mail address, or leave it empty.' }, 400);
   const tooMany = () => json({ error: 'Too many messages today. Try again tomorrow.' }, 429);
-  if (!(await d.store.bumpLimit(ipKey(ipOf(request)), day, CONTACT_PER_DAY))) return tooMany();
+  if (!(await d.store.bumpLimit(ipKey(d.env, 'contact', ipOf(request)), day, CONTACT_PER_DAY))) return tooMany();
+  // Logged in: limited per account (and per IP). The shared daily pool is only for senders without a login, so they cannot use it up for account holders.
   if (who && !(await d.store.bumpLimit('contact-uid-' + who.uid, day, CONTACT_PER_DAY))) return tooMany();
-  if (!(await d.store.bumpLimit('contact-all', day, CONTACT_ALL_PER_DAY))) return tooMany();
+  if (!who && !(await d.store.bumpLimit('contact-anon', day, CONTACT_ALL_PER_DAY))) return tooMany();
   await d.store.addContactMessage({ at: now, uid: who?.uid ?? null, accountEmail: who?.email || null, replyTo: replyTo || null, message });
   return json({ ok: true });
 }

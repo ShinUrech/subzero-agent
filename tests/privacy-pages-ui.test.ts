@@ -66,6 +66,9 @@ describe('/privacy', () => {
     // files turned into rows on the device, and the agent's page text and choices (never field values)
     for (const w of ['Stripe customer and subscription codes', 'prices and their currency', 'came from the example statement', 'still showed a charge after that day',
       'text recognition that runs on your device', 'checkboxes and dropdown options', 'a little of the page\'s text', 'The value of a form field', 'Chose "Too expensive" in "Reason"']) expect(text).toContain(w);
+    // /pilot and /survey keep their answers (and the optional e-mail) in local storage; the IP count is a code, not called one-way (a plain hash can be reversed)
+    for (const w of ['keep your answers (and the e-mail address, if you give one) in this browser\'s local storage', 'clear this site\'s data', 'a code made from your IP address, not the address itself', 'counts tries to open it']) expect(text).toContain(w);
+    expect(text).not.toContain('one-way code made from your IP');
     await p.locator('#agent-by', { hasText: 'Kernel' }).waitFor();
     expect(await p.locator('#agent-by').innerText()).toBe('on this site: Kernel');
     expect(errors).toEqual([]);
@@ -223,10 +226,16 @@ describe('/preview simulates the same', () => {
     const t = await p.locator('#team-lists').innerText();
     expect(t).toContain('May be e-mailed about Subzero (3)');
     expect(t).toContain('ada@example.org');
+    expect(t).toContain('Opted in, address not confirmed (2)');
+    expect(t).toContain('finn@example.org');
     expect(t).toContain('Deletion requests (1)');
     expect(t).toContain('Nothing is deleted automatically');
-    expect(t).toContain('Messages from the contact form (1)');
-    expect(await p.locator('#sub').innerText()).toContain('3 may be e-mailed (opted in, address confirmed)');
+    for (const step of ['contactMessages with that uid or account e-mail', 'limits/contact-uid-{uid}_*', 'stripeCustomer', 'delete deletionRequests/{uid} last']) expect(t).toContain(step);
+    const del = p.locator('#team-lists table').nth(2);                       // the deletion requests: how many contact messages carry that account
+    expect(await del.locator('th').allInnerTexts()).toEqual(['E-mail', 'Account id', 'Asked on', 'Contact messages']);
+    expect(await del.locator('tbody tr td').last().innerText()).toBe('1');
+    expect(t).toContain('Messages from the contact form (2)');
+    expect(await p.locator('#sub').innerText()).toContain('3 may be e-mailed (opted in, address confirmed), 2 opted in without confirming');
     expect(errors).toEqual([]);
     await p.context().close();
   });

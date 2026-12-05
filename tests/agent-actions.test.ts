@@ -161,13 +161,35 @@ describe('choose: radio buttons, dropdowns and checkboxes, gated by the owner', 
     expect(g.asked).toEqual([]);
   }, 30_000);
 
-  it('a custom (ARIA) dropdown: opens it, then clicks the option', async () => {
-    await page.setContent(`<div role="combobox" aria-label="Reason" aria-expanded="false" tabindex="0" onclick="document.getElementById('lb').hidden=false;this.setAttribute('aria-expanded','true')">Pick one</div>
+  it('a custom (ARIA) dropdown: opens it, then clicks the option in the list it controls', async () => {
+    await page.setContent(`<div role="combobox" aria-label="Reason" aria-controls="lb" aria-expanded="false" tabindex="0" onclick="document.getElementById('lb').hidden=false;this.setAttribute('aria-expanded','true')">Pick one</div>
       <ul role="listbox" id="lb" hidden><li role="option" onclick="document.title=this.textContent">Too expensive</li><li role="option">Other</li></ul>`);
     const { c } = gated();
     await choose(page, 'Reason', 'Too expensive', 'x', c);
     expect(await page.title()).toBe('Too expensive');
   }, 30_000);
+
+  it('a custom dropdown never clicks an option of the same name in another list on the page', async () => {
+    const LISTS = `<ul role="listbox" aria-label="Keep my data?"><li role="option" onclick="document.title='wrong list'">Yes</li><li role="option">No</li></ul>
+      <div role="combobox" aria-label="Reason" aria-controls="r-lb" tabindex="0" onclick="document.getElementById('r-lb').hidden=false">Pick one</div>
+      <ul role="listbox" id="r-lb" hidden><li role="option" onclick="document.title='reason yes'">Yes</li></ul>`;
+    await page.setContent(LISTS);
+    const g = gated();
+    expect(await choose(page, 'Reason', 'Yes', 'x', g.c)).not.toContain('Could not');
+    expect(await page.title()).toBe('reason yes');                         // the earlier "Keep my data?" list comes first on the page, but is not the one asked for
+    expect(g.logs.at(-1)).toMatchObject({ kind: 'choose', name: 'Reason', option: 'Yes' });
+    // a listbox: its own options only
+    await page.setContent(LISTS.replace('aria-label="Keep my data?"', 'aria-label="Other list"') + '<ul role="listbox" aria-label="Pause instead?"><li role="option" onclick="document.title=\'pause yes\'">Yes</li></ul>');
+    await choose(page, 'Pause instead?', 'Yes', 'x', gated().c);
+    expect(await page.title()).toBe('pause yes');
+    // a combobox that names no popup, with "Yes" only in another list: refused, nothing clicked
+    await page.setContent(`<ul role="listbox" aria-label="Keep my data?"><li role="option" onclick="document.title='wrong list'">Yes</li></ul>
+      <div role="combobox" aria-label="Reason" tabindex="0">Pick one</div>`);
+    const r = gated();
+    expect(await choose(page, 'Reason', 'Yes', 'x', r.c)).toContain('that dropdown has no such option');
+    expect(await page.title()).not.toBe('wrong list');
+    expect(r.logs.at(-1)).toMatchObject({ kind: 'refused', why: 'no such option in that dropdown' });
+  }, 60_000);
 
   it('without an owner gate (guarded flows) a choice is made, but never on the stop page', async () => {
     await page.setContent(SURVEY);

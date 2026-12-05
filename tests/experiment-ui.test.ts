@@ -148,6 +148,46 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
+  it('back from Stripe without its links (browser Back that reloads, or the tab closed and opened later): the price questions, once', async () => {
+    const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
+    await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: `${base}/fake-stripe` })));
+    await p.route('**/fake-stripe', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Stripe Checkout (fake)</h1>' }));
+    await sample(p);
+    await p.locator('a.offer').click();
+    await p.waitForURL(/fake-stripe/);
+    await p.goto(base + '/');                                             // no ?checkout=: neither Stripe's back link nor its success page
+    await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
+    await p.getByRole('button', { name: 'Skip' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_cancelled', paid: false });
+    expect(m.events.find((e) => e.type === 'checkout_cancelled')!.props).toEqual({ via: 'back' });
+    expect(await p.evaluate(() => localStorage.getItem('sz-offer-pending'))).toBeNull();
+    await p.reload();                                                     // the mark is gone: a later visit does not count another cancel
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.clock.runFor(1000);
+    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
+    await p.context().close();
+  });
+
+  it('back from Stripe into the back/forward cache: the stale "Opening checkout…" makes way for the price questions, then the ad again', async () => {
+    const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
+    await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: '#fake-stripe' })));   // a jump within the page: the document stays as it was, like one restored from the cache
+    await sample(p);
+    await p.locator('a.offer').click();
+    await p.locator('#modal h2', { hasText: 'Opening checkout' }).waitFor();
+    await expect.poll(() => p.evaluate(() => localStorage.getItem('sz-offer-pending'))).not.toBeNull();
+    await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await p.locator('#modal h2', { hasText: 'No problem' }).waitFor();
+    expect(await p.locator('#modal h2', { hasText: 'Opening checkout' }).count()).toBe(0);
+    await p.getByRole('button', { name: 'Skip' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_cancelled', paid: false });
+    expect(m.events.find((e) => e.type === 'checkout_cancelled')!.props).toEqual({ via: 'back' });
+    await p.locator('.adframe').waitFor();                                // back to the ad, as after a checkout that could not open
+    await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));   // no mark left: nothing more
+    await p.clock.runFor(1000);
+    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
+    await p.context().close();
+  });
+
   it('when the checkout cannot open, the offer-clicker gets the price questions after OK, then the ad again, and is not asked twice', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ error: 'Payments are not set up yet.' }, 503)));

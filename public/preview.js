@@ -187,9 +187,11 @@
   const results = () => ({
     accounts: 120, contactable: 3, balanced: true,
     // made-up team lists (same shape as GET /api/results): who may be e-mailed, deletion requests, /contact messages
-    contact: { optedIn: 9, unverified: 5, deletionRequested: 1, list: [{ email: 'ada@example.org', at: Date.now() - 864e5 }, { email: 'ben@example.org', at: Date.now() - 2 * 864e5 }, { email: 'chloe@example.org', at: Date.now() - 3 * 864e5 }] },
+    contact: { optedIn: 6, unverified: 2, deletionRequested: 1, list: [{ email: 'ada@example.org', at: Date.now() - 864e5, confirmed: true }, { email: 'ben@example.org', at: Date.now() - 2 * 864e5, confirmed: true }, { email: 'chloe@example.org', at: Date.now() - 3 * 864e5, confirmed: true }],
+      unconfirmed: [{ email: 'finn@example.org', at: Date.now() - 5 * 864e5, confirmed: false }, { email: 'gia@example.org', at: Date.now() - 6 * 864e5, confirmed: false }] },
     deletionRequests: [{ uid: 'preview-u7', email: 'dan@example.org', at: Date.now() - 4 * 36e5 }],
-    contactMessages: [{ at: Date.now() - 2 * 36e5, uid: null, accountEmail: null, replyTo: 'eve@example.org', message: 'Made-up message: does Subzero work with PostFinance PDFs?' }],
+    contactMessages: [{ at: Date.now() - 2 * 36e5, uid: null, accountEmail: null, replyTo: 'eve@example.org', message: 'Made-up message: does Subzero work with PostFinance PDFs?' },
+      { at: Date.now() - 5 * 36e5, uid: 'preview-u7', accountEmail: 'dan@example.org', replyTo: null, message: 'Made-up message: please delete my answers too.' }],
     guess: { guesses: 52, compared: 48, guessCount: { n: 48, median: 4, mean: 4.3 }, foundCount: { n: 48, median: 6, mean: 6.4 }, gapCount: { n: 48, median: 2, mean: 2.1 }, foundMore: wilson(36, 48), guessChf: { n: 40, median: 45, mean: 52.1 }, foundChf: { n: 40, median: 74, mean: 81.5 }, gapChf: { n: 40, median: 24.5, mean: 29.4 } },
     habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
     moments: previewMoments(),   // made-up summaries of the feedback moments, same shape as `moments` from GET /api/results

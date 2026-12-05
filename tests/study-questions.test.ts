@@ -28,7 +28,7 @@ describe('study questions', () => {
     expect(price.intro).toBe('Subzero is free with ads. Premium removes the ads. Everything else, cancelling included, is the same for everyone.');
     expect(label('plan_choice', 'premium_290')).toBe('Premium, a monthly subscription (no ads)');
     expect(JSON.stringify(json)).not.toMatch(/cancels for you/i);
-    expect(label('premium_features', 'agent')).toBe('Subzero cancels for me (included for everyone today)');
+    expect(label('premium_features', 'agent')).toBe('Subzero cancels for me (same for every plan)');
   });
 
   it('features that do not exist are asked as hypotheticals and say so', () => {

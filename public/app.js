@@ -143,8 +143,30 @@
     render(); foot();
     await signup;
     const q = new URLSearchParams(location.search).get('checkout');
-    if (q) { history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') { track('checkout_cancelled'); SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); } }
+    if (q) { offerPending(false); history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') leftCheckout(); }
+    else if (offerPending(false)) leftCheckout('back');   // went to Stripe, came back without its links (browser Back, or the tab closed and opened later)
   }
+  /** Left the checkout without paying: through Stripe's back link (?checkout=cancel), or (via 'back') any other way. The price questions, as after a cancel. */
+  function leftCheckout(via) { track('checkout_cancelled', via ? { via } : undefined); return SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); }
+  // Set just before going to Stripe; cleared by any way back. Kept per account e-mail, for a day (Stripe's checkout page expires after 24 hours).
+  const OFFER_KEY = 'sz-offer-pending', OFFER_MAX_MS = 864e5;
+  /** offerPending(true) marks this account as gone to Stripe; offerPending(false) clears the mark and says whether it was there (this account, under a day old). */
+  function offerPending(set) {
+    try {
+      if (set) { localStorage.setItem(OFFER_KEY, JSON.stringify({ at: Date.now(), email: me && me.email })); return true; }
+      const v = JSON.parse(localStorage.getItem(OFFER_KEY) || 'null');
+      localStorage.removeItem(OFFER_KEY);
+      return !!(v && me && v.email === me.email && Date.now() - v.at < OFFER_MAX_MS);
+    } catch { return false; }
+  }
+  let offerBack = null;   // where openOffer goes back to (the ad again, or on) if this page comes back from the back/forward cache
+  // Back from Stripe with the browser's Back button, the page restored as it was (still "Opening checkout…"): the price questions, then back to where it was.
+  addEventListener('pageshow', async (e) => {
+    if (!e.persisted || !me || !offerPending(false)) return;
+    const back = offerBack; offerBack = null;
+    await leftCheckout('back');
+    if (back) back(); else close();
+  });
   async function afterCheckout() {
     // The mandatory final feedback owns the screen: nothing here may replace it with a dialog that can be closed. Wait until it is answered (or the user logs out).
     if (gate) await gate;
@@ -279,11 +301,12 @@
       dismissed = ok;   // closed with Escape or a click outside: the same as OK (the questions, then back)
       return;
     }
+    offerPending(true); offerBack = back || null;
     location.href = r.data.url;
   }
 
   // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout (confirmed or not yet),
-  // back from a cancelled one, after a checkout that could not open, or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
+  // back from a cancelled one (Stripe's link, or the browser's Back button / a later visit: see offerPending), after a checkout that could not open, or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
   // found subscriptions (moment "results") after the results, see readStatement.
   /** Before a statement is chosen. `next` runs after the answer, the skip, or at once when this was asked before. */
   const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });

@@ -77,26 +77,29 @@
   // ---- the team's lists (item: accounts and privacy): who may be e-mailed, deletion requests (done by hand), /contact messages. Team only, like the rest of this page. ----
   const when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const teamLists = (d) => {
-    const c = d.contact, dels = d.deletionRequests || [], msgs = d.contactMessages || [];
+    const c = d.contact, dels = d.deletionRequests || [], msgs = d.contactMessages || [], unconf = (c && c.unconfirmed) || [];
     if (!c) return h('span');
     return h('div', { id: 'team-lists' },
       h('h2', { class: 'rs-sub' }, 'Contact list, deletion requests and messages'),
       h('h3', {}, 'May be e-mailed about Subzero (' + c.list.length + ')'),
-      h('p', { class: 'note' }, c.optedIn + ' people ticked "You may e-mail me about Subzero later". Listed here only once they confirmed their address with Firebase\'s link and did not ask for deletion: ' + c.unverified + ' have not confirmed yet, ' + c.deletionRequested + ' asked for deletion.'),
+      h('p', { class: 'note' }, c.optedIn + ' people ticked "You may e-mail me about Subzero later". Listed here once they confirmed their address with Firebase\'s link and did not ask for deletion: ' + c.unverified + ' have not confirmed yet, ' + c.deletionRequested + ' asked for deletion.'),
       c.list.length ? table(['E-mail', 'Opted in'], c.list.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody yet.'),
+      h('h3', {}, 'Opted in, address not confirmed (' + unconf.length + ')'),
+      h('p', { class: 'note' }, 'Ticked the box but never clicked Firebase\'s confirmation link (accounts made before that e-mail existed never got one), and did not ask for deletion. The address may be mistyped or not theirs: decide for yourselves, or ask them to confirm it first.'),
+      unconf.length ? table(['E-mail', 'Opted in'], unconf.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody.'),
       h('h3', {}, 'Deletion requests (' + dels.length + ')'),
-      h('p', { class: 'note' }, 'From "Delete my data" in the account menu. Nothing is deleted automatically: delete the account and its data by hand (the Firebase Authentication user; in Firestore users/{uid}, subs/{uid}, the events and agentRuns with that uid, agentDays/{uid}_*; the Sheet row), then tell the person.'),
-      dels.length ? table(['E-mail', 'Account id', 'Asked on'], dels.map((x) => [x.email, x.uid, when(x.at)])) : h('p', { class: 'note' }, 'None.'),
-      h('h3', {}, 'Messages from the contact form (' + msgs.length + (msgs.length >= 200 ? ', newest 200' : '') + ')'),
+      h('p', { class: 'note' }, 'From "Delete my data" in the account menu. Nothing is deleted automatically: delete the account and its data by hand (the Firebase Authentication user; in Firestore users/{uid}, subs/{uid}, the events and agentRuns with that uid, agentDays/{uid}_*, the contactMessages with that uid or account e-mail, limits/contact-uid-{uid}_*; the Sheet row; in Stripe\'s test dashboard, the customer named in users/{uid} stripeCustomer if there is one), tell the person, then delete deletionRequests/{uid} last: it is what keeps the request on this list.'),
+      dels.length ? table(['E-mail', 'Account id', 'Asked on', 'Contact messages'], dels.map((x) => [x.email, x.uid, when(x.at), msgs.filter((m) => m.uid === x.uid || (x.email && m.accountEmail === x.email)).length])) : h('p', { class: 'note' }, 'None.'),
+      h('h3', {}, 'Messages from the contact form (' + msgs.length + ')'),
       msgs.length ? h('ul', { class: 'rs-msgs' }, msgs.map((m) => h('li', {}, h('b', {}, when(m.at)), ' · ', m.accountEmail ? 'account ' + m.accountEmail : 'not logged in', m.replyTo ? ' · reply to ' + m.replyTo : ' · no reply address', h('br'), m.message))) : h('p', { class: 'note' }, 'None.'));
   };
   $('f').addEventListener('submit', async (e) => {
     e.preventDefault(); $('err').textContent = ''; $('code').removeAttribute('aria-invalid');
     const r = await fetch('/api/results', { headers: { 'x-admin-code': $('code').value } }).catch(() => null);
-    if (!r || !r.ok) { $('err').textContent = r && r.status === 401 ? 'Wrong code.' : 'Not available right now.'; $('code').setAttribute('aria-invalid', 'true'); return; }
+    if (!r || !r.ok) { $('err').textContent = r && r.status === 401 ? 'Wrong code.' : r && r.status === 429 ? 'Too many tries from this network today. Try again tomorrow.' : 'Not available right now.'; $('code').setAttribute('aria-invalid', 'true'); return; }
     const d = await r.json();
     await loadLabels();
-    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' may be e-mailed (opted in, address confirmed) · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
+    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' may be e-mailed (opted in, address confirmed), ' + ((d.contact && d.contact.unconfirmed) || []).length + ' opted in without confirming · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
     $('out').replaceChildren(
       h('h3', {}, 'Who clicked "Remove ads", by price (share of people who saw the offer)'),
       table(['Price (CHF / month)', 'Accounts', 'Saw offer', 'Clicked the offer', 'Reached checkout', 'Paid (test)', 'Plan ended later'], d.arms.map((a) => [a.priceChf.toFixed(2), a.accounts, a.sawOffer, pc(a.clickedOffer), pc(a.reachedCheckout), pc(a.paidTest), a.planEnded ?? 0])),
