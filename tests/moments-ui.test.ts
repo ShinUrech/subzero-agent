@@ -165,7 +165,7 @@ describe('moments kit', () => {
     await p.getByRole('button', { name: 'Yes, show me how' }).click();
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByRole('button', { name: 'I cancelled it' }).click();
-    await expect.poll(() => p.evaluate(() => (window as never as { __runs: string[] }).__runs)).toEqual(['signup', 'guess', 'results', 'price:ad_continue', 'cancel:cancelled']);
+    await expect.poll(() => p.evaluate(() => (window as never as { __runs: string[] }).__runs)).toEqual(['signup', 'guess', 'sample', 'results', 'price:ad_continue', 'cancel:cancelled']);   // sample: why the sample statement (Dec 2026)
     await p.context().close();
   });
 

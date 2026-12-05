@@ -67,20 +67,22 @@ const run = (p: Page, ctx: Record<string, unknown>) => p.evaluate((c) => (window
 const sent = (events: Ev[]) => events.filter((e) => e.type === 'm_cancel').map((e) => e.props);
 
 describe('moment cancel', () => {
-  it('after the checklist ("I cancelled it"): the four questions, one m_cancel event with the context, then closed and remembered', async () => {
+  it('after the checklist ("I cancelled it"): the five questions, one m_cancel event with the context, then closed and remembered', async () => {
     const { p, events } = await openApp();
     await viaChecklist(p);
     await p.getByRole('button', { name: 'I cancelled it' }).click();
     await dlg(p).waitFor();
     const text = await p.locator('#modal').innerText();
     expect(text).not.toMatch(/Subzero (has )?cancelled/i);               // nothing is cancelled by Subzero
-    expect(await p.locator('#modal .mm-q').count()).toBe(4);
+    expect(await p.locator('#modal .mm-q').count()).toBe(5);              // seq_cancel first (the pilot's task 3 ease question, Dec 2026)
+    expect(await p.locator('[data-q="seq_cancel"] input').count()).toBe(7);
+    await p.locator('[data-q="seq_cancel"]').getByRole('radio', { name: /^6$/ }).check();
     await p.locator('[data-q="l_cancel_important"]').getByRole('radio', { name: /^4, / }).check();
     await p.locator('[data-q="l_agent_trust"]').getByRole('radio', { name: /^2, / }).check();
     await p.getByLabel('Do the steps, ask me before the final click').check();
     await p.getByLabel('It cancels the wrong thing').check(); await p.getByLabel('It gets stuck halfway').check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => sent(events)).toEqual([{ l_cancel_important: 4, l_agent_trust: 2, cancel_pref: 'confirm', cancel_worry: 'wrong, stuck', service: 'Netflix', via: 'checklist', outcome: 'cancelled' }]);
+    await expect.poll(() => sent(events)).toEqual([{ seq_cancel: 6, l_cancel_important: 4, l_agent_trust: 2, cancel_pref: 'confirm', cancel_worry: 'wrong, stuck', service: 'Netflix', via: 'checklist', outcome: 'cancelled' }]);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(await run(p, { service: 'Netflix', via: 'checklist', outcome: 'cancelled' })).toEqual({ status: 'done' });   // never again
     await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // the local mirror remembers across a reload
@@ -200,7 +202,7 @@ describe('moment cancel', () => {
       const b = p.getByRole('button', { name, exact: true }); await b.scrollIntoViewIfNeeded();
       const box = (await b.boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(390); expect(box.y + box.height).toBeLessThanOrEqual(700);
     }
-    for (const q of ['l_cancel_important', 'l_agent_trust', 'cancel_pref', 'cancel_worry']) {
+    for (const q of ['seq_cancel', 'l_cancel_important', 'l_agent_trust', 'cancel_pref', 'cancel_worry']) {
       const box = (await p.locator(`[data-q="${q}"]`).boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
     await p.getByRole('button', { name: 'Skip', exact: true }).click(); await open;

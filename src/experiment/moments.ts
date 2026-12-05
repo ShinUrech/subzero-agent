@@ -12,6 +12,7 @@ export const MOMENT_EVENTS = {
   results: ['m_results'],
   habits: ['habits'],
   cancel: ['m_cancel'],
+  sample: ['m_sample'],   // why the sample statement: asked once, when the sample is first picked
   price: ['m_price', 'survey'],   // "survey" = the post-checkout price survey from before the merge
   final: ['m_final'],
 } as const satisfies Record<string, readonly string[]>;
@@ -19,7 +20,7 @@ export type MomentId = keyof typeof MOMENT_EVENTS;
 export const MOMENT_IDS = Object.keys(MOMENT_EVENTS) as MomentId[];
 
 /** Event types the moments add to the /api/event allow-list (guess, guess_result, habits, survey are old ones and stay). */
-export const MOMENT_EVENT_TYPES = ['m_signup', 'm_privacy', 'm_results', 'sub_verdict', 'm_cancel', 'm_price', 'm_final'] as const;
+export const MOMENT_EVENT_TYPES = ['m_signup', 'm_privacy', 'm_results', 'sub_verdict', 'm_cancel', 'm_sample', 'm_price', 'm_final'] as const;
 
 /**
  * Moments this account has answered or skipped, from its own events. "final" is only done when answered (an {skipped:true} m_final does not count)

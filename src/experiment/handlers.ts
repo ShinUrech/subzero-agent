@@ -3,7 +3,7 @@
  * (store, token check, fetch, clock, env) passed in, so it runs the same on Vercel and in tests. Request bodies are never logged.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { handleAudit, type ModelCall } from '../hosted/audit-handler.js';
+import { COST_HEADER, handleAudit, type ModelCall } from '../hosted/audit-handler.js';
 import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
 import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
 import { ARMS, PRICE_CHF, VARIANTS, type Arm } from './plans.js';
@@ -13,7 +13,7 @@ import { mirrorToSheet, SHEET_EVENT_TYPES } from './sheet-row.js';
 import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 import type { StudyStore } from '../study/handler.js';
 import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_LOCK_MS } from '../hosted/agent-run.js';
-import { AgentLimit, type AgentKit } from '../hosted/agent-types.js';
+import { AgentLimit, END_STATES, type AgentKit, type AgentRun, type RunView } from '../hosted/agent-types.js';
 import { BrowserBusy } from '../hosted/browserbase.js';
 
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string } | null>;
@@ -64,7 +64,8 @@ const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_
  *    and 200 for the keys that hold a list joined by ", " (banks, tracking, ad_format, premium_features, cancel_worry; redacted, the privacy review's
  *    counts per kind such as "name 2, iban 1", up to ten kinds);
  *  - numbers: keys ending _count only as whole numbers 0..200 (checked first, so price_wrong_count is a count), keys ending _chf or starting price_ only from 0 to 1000,
- *    keys starting l_ (agree scale) only as whole numbers 1..5, nps only as a whole number 0..10; anything else is dropped, not clamped.
+ *    keys starting l_ (agree scale) or comfort_ only as whole numbers 1..5, seq_ (Single Ease Question) only as whole numbers 1..7, nps only as a whole number
+ *    0..10; anything else is dropped, not clamped.
  */
 const TEXT_KEYS = new Set(['comment', 'open_one_thing', 'open_worry', 'missed']);
 const LIST_KEYS = new Set(['banks', 'tracking', 'ad_format', 'premium_features', 'cancel_worry', 'redacted']);
@@ -86,7 +87,8 @@ const cleanProps = (p: unknown): EventProps | null => {
     else if (typeof v === 'number' && Number.isFinite(v)) {   // out-of-range answers are ignored
       if (k.endsWith('_count')) { if (whole(v, 0, 200)) out[k] = v; }   // before price_: price_wrong_count is a count
       else if (k.endsWith('_chf') || k.startsWith('price_')) { if (v >= 0 && v <= 1000) out[k] = v; }
-      else if (k.startsWith('l_')) { if (whole(v, 1, 5)) out[k] = v; }
+      else if (k.startsWith('l_') || k.startsWith('comfort_')) { if (whole(v, 1, 5)) out[k] = v; }   // agree and comfort scales
+      else if (k.startsWith('seq_')) { if (whole(v, 1, 7)) out[k] = v; }   // Single Ease Question
       else if (k === 'nps') { if (whole(v, 0, 10)) out[k] = v; }
       else out[k] = v;
     }
@@ -150,19 +152,38 @@ export async function handleSubs(request: Request, d: Deps): Promise<Response> {
 export const AUDITS_PER_DAY = 10;
 /** How the page prepared the statement: 'raw' (sent as it is, the default) or 'clean' (personal details removed on the device first, opt-in). Sent in the x-anon-mode header; anything else is not recorded. */
 const anonModeOf = (request: Request) => { const v = request.headers.get('x-anon-mode'); return v === 'raw' || v === 'clean' ? v : null; };
+/** Whose statement it is: 'own' (the user's file) or 'sample' (our made-up one). Sent in the x-statement header; anything else is not recorded. */
+const sourceOf = (request: Request) => { const v = request.headers.get('x-statement'); return v === 'own' || v === 'sample' ? v : null; };
 /** POST /api/audit for logged-in users: at most 10 statements a day each, then the statement reader from before. */
 export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelCall | null): Promise<Response> {
   const who = await authenticate(request, d.verify);
   if (!who) return json({ error: 'Please log in.' }, 401);
   if (!(await d.store.bumpAudit(who.uid, new Date(d.now()).toISOString().slice(0, 10), AUDITS_PER_DAY))) return json({ error: `Daily limit reached (${AUDITS_PER_DAY} statements). Try again tomorrow.` }, 429);
   const res = await handleAudit(request, { ...d.env, ACCESS_CODE: undefined } as never, call);
+  // the model's cost of this read comes in an internal header: recorded below, never sent on to the page
+  const cost = Number(res.headers.get(COST_HEADER) ?? NaN);
+  res.headers.delete(COST_HEADER);
   if (res.ok) {
     try {
       const out = await res.clone().json() as { subs?: unknown[]; stats?: { seconds?: number; files?: number } };
       const user = await d.store.getUser(who.uid);
-      const mode = anonModeOf(request);
-      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}) } });
+      const mode = anonModeOf(request), source = sourceOf(request);
+      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}), ...(source ? { statement: source } : {}), ...(Number.isFinite(cost) && cost >= 0 ? { cost_usd: cost } : {}) } });
       if (user) await copyToSheet(d, who.uid);
+    } catch { /* the answer still goes back to the user */ }
+  } else if (res.status !== 401 && res.status !== 429) {
+    // a read that failed (the study's "can Subzero read real files?"): the error the user saw, never anything from the file. The question
+    // "which sign means money going out?" (422 ambiguous-direction) is not a failure: the page asks and sends again.
+    try {
+      const out = await res.clone().json() as { error?: unknown; code?: unknown };
+      if (out.code !== 'ambiguous-direction') {
+        const user = await d.store.getUser(who.uid);
+        const mode = anonModeOf(request), source = sourceOf(request);
+        if (user) {
+          await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_failed', ts: d.now(), props: { status: res.status, error: typeof out.error === 'string' ? out.error.slice(0, 80) : '', ...(mode ? { anon_mode: mode } : {}), ...(source ? { statement: source } : {}) } });
+          await copyToSheet(d, who.uid);
+        }
+      }
     } catch { /* the answer still goes back to the user */ }
   }
   return res;
@@ -411,7 +432,22 @@ export async function handleAgent(request: Request, d: Deps): Promise<Response> 
   const now = d.now();
   const own = async (id: unknown) => { const r = typeof id === 'string' && id ? await kit.runs.get(id) : null; return r && r.uid === who.uid ? r : null; };
   const notFound = () => json({ error: 'Not found.' }, 404);
-  if (request.method === 'GET') { const r = await own(new URL(request.url).searchParams.get('id')); return r ? json(await expireIfOld(kit, r, now).catch(() => view(r))) : notFound(); }   // an overdue run is ended on read too
+  // When this request ended the run (finished, declined, stopped or failed), one agent_run event for the study: outcome, turns, minutes, model cost.
+  // Keyed by the run's random id, so a rare double record (two requests ending it at once) still counts once in the sheet. Never fails the answer.
+  const settle = async (before: AgentRun, out: RunView): Promise<Response> => {
+    if (!END_STATES.has(before.status) && END_STATES.has(out.status)) {
+      try {
+        const [r, user] = await Promise.all([kit.runs.get(before.id), d.store.getUser(who.uid)]);
+        const cost = r?.costUsd;
+        if (user) {
+          await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'agent_run', ts: d.now(), props: { run: before.id.slice(0, 40), status: out.status, service: before.service.slice(0, 80), turns_count: Math.min(200, Math.max(0, Math.round(r?.turns ?? before.turns ?? 0))), minutes: Math.round((d.now() - before.createdAt) / 6000) / 10, ...(typeof cost === 'number' && Number.isFinite(cost) ? { cost_usd: Math.round(cost * 1e4) / 1e4 } : {}) } });
+          await copyToSheet(d, who.uid);
+        }
+      } catch { /* the run's answer still goes back */ }
+    }
+    return json(out);
+  };
+  if (request.method === 'GET') { const r = await own(new URL(request.url).searchParams.get('id')); return r ? settle(r, await expireIfOld(kit, r, now).catch(() => view(r))) : notFound(); }   // an overdue run is ended on read too
   const b = await readJson(request, 2000);
   if (!b) return json({ error: 'Bad request.' }, 400);
   if (b.action === 'start') {
@@ -428,12 +464,12 @@ export async function handleAgent(request: Request, d: Deps): Promise<Response> 
   let run = await own(b.id);
   if (!run) return notFound();
   try {
-    if (b.action === 'go') return json(await goRun(kit, run, now));
-    if (b.action === 'decision') return json(await decideRun(kit, run, b.approve as boolean, now));
-    if (b.action === 'stop') return json(await stopRun(kit, run, now));
+    if (b.action === 'go') return settle(run, await goRun(kit, run, now));
+    if (b.action === 'decision') return settle(run, await decideRun(kit, run, b.approve as boolean, now));
+    if (b.action === 'stop') return settle(run, await stopRun(kit, run, now));
     // step: one at a time per run (the page may call again while a step is still working); re-read after the lock so the step starts from the latest state.
     if (!(await kit.runs.claim(run.id, now, STEP_LOCK_MS))) return json(view(run));
     run = (await kit.runs.get(run.id)) ?? run;
-    return json(await stepRun(kit, run, now));
+    return settle(run, await stepRun(kit, run, now));
   } catch { return json({ error: 'The agent hit an error. Try again, or use the checklist.', code: 'agent_error' }, 502); }
 }

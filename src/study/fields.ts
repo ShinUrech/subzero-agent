@@ -22,16 +22,16 @@ const PILOT: Field[] = [
   f('device', 'str', 'mobile or desktop', 10),
   f('tried_before', 'str', 'survey only: had they used Subzero before answering', 20),
   // warm-up
-  f('comfort_pre', 'num', '1-5 before seeing Subzero: how comfortable uploading a bank statement to a new app'),
+  f('comfort_pre', 'num', '1-5 before seeing Subzero: how comfortable uploading a bank statement to a new app (product: sign-up questions)'),
   // task 1: add your statement
-  f('t1_choice', 'str', 'own = their real statement, sample = the sample statement', 10),
-  f('t1_sample_reason', 'str', 'why the sample (privacy, no_file, effort, format, other)', 20),
-  f('t1_bank', 'str', 'which bank the statement came from', 20),
+  f('t1_choice', 'str', 'own = their real statement, sample = the sample statement (product: own once any own statement was read)', 10),
+  f('t1_sample_reason', 'str', 'why the sample (privacy, no_file, effort, format, other) (product: asked when the sample is first picked)', 20),
+  f('t1_bank', 'str', 'which bank the statement came from (product: results questions)', 20),
   f('t1_kind', 'str', 'csv, pdf, scan (PDF read with OCR), image (photo, OCR), text; several joined with +', 10),
   f('t1_files', 'num', 'number of files'),
   f('t1_read_ok', 'bool', 'the file(s) could be read and redacted'),
   f('t1_error', 'str', 'error shown when it could not (no file names)', 160),
-  f('t1_attempts', 'num', 'files tried before one was read'),
+  f('t1_attempts', 'num', 'files tried before one was read (product: every statement read tried, failed or not)'),
   f('t1_ms', 'num', 'time reading and redacting took (incl. OCR), milliseconds'),
   f('t1_rows_read', 'num', 'rows in the statement'),
   f('t1_rows_sent', 'num', 'rows that would leave the device (the whole redacted statement since the redactor; before: regular payments only)'),
@@ -44,8 +44,8 @@ const PILOT: Field[] = [
   f('t1_opened_rows', 'bool', 'opened "show exactly what will be sent"'),
   f('t1_privacy', 'str', 'continued or stopped on the privacy screen', 10),
   f('t1_seconds', 'num', 'seconds on task 1'),
-  f('trust_device', 'num', '1-5 after the privacy screen: own statement = my private details stayed on my device; sample = I would trust it with my own statement (split them by t1_choice)'),
-  f('comfort_post', 'num', '1-5 after the privacy screen: comfortable using my real statement with Subzero'),
+  f('trust_device', 'num', '1-5 after the privacy screen: own statement = my private details stayed on my device; sample = I would trust it with my own statement (split them by t1_choice); product: l_priv_trust of the privacy questions, asked only when personal details are removed on the device'),
+  f('comfort_post', 'num', '1-5 after the privacy screen: comfortable using my real statement with Subzero (product: results questions, after the list)'),
   // task 2: check the list
   f('t2_engine', 'str', 'who named the subscriptions: ai or local (rules in the browser)', 10),
   f('t2_found', 'num', 'subscriptions Subzero listed'),
@@ -56,7 +56,7 @@ const PILOT: Field[] = [
   f('t2_missed_names', 'str', 'names of the missed ones, as typed', 200),
   f('subs_found', 'str', 'what Subzero listed: name price/cycle [✓ correct | ✗ not a subscription | ~ wrong price]', 600),
   f('t2_seconds', 'num', 'seconds on task 2'),
-  f('t2_seq', 'num', '1-7 single ease question for task 2'),
+  f('t2_seq', 'num', '1-7 single ease question for task 2 (product: getting the list, results questions)'),
   // task 3: cancel one
   f('t3_service', 'str', 'which subscription they chose to cancel', 60),
   f('t3_agent_first', 'bool', 'the "cancel it for me" card was shown on the left (random 50/50)'),
@@ -64,7 +64,7 @@ const PILOT: Field[] = [
   f('t3_approved', 'str', 'agent only: yes/no at the final-click question', 5),
   f('t3_completed', 'bool', 'reached the end of the cancellation (simulated)'),
   f('t3_seconds', 'num', 'seconds on task 3'),
-  f('t3_seq', 'num', '1-7 single ease question for task 3'),
+  f('t3_seq', 'num', '1-7 single ease question for task 3 (product: cancelling, cancel questions)'),
 ];
 
 interface Q { id: string; type: string; max?: number; text?: string }
@@ -97,7 +97,26 @@ const MVP: Field[] = [
   f('mvp_surprise_chf', 'num', 'product habits card: amount of that charge in CHF'),
   f('mvp_cancel_outcome', 'str', 'product: cancelled or not_cancelled, for the cancellation asked about', 20),
   f('mvp_final_forced', 'bool', 'product: the final feedback was answered when it had become mandatory'),
-  f('mvp_skipped', 'str', 'product: question moments skipped and never answered later (signup, guess, privacy, results, habits, cancel, price, final)', 80),
+  f('mvp_skipped', 'str', 'product: question moments skipped and never answered later (signup, guess, privacy, results, habits, cancel, sample, price, final)', 80),
+  // Dec 2026: the product is the study (the pilot is no longer developed). Own or sample for every read, the pricing funnel, and what reading and
+  // cancelling cost. The pilot's own questions the product now asks fill the pilot's columns (comfort_pre/post, trust_device, t1_bank, t1_sample_reason,
+  // t2_seq, t3_seq, unwanted_charge); t1_choice comes from every read, not only the opt-in privacy screen.
+  f('mvp_own_reads', 'num', 'product: reads of the user\'s own statement (from Dec 2026; t1_choice = own as soon as one)'),
+  f('mvp_sample_reads', 'num', 'product: reads of the sample statement (from Dec 2026)'),
+  f('mvp_read_seconds', 'num', 'product: seconds the last statement read took'),
+  f('mvp_ai_cost_usd', 'num', 'product: what the AI model cost for all statement reads of this account, US$ (from Dec 2026)'),
+  f('mvp_read_errors', 'num', 'product: statement reads that failed (from Dec 2026; the last error is in t1_error, the tries in t1_attempts)'),
+  f('mvp_ads_started', 'num', 'product pricing: ads that started playing'),
+  f('mvp_ads_finished', 'num', 'product pricing: ads watched to the end'),
+  f('mvp_offers_shown', 'num', 'product pricing: times the remove-ads offer was shown (price = mvp_price_chf)'),
+  f('mvp_offer_clicks', 'num', 'product pricing: times the offer was clicked'),
+  f('mvp_checkouts_started', 'num', 'product pricing: Stripe test checkouts opened (paid one = mvp_paid)'),
+  f('mvp_checkouts_cancelled', 'num', 'product pricing: checkouts left without paying'),
+  f('mvp_agent_runs', 'num', 'product: "Cancel it for me" agent runs that ended (from Dec 2026)'),
+  f('mvp_agent_finished', 'num', 'product: agent runs that went through to the end (status finished)'),
+  f('mvp_agent_last', 'str', 'product: how the last agent run ended: finished, declined (said no to a click), stopped or failed', 12),
+  f('mvp_agent_minutes', 'num', 'product: minutes of all agent runs together'),
+  f('mvp_agent_cost_usd', 'num', 'product: what the AI model cost for all agent runs, US$'),
 ];
 
 export const FIELDS: Field[] = [...PILOT, ...QUESTIONS, ...MVP];

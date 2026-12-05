@@ -113,7 +113,7 @@ describe('moment privacy: the strip on the review screen', () => {
     expect(mp(events).length).toBe(1);
     await p.context().close();
 
-    const other = await openApp({ session: { done: ['signup', 'guess', 'privacy'] } });
+    const other = await openApp({ session: { done: ['signup', 'guess', 'sample', 'privacy'] } });   // sample: the why-the-sample question (Dec 2026) is answered too
     await review(other.p);
     await other.p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
     expect(await other.p.locator('#pv-feedback .mm-strip').count()).toBe(0);

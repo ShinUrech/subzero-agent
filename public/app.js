@@ -225,6 +225,8 @@
   // found subscriptions (moment "results") after the results, see readStatement.
   /** Before a statement is chosen. `next` runs after the answer, the skip, or at once when this was asked before. */
   const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });
+  // Moment "sample": why the sample statement instead of their own (once per account; the moment always settles, so the sample is always read after it).
+  const askSample = (next) => SZMoments.run('sample').then(() => next());
 
   // ---- uploading ----
   // Several statements can be added (other months, accounts or banks). By DEFAULT (box not ticked) they are CSV or PDF and sent as they are (a PDF as rows of
@@ -235,6 +237,7 @@
   // anon_mode ('raw' | 'clean') is recorded with the read (x-anon-mode header -> statement_read) and with the events of the clean path.
   const MAX_FILES = 5, MAX_TOTAL = 15_000_000, MAX_RAW = 1_000_000;   // MAX_RAW: what the server takes per file (src/hosted/audit-handler.ts)
   const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
+  let readSource = 'own';   // whether the statement being read is the user's own file or the sample (x-statement header: recorded with the read)
   let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
   let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
   async function pick(list) {
@@ -264,6 +267,7 @@
       catch (e) { close(); auditErr = fileErr(e); return render(); }
       close();
     }
+    readSource = sample ? 'sample' : 'own';
     readStatement(csvs, 'raw');   // `picked` stays until the read worked, so an error can name the file
   }
   // ---- "which sign means money going out?" ----
@@ -319,7 +323,7 @@
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
       track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText });
-      close(); readStatement(st.text, 'clean');   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
+      close(); readSource = sample ? 'sample' : 'own'; readStatement(st.text, 'clean');   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
       SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
@@ -393,7 +397,7 @@
           h('button', { disabled: !picked.length, onclick: () => askGuess(() => readNow()) }, 'Read my statement'),
           h('button', { class: 'ghost', onclick: openAnonymise }, 'What happens to my statement?'),
           h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
-        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); askGuess(() => fetch('/sample.csv').then((r) => r.text()).then((t) => readNow(t))); } }, 'Use a sample statement'),
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); askGuess(() => askSample(() => fetch('/sample.csv').then((r) => r.text()).then((t) => readNow(t)))); } }, 'Use a sample statement'),
           subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
@@ -418,7 +422,7 @@
     auditErr = ''; stage = 'reading'; render();
     if (!spending) declinedOffer = false;   // only the ad of THIS read counts as "carried on without the offer"
     const adDone = spending ? Promise.resolve() : playAd('statement');   // the ad plays while the statement is read (not again on the resend)
-    const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode }, keepalive: false });
+    const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode, 'x-statement': readSource }, keepalive: false });
     await adDone;
     const r = await res;
     if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }

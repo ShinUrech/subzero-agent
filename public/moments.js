@@ -14,7 +14,7 @@
     return e;
   };
   // Which event types mean "answered or skipped". Same table as src/experiment/moments.ts (tests/moments-contract.test.ts keeps them equal).
-  const DONE_EVENT = { signup: ['m_signup'], guess: ['guess'], privacy: ['m_privacy'], results: ['m_results'], habits: ['habits'], cancel: ['m_cancel'], price: ['m_price', 'survey'], final: ['m_final'] };
+  const DONE_EVENT = { signup: ['m_signup'], guess: ['guess'], privacy: ['m_privacy'], results: ['m_results'], habits: ['habits'], cancel: ['m_cancel'], sample: ['m_sample'], price: ['m_price', 'survey'], final: ['m_final'] };
   const NONE = /^(none|nothing)$/;
   // A chip must not break at the hyphen of "Employed part-time": a non-breaking hyphen (U+2011) between letters. Display only; the option id (the stored value) is untouched.
   const noBreak = (t) => String(t).replace(/(?<=\p{L})-(?=\p{L})/gu, '\u2011');
@@ -33,7 +33,7 @@
   // ---- the questions, fetched once ----
   function questions() {
     if (!qsPromise) {
-      const load = fetch('/study-questions.json').then((r) => r.json()).then((j) => ({ likert: j.likert, byId: Object.fromEntries(j.sections.flatMap((s) => s.questions).map((q) => [q.id, q])) }));
+      const load = fetch('/study-questions.json').then((r) => r.json()).then((j) => ({ likert: j.likert, byId: Object.fromEntries(j.sections.flatMap((s) => s.questions).concat((j.product && j.product.questions) || []).map((q) => [q.id, q])) }));   // product: questions only the moments ask
       const stalled = new Promise((r) => setTimeout(() => r(null), 10_000));       // a stalled request must not hold a moment forever
       qsPromise = Promise.race([load, stalled]).catch(() => null).then((v) => { if (!v) qsPromise = null; return v; });
     }
@@ -62,15 +62,16 @@
       });
       return h('fieldset', { class: 'mm-q', 'data-q': q.id }, legend, h('div', { class: 'mm-opts' + (opts.length > 6 ? ' mm-grid' : '') }, opts));   // more than 6 choices: a 2-column grid (moments.css)
     }
-    if (q.type === 'likert' || q.type === 'nps') {
-      const nps = q.type === 'nps', from = nps ? 0 : 1, to = nps ? 10 : 5, words = q.labels || likert || [];
+    // likert and scale: 1..5 with a word per point (scale brings its own words); seq: the Single Ease Question, 1..7, words at the ends only; nps: 0..10
+    if (q.type === 'likert' || q.type === 'scale' || q.type === 'seq' || q.type === 'nps') {
+      const nps = q.type === 'nps', seq = q.type === 'seq', bare = nps || seq, from = nps ? 0 : 1, to = nps ? 10 : seq ? 7 : 5, words = seq ? [] : q.labels || likert || [];
       const pts = Array.from({ length: to - from + 1 }, (_, k) => {
-        const v = from + k, i = h('input', { type: 'radio', name, value: String(v), 'aria-label': v + (!nps && words[k] ? ', ' + words[k] : '') });
+        const v = from + k, i = h('input', { type: 'radio', name, value: String(v), 'aria-label': v + (!bare && words[k] ? ', ' + words[k] : seq ? (v === 1 ? ', very difficult' : v === 7 ? ', very easy' : '') : '') });
         i.addEventListener('click', () => { if (answers[q.id] === v) { i.checked = false; set(undefined); } else set(v); });
-        return h('label', { class: 'mm-pt' }, i, h('span', {}, h('b', {}, String(v)), !nps && words[k] ? h('small', {}, words[k]) : false));
+        return h('label', { class: 'mm-pt' }, i, h('span', {}, h('b', {}, String(v)), !bare && words[k] ? h('small', {}, words[k]) : false));
       });
-      const ends = nps ? ['Not at all likely', 'Extremely likely'] : [words[0], words[words.length - 1]];
-      return h('fieldset', { class: 'mm-q', 'data-q': q.id }, legend, h('div', { class: 'mm-scale' + (nps ? ' nps' : '') }, pts), ends[0] ? h('div', { class: 'mm-ends' }, h('span', {}, ends[0]), h('span', {}, ends[1])) : false);
+      const ends = nps ? ['Not at all likely', 'Extremely likely'] : seq ? ['Very difficult', 'Very easy'] : [words[0], words[words.length - 1]];
+      return h('fieldset', { class: 'mm-q', 'data-q': q.id }, legend, h('div', { class: 'mm-scale' + (nps ? ' nps' : seq ? ' seq' : '') }, pts), ends[0] ? h('div', { class: 'mm-ends' }, h('span', {}, ends[0]), h('span', {}, ends[1])) : false);
     }
     if (q.type === 'number') {
       const eid = 'mm-e-' + q.id, err = h('small', { class: 'mm-qerr', role: 'alert', id: eid }), lo = q.min ?? 0, hi = q.max ?? 1e6;

@@ -1,6 +1,6 @@
 // Moment "results": right after the AI results appear (hook in app.js: SZMoments.run('results', { subs, found, currency, money, monthly, ... })).
 // A dialog (not an inline card: an ignored card would hold the dialog queue): for each subscription this read found, Right / Wrong / Wrong price, the ones it
-// missed (names only) and l_keep_list. Everything optional. Events: m_results (counts, so precision and recall can be computed) and one sub_verdict per marked
+// missed (names only), l_keep_list, then seq_list (1..7), comfort_post (1..5) and statement_bank (the pilot's task 1-2 questions). Everything optional. Events: m_results (counts, so precision and recall can be computed) and one sub_verdict per marked
 // subscription. Skip / Escape / Send with nothing = { skipped: true }. Remembered per account by the kit (m_results).
 // Also here: the habits card (moved from app.js, behaviour unchanged): 3 questions under the list (rarely used + cost, surprise charge, last cancellation),
 // drawn through SZMoments.onRender, remembered as the pseudo-moment "habits" (event "habits").
@@ -43,18 +43,24 @@
       });
       const missed = h('textarea', { id: 'rv-missed', class: 'mm-text', rows: '2', maxlength: '300', autocomplete: 'off', placeholder: 'For example: Disney+, a gym', 'aria-describedby': 'rv-missed-hint' });
       const keep = likert ? SZMoments.field(likert, answers, qs.likert, () => {}) : null;
+      // The pilot's task 1-2 questions, asked here because this is where they fit in the product: how easy getting the list was (seq_list, 1..7), how
+      // comfortable they now are with their real statement (comfort_post, the pair of comfort_pre at sign-up) and which bank the statement is from.
+      const LATER = ['seq_list', 'comfort_post', 'statement_bank'];
+      const later = LATER.map((id) => qs && qs.byId[id]).filter(Boolean).map((q) => SZMoments.field(q, answers, qs.likert, () => {}));
       const sendBtn = h('button', { type: 'submit' }, 'Send'), skipBtn = h('button', { type: 'button', class: 'ghost', onclick: () => end(true) }, 'Skip');
       const end = async (skip) => {
         if (ended) return;
         ended = true; sendBtn.disabled = skipBtn.disabled = true;
         const names = parseMissed(missed.value), keepAns = answers.l_keep_list, ids = Object.keys(marks).map(Number).sort((a, b) => a - b);
         let status = 'answered', props;
-        if (skip || (!ids.length && !names.length && keepAns == null)) { status = 'skipped'; props = { skipped: true }; }
+        const laterAns = LATER.filter((id) => answers[id] != null);
+        if (skip || (!ids.length && !names.length && keepAns == null && !laterAns.length)) { status = 'skipped'; props = { skipped: true }; }
         else {
           const count = (v) => ids.filter((i) => marks[i] === v).length;
           props = { found_count: whole(found.length), right_count: count('right'), wrong_count: count('wrong'), price_wrong_count: count('wrong_price'), missed_count: whole(names.length) };
           if (names.length) props.missed = names.join(', ');
           if (keepAns != null) props.l_keep_list = keepAns;
+          for (const id of laterAns) props[id] = answers[id];   // seq_list 1..7, comfort_post 1..5, statement_bank: option id
           if (ctx.anonMode === 'raw' || ctx.anonMode === 'clean') props.anon_mode = ctx.anonMode;   // how the statement was prepared: lets the dashboard split precision by it
         }
         // the marks first, then the answer: the server copies the row to the study sheet on m_results, with every mark already stored
@@ -74,6 +80,7 @@
       for (let k = 0; k < rows.length; k += per) groups.push(rows.slice(k, k + per));
       if (groups.length) groups[0].unshift(h('p', { class: 'rv-lead' }, 'Is each subscription we found right?'));
       groups.push([h('div', { class: 'mm-q' }, h('label', { for: 'rv-missed', class: 'mm-label' }, 'Did we miss any subscriptions you pay for? Name them, separated by commas (names only).'), missed, h('p', { class: 'mm-hint', id: 'rv-missed-hint' }, 'Service names only, please no personal names, e-mail addresses or account numbers. Your answer is stored with your account.')), keep || false]);
+      if (later.length) groups.push(later);
       const st = SZMoments.steps(groups, sendBtn, 'Send');
       const node = h('form', { class: 'mm rv' + (st.many ? ' mm-stepped' : ''), role: 'group', 'aria-labelledby': 'rv-title', novalidate: '', onsubmit: (e) => { e.preventDefault(); if (!st.last()) { st.next(); return; } end(false); } },
         h('h2', { id: 'rv-title', tabindex: '-1' }, 'Did we get your list right?'),

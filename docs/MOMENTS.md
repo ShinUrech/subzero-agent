@@ -2,7 +2,9 @@
 
 Test users test the full product and answer the pilot questions at the right moments. Every question is optional, every moment has a Skip, and a moment that was answered or skipped is remembered per account and never comes back. Wording, options and ids come from `public/study-questions.json` (reuse the ids; the likert scale is `likert` there). All answers go to Firebase through the normal event system (`POST /api/event`); when the sheet variables are set, the server also copies each account's answers to one row of the pilot's Google Sheet (`src/experiment/sheet-row.ts`, `docs/STUDY.md`). The page never talks to the sheet. Nothing from a bank statement is sent by the moments themselves (the statement goes to our server only through the upload, see "Upload paths" below): only choices, numbers, subscription names, prices and cycles.
 
-Dropped on purpose (do not ask): `subs_count`, `subs_spend`, `unwanted_charge`, `cancel_time` (the habits card covers it), `l_accurate`, `email` (the account has one; `followup_ok` is the permission to contact).
+Since Dec 2026 the product is the study (the pilot `/pilot` is no longer developed), so the pilot's questions the product did not ask are asked at their moment: `comfort_pre` and `unwanted_charge` at sign-up, `seq_list`, `comfort_post` and `statement_bank` in the results moment, `seq_cancel` in the cancel moment, and `sample_reason` in the new `sample` moment. Their wording is in `public/study-questions.json` under `product.questions` (not shown in `/survey`); the sheet copy puts them in the pilot's columns (`t2_seq`, `t3_seq`, `t1_bank`, `t1_sample_reason`; event keys may not hold a digit). The pilot's `trust_device` is the privacy moment's `l_priv_trust` (same question; the sheet fills both).
+
+Still not asked, on purpose: `subs_count`, `subs_spend` (the guess asks them as numbers; the sheet turns them into the pilot's options), `cancel_time` (the habits card asks it), `l_accurate` (marking each subscription measures it directly), `email` (the account has one; `followup_ok` is the permission to contact).
 
 ## The pieces
 | What | Where | Who may edit |
@@ -50,6 +52,7 @@ Server side first. `POST /api/session` returns `done: [moment ids]`, derived fro
 | `results` | `m_results` |
 | `habits` (the card inside the results moment) | `habits` |
 | `cancel` | `m_cancel` |
+| `sample` | `m_sample` |
 | `price` | `m_price` or the older `survey` |
 | `final` | `m_final` without `skipped: true`, or `finalAt` on the user |
 
@@ -59,7 +62,7 @@ The same table lives in `src/experiment/moments.ts` (`MOMENT_EVENTS`) and in `pu
 An event is `{ type, props }`; the request body is at most 4000 characters. The type must be in the allow-list. Props: at most **12**, keys match `^[a-z_]{1,32}$` (letters and underscores only, so no digits in key names), values are string, finite number, boolean or null (nothing nested; a nested value or a bad key rejects the whole event with 400).
 - Strings are clipped to **80** characters, except **280** for the free-text keys `comment`, `open_one_thing`, `open_worry`, `missed`, and **200** for the lists `banks`, `tracking`, `ad_format`, `premium_features`, `cancel_worry` (option ids joined by `", "`) and `redacted` (the privacy review's counts per kind, such as `"name 2, iban 1"`).
 - Free text (`comment`, `open_one_thing`, `open_worry`, `missed`): anything that looks like an e-mail address, an IBAN or a number of 7 or more digits is replaced by `[removed]` before it is stored (a safety net; the text boxes also ask people not to write personal data).
-- Numbers: keys ending `_count` only as whole numbers 0 to 200 (checked first, so `price_wrong_count` is a count); keys ending `_chf` or starting `price_` are kept only from 0 to 1000; keys starting `l_` only as whole numbers 1 to 5; `nps` only as a whole number 0 to 10. A value outside the rule is **dropped** (the event is still stored without it), not clamped. Other numbers pass as they are.
+- Numbers: keys ending `_count` only as whole numbers 0 to 200 (checked first, so `price_wrong_count` is a count); keys ending `_chf` or starting `price_` are kept only from 0 to 1000; keys starting `l_` or `comfort_` only as whole numbers 1 to 5; keys starting `seq_` (Single Ease Question) only as whole numbers 1 to 7; `nps` only as a whole number 0 to 10. A value outside the rule is **dropped** (the event is still stored without it), not clamped. Other numbers pass as they are.
 - The server stores `{ uid, arm, type, ts, props }`: the uid and the price group come from the login token, never from the props. `arm` is the price group (`p290|p390|p590`); the privacy screen is `variant` on the user (`review|summary`), returned by the session and sent by the privacy and final moments as a prop where documented.
 - New event types: `m_signup`, `m_privacy`, `m_results`, `sub_verdict`, `m_cancel`, `m_price`, `m_final`. Old ones stay: `guess`, `guess_result`, `habits`, `survey`, `privacy_review`, ...
 - `m_final` (without `skipped: true`) also calls `store.setFinal(uid, now)` once for the signed-in account (not again if `finalAt` is already set).
@@ -74,8 +77,8 @@ An event is `{ type, props }`; the request body is at most 4000 characters. The 
 
 ### 1. `signup`
 - Hook: `startSession()` in `app.js`, right after the account exists (every login; instant when done): `SZMoments.run('signup')`. Dialog (`#modal`). Queued first, before the final gate.
-- Questions: `occupation`, `age`, `country`, `banks`, `tracking`.
-- Event `m_signup`: `{ occupation?: option id, age?: option id, country?: option id, banks?: "id, id", tracking?: "id, id" }` or `{ skipped: true }`.
+- Questions: `occupation`, `age`, `country`, `banks`, `tracking`, `unwanted_charge`, `comfort_pre` (scale 1..5, before anything of Subzero is seen; `comfort_post` in the results moment is its pair). Three steps.
+- Event `m_signup`: `{ occupation?: option id, age?: option id, country?: option id, banks?: "id, id", tracking?: "id, id", unwanted_charge?: option id, comfort_pre?: 1..5 }` or `{ skipped: true }`.
 - Remembered: any `m_signup` event. Owned: `public/moments/signup.js`, `signup.css`, `tests/moment-signup-ui.test.ts`.
 
 ### 2. `guess` (implemented, moved from app.js)
@@ -89,6 +92,7 @@ An event is `{ type, props }`; the request body is at most 4000 characters. The 
   - the name field `#f-name` (label "Your name, as on the account", shown only while the box is ticked) is required for a real file, not for the sample statement; joint names are read as `/pilot` reads them. Without it the upload error area says "Type your name first (it is removed on this device)." and nothing is read or sent. The name stays in memory only: never sent, tracked, stored or logged; cleared once a read used it, when the box is unticked and on logout;
   - the statement is read on the device (`SZPrivacy.checkAny`, `readStatements` / `readSample`, `public/redact-io.js`): CSV/TXT, text PDF, scanned PDF and photos through text recognition (the OCR files in `public/vendor/tesseract` load only on this way). The holder's identifiers are replaced by tags such as `[NAME]`;
   - the privacy review screen (3 below) shows what was removed; on continue the redacted statement goes to `POST /api/audit` as `{ "statement": "<redacted text>" }` (one string, several files joined as `=== statement i of n ===` blocks, at most 150,000 characters; no `csvs` or `spending` with it), with `x-anon-mode: clean`. The server (`src/hosted/redacted.ts`) redacts it once more and the AI model reads it whole (no "which sign is money out?" question on this way). The answer has the same shape as the raw way's: `{ currency, subs, stats: { seconds, files } }`, errors `{ error }`. In `/preview` the mock in `public/preview.js` answers the same body with simple rules instead of a model.
+- Own statement or sample: the page sends `x-statement: own|sample` on `/api/audit` (since Dec 2026), recorded as `statement` on `statement_read`, so the sheet knows `t1_choice` on both ways (before, only the opt-in privacy screen said it). The server also records the model's cost of the read (`cost_usd`, from an internal header of the reader that never reaches the page) and, for a read that fails, a `statement_failed` event `{ status, error (the message the user saw, 80), anon_mode?, statement? }` (not for the "which sign is money out?" question). A cancel-agent run that ends adds `agent_run` `{ run (its random id), status: finished|declined|stopped|failed, service, turns_count, minutes, cost_usd? }`. These three are written by the server only (not in the `/api/event` allow-list).
 - The page sends the way as the request header `x-anon-mode: raw|clean` on `/api/audit`; the server records it as `anon_mode` on the `statement_read` event (anything else is not recorded). Events of the clean path carry `anon_mode: 'clean'`: `privacy_review`, `m_privacy`. `m_results` carries the way of the read it is about (`anon_mode: 'raw'|'clean'`, answered only). A `statement_read` or `m_results` without `anon_mode` is from before the choice existed, when every statement was cleaned: the summaries count it as `clean`.
 - The `privacy` moment (3 below) exists ONLY on the clean path: there is no review screen on the raw path, so no privacy question is asked there and no replacement question exists. `anon_mode: 'clean'` now means the redacted statement (whole); `clean` reads from before Dec 2026 sent the anonymizer's list of regular payments, so compare `clean` results across that date with care.
 
@@ -101,7 +105,7 @@ An event is `{ type, props }`; the request body is at most 4000 characters. The 
 ### 4. `results` (and the habits card)
 - Hook: end of `readStatement()` in `app.js`, right after the AI results are rendered (and the `guess_result` is sent): `SZMoments.run('results', { subs, stage, me, currency, money, monthly, found, host, refresh })`. `subs` is the live array of the account's subscriptions (`{ name, amount, cycle, lastCharge, cancelled, manual, ... }`), `found` the ones this read returned, `host` the element `#m-results` (a hidden `<section class="mm-host">` under the list, for an inline UI; a dialog works too), `refresh()` re-renders the list. Per-moment queue: results first, then (if the offer in the ad was passed by) price.
 - Content: for each found subscription mark right / wrong / wrong price, name missed ones (pilot task 2), then `l_keep_list` (likert). The existing habits card stays and keeps its own flag.
-- Event `m_results`: `{ found_count: 0..200, right_count, wrong_count, price_wrong_count, missed_count (all whole 0..200), missed?: "Name, Name" (at most 280 characters), l_keep_list?: 1..5, anon_mode?: 'raw'|'clean' }` or `{ skipped: true }`.
+- Event `m_results`: `{ found_count: 0..200, right_count, wrong_count, price_wrong_count, missed_count (all whole 0..200), missed?: "Name, Name" (at most 280 characters), l_keep_list?: 1..5, seq_list?: 1..7, comfort_post?: 1..5, statement_bank?: option id, anon_mode?: 'raw'|'clean' }` or `{ skipped: true }`. The last step asks `seq_list` (how easy getting the list was), `comfort_post` and `statement_bank` (which bank).
 - Event `sub_verdict` (one per found subscription the user marked, sent BEFORE `m_results` so the server's copy to the study sheet on `m_results` has every mark): `{ service: name (80), verdict: 'right'|'wrong'|'wrong_price', amount_chf?: 0..1000 }`.
 - Habits (done, moved to `results.js`, behaviour unchanged): the card in `#habits` is drawn by `SZMoments.onRender`; event `habits`: `{ unused_count, unused_chf, surprise?: never|month|quarter|year|older, surprise_chf?, cancel_time?: never|lt5m|lt30m|lt2h|gt2h|days }` or `{ skipped: true }`. "Not now" hides the card for the page session only.
 - Remembered: `results` by `m_results`, `habits` by `habits`. Owned: `public/moments/results.js`, `results.css`, `tests/moment-results-ui.test.ts`.
@@ -109,8 +113,14 @@ An event is `{ type, props }`; the request body is at most 4000 characters. The 
 ### 5. `cancel`
 - Hook: `afterCancel(sub, via, outcome)` in `app.js`, when the cancel step ends: checklist "I cancelled it" (`checklist`, `cancelled`) or "Not yet" (`checklist`, `not_cancelled`); agent finished and "Done" (`agent`, `cancelled`); agent stopped or declined, "OK" / "Close" (`agent`, `not_cancelled`): `SZMoments.run('cancel', { service, via, outcome })`. Dialog. Nothing is cancelled by Subzero: the text must never say it was.
 - Questions: `l_cancel_important`, `l_agent_trust`, `cancel_pref`, `cancel_worry` (multi, max 2).
-- Event `m_cancel`: `{ l_cancel_important?, l_agent_trust?: 1..5, cancel_pref?: auto|confirm|guide|self, cancel_worry?: "wrong, stuck" (wrong|password|stuck|offer|nothing), service: name (80), via: 'checklist'|'agent', outcome: 'cancelled'|'not_cancelled' }` or `{ skipped: true, service, via, outcome }`.
+- Questions also: `seq_cancel` first (Single Ease Question 1..7 about the cancel step just done; sheet `t3_seq`).
+- Event `m_cancel`: `{ seq_cancel?: 1..7, l_cancel_important?, l_agent_trust?: 1..5, cancel_pref?: auto|confirm|guide|self, cancel_worry?: "wrong, stuck" (wrong|password|stuck|offer|nothing), service: name (80), via: 'checklist'|'agent', outcome: 'cancelled'|'not_cancelled' }` or `{ skipped: true, service, via, outcome }`.
 - Remembered: any `m_cancel` event. Owned: `public/moments/cancel.js`, `cancel.css`, `tests/moment-cancel-ui.test.ts`.
+
+### 5b. `sample`
+- Hook: the "Use a sample statement" link in `app.js`, after the guess: `askSample(next)` = `SZMoments.run('sample')`, then the sample is read whatever the answer. Dialog.
+- Question: `sample_reason` (privacy | no_file | effort | format | other), the pilot's "why the sample?". Event `m_sample`: `{ sample_reason?: option id }` or `{ skipped: true }`; sheet `t1_sample_reason`.
+- Remembered: any `m_sample` event (asked once per account). Owned: `public/moments/sample.js`.
 
 ### 6. `price`
 - Hook: after the offer is decided, `SZMoments.run('price', { decision, paid })` in `app.js`: `decision: 'paid'` (back from a paid test checkout, `paid: true`), `'checkout_cancelled'` (left the checkout, `paid: false`), `'ad_continue'` (saw the offer in an ad and went on without it, `paid: false`; run after the results moment). Dialog.

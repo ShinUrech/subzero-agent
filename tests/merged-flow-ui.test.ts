@@ -66,6 +66,8 @@ const signUp = async (p: Page) => {
   await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
   await p.getByRole('button', { name: 'Create account' }).click();
 };
+/** The why-the-sample question (Dec 2026): asked once, right after the guess, the first time the sample statement is picked. */
+const skipSample = async (p: Page) => { await p.locator('#modal h2', { hasText: 'Before we read the sample' }).waitFor(); await p.getByRole('button', { name: 'Skip' }).click(); };
 const of = (w: World, type: string) => w.mine().filter((e) => e.type === type).map((e) => e.props);
 const strip = (p: Page) => p.locator('#pv-feedback');
 const results = async (w: World) => (await (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': ADMIN } }), w.deps)).json()) as { moments: Record<string, any> };   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -83,6 +85,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.locator('#g-count').fill('3'); await p.locator('#g-total').fill('40');
     await p.getByRole('button', { name: 'Continue' }).click();
+    await skipSample(p);
     await p.locator('.adframe').waitFor();                                     // straight to the ad: no review screen in between
     expect(await p.locator('.pv').count()).toBe(0);
     expect(Object.keys(w.audits[0]!.body)).toEqual(['csvs']);                  // the file as it is, marked raw
@@ -108,17 +111,25 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
     expect(await p.locator('#acct .acct-chip').count()).toBe(1);   // the account chip is there from the start (behind the dialog; the final feedback inside it is checked below)
     await p.getByLabel('Student (Bachelor or Master)').check(); await p.getByLabel('25 to 34').check(); await p.getByLabel('Switzerland', { exact: true }).check();
-    await p.getByRole('button', { name: 'Next' }).click();                     // step 2 of 2: banks and tracking
+    await p.getByRole('button', { name: 'Next' }).click();                     // step 2 of 3: banks and tracking
     await p.getByLabel('UBS', { exact: true }).check(); await p.getByLabel('Wise').check(); await p.getByLabel('Spreadsheet or notes').check();
+    await p.getByRole('button', { name: 'Next' }).click();                     // step 3 of 3: last unwanted charge, comfort before seeing Subzero
+    await p.locator('[data-q=comfort_pre]').getByRole('radio', { name: /^3, / }).check();
     await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(of(w, 'm_signup')).toEqual([{ occupation: 'student', age: '25_34', country: 'ch', banks: 'ubs, wise', tracking: 'sheet' }]);
+    expect(of(w, 'm_signup')).toEqual([{ occupation: 'student', age: '25_34', country: 'ch', banks: 'ubs, wise', tracking: 'sheet', comfort_pre: 3 }]);
 
     // (2) guess: before the statement is chosen
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.locator('#g-count').fill('3'); await p.locator('#g-total').fill('40');
     expect(await p.locator('.pv').count()).toBe(0);                          // nothing was read yet
     await p.getByRole('button', { name: 'Continue' }).click();
+
+    // (2b) why the sample: asked once, right after the guess
+    await p.locator('#modal h2', { hasText: 'Before we read the sample' }).waitFor();
+    await p.getByLabel("I don't have one at hand").check();
+    await p.getByRole('button', { name: 'Continue' }).click();
+    await expect.poll(() => of(w, 'm_sample')).toEqual([{ sample_reason: 'no_file' }]);
 
     // (3) privacy: the feedback strip is part of the review screen; the screen is the account's variant
     await p.locator('.pv').waitFor();
@@ -148,13 +159,16 @@ describe('merged flow: the whole product with every question at its moment', () 
     await expect.poll(() => of(w, 'guess_result')).toEqual([{ found_count: 3, found_chf: 41.72 }]);   // 18.90 + 12.90 + 119 / 12
     const sub = (name: string) => p.getByRole('group', { name: new RegExp('^' + name) });
     await sub('Netflix').getByLabel('Right', { exact: true }).check(); await sub('Spotify').getByLabel('Wrong', { exact: true }).check(); await sub('iCloud').getByLabel('Wrong price').check();
-    await lastStep(p);
+    await gotoStep(p, 2);
     await p.locator('#rv-missed').fill('Disney+');
     await p.getByRole('radio', { name: /^4, / }).check();
+    await lastStep(p);                                                         // the pilot's three (Dec 2026): ease, comfort after, which bank
+    await p.locator('[data-q="seq_list"]').getByRole('radio', { name: /^5$/ }).check();
+    await p.locator('[data-q="comfort_post"]').getByRole('radio', { name: /^4, / }).check();
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => of(w, 'm_results').length).toBe(1);   // sent after the three sub_verdict events
     expect(of(w, 'sub_verdict').length).toBe(3);
-    expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, anon_mode: 'clean' }]);
+    expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, seq_list: 5, comfort_post: 4, anon_mode: 'clean' }]);
 
     // (6) price, because the offer was passed by: after the decision, price questions last, the premium label shows this account's own price
     const own = PRICE_CHF[w.store.users.get('u1')!.arm].toFixed(2);
@@ -217,7 +231,7 @@ describe('merged flow: the whole product with every question at its moment', () 
 
     // order and once-only: every moment event exactly once, in the order of the product
     const flow = w.mine().map((e) => e.type).filter((t) => /^(m_|guess|habits|sub_verdict)/.test(t));
-    expect(flow).toEqual(['m_signup', 'guess', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_price', 'habits', 'm_cancel', 'm_final']);
+    expect(flow).toEqual(['m_signup', 'guess', 'm_sample', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_price', 'habits', 'm_cancel', 'm_final']);
     expect(of(w, 'guess')).toEqual([{ guess_count: 3, guess_chf: 40 }]);
     noStatementData(w);
 
@@ -228,7 +242,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.locator('#veil').isHidden()).toBe(true);
     expect(await hasFinalEntry(p)).toBe(false);
     const s = await (await handleSession(new Request('http://x/api/session', { method: 'POST', headers: { authorization: 'Bearer tok-u1' }, body: '{}' }), w.deps)).json() as { done: string[] };
-    expect(s.done.sort()).toEqual(['cancel', 'final', 'guess', 'habits', 'price', 'privacy', 'results', 'signup']);
+    expect(s.done.sort()).toEqual(['cancel', 'final', 'guess', 'habits', 'price', 'privacy', 'results', 'sample', 'signup']);
 
     // (8) dashboard: the team page summaries are built from those events
     const { moments } = await results(w);
@@ -289,6 +303,7 @@ describe('merged flow: the whole product with every question at its moment', () 
       await p.getByRole('button', { name: 'Skip' }).click();
       await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
       await p.getByRole('button', { name: 'Skip' }).click();
+      await skipSample(p);
       await p.locator('.pv').waitFor();
       const variant = w.store.users.get('u1')!.variant;
       if (ticked) {
@@ -341,6 +356,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.evaluate(() => document.activeElement?.className)).toBe('acct-chip');   // closing the early final feedback gives the focus back to the chip
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.getByRole('button', { name: 'Skip' }).click();
+    await skipSample(p);
     await p.locator('.pv').waitFor();
     await strip(p).getByRole('button', { name: 'Skip' }).focus(); await p.keyboard.press('Enter');
     await strip(p).locator('.mm-thanks').waitFor();
@@ -365,6 +381,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.getByRole('button', { name: 'Skip' }).click();
+    await skipSample(p);
     await p.locator('.pv').waitFor();
     const find = (await p.getByRole('button', { name: 'Find my subscriptions' }).boundingBox())!;
     expect(find.y + find.height).toBeLessThanOrEqual(800);                      // sticky: reachable above the long strip
