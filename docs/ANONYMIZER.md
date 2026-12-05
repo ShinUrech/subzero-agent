@@ -10,7 +10,7 @@ Sending a raw statement to a server or an AI model sends everything on it: name,
 ## What leaves the device
 Only payments that repeat at a steady rhythm at about the same price, plus any charge from a **known subscription service** even if it appears once (most banks issue one statement a month, which has one Netflix charge), as `Date,Description,Amount,Currency`, and only the ones the user leaves ticked. For the class fake statement: 127 rows in, 52 rows out (10 regular payments). For the demo UBS export: 142 in, 52 out.
 
-The known-service list (`KNOWN_SERVICES` in `public/anonymizer.js`) covers the 44 services of `public/cancel-pages.json` plus Swiss and European ones (Swisscom, Sunrise, Salt, Zattoo, Teleboy, Blick+, NZZ, DAZN, Deezer, gyms …). Its patterns are stricter than the cancel-page ones on purpose: "apple" alone would keep an Apple Store laptop, "railway" a train ticket, "claude" a transfer to someone called Claude. On one-month samples it now finds Netflix, Spotify, Apple, Adobe and Verizon where the rhythm rule alone found nothing.
+The known-service list (`KNOWN_SERVICES` in `public/anonymizer.js`) covers the services of `public/cancel-pages.json` (whose patterns now also match whole words and known aliases only) plus more Swiss and European ones (Swisscom, Sunrise, Salt, Zattoo, Teleboy, Blick+, NZZ, DAZN, Deezer, gyms …). Its patterns are strict on purpose: "apple" alone would keep an Apple Store laptop, "railway" a train ticket, "claude" a transfer to someone called Claude. On one-month samples it now finds Netflix, Spotify, Apple, Adobe and Verizon where the rhythm rule alone found nothing.
 
 | Removed | How |
 |---|---|

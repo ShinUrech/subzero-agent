@@ -197,7 +197,7 @@
 
   // ---- the cancel agent, simulated (the real one drives a cloud browser). Same protocol as /api/agent (src/hosted/agent-types.ts): ----
   // the "live view" is /preview-agent, a fake account page on this site. Nothing real is opened, clicked or cancelled.
-  // A service without an online cancel page (how phone / in-person / varies, or no known link) fails at the first step.
+  // A service cancelled by phone or in person gets no run (422, as on the server); one whose way to cancel varies, or with no known link, fails at the first step.
   const runs = new Map();
   const LIVE = new Set(['login', 'running', 'awaiting_approval']);
   const PENDING = { name: 'Cancel membership', why: 'This is the button that ends the subscription.', page: '/account' };
@@ -205,8 +205,11 @@
   const agent = async (a, method, path, body) => {
     if (method === 'POST' && body && body.action === 'start') {
       if (typeof body.service !== 'string' || !body.service.trim()) return json({ error: 'Bad request.' }, 400);
-      const name = body.service.trim().slice(0, 60), sub = (a.subs || []).find((s) => s.name === body.service);
-      const offline = !!sub && ['phone', 'in-person', 'varies'].includes(sub.how);
+      const name = body.service.trim().slice(0, 60), sub = (a.subs || []).find((s) => s.name === body.service), svc = await service(name);
+      const how = svc ? svc.how : sub ? sub.how : null;
+      // like the server (handleAgent): no run at all for a service cancelled by phone or in person (the page does not offer the agent for it)
+      if (how === 'phone' || how === 'in-person') return json({ error: name + ' is cancelled ' + (how === 'phone' ? 'by phone' : 'in person') + ', so the agent cannot do it. Use the checklist.', code: 'agent_offline' }, 422);
+      const offline = how === 'varies';
       const id = 'run' + (runs.size + 1) + '-' + Date.now();
       runs.set(id, { id, name, offline, noLink: !body.url, status: 'login', steps: ['Opened ' + name + ' (simulated)'], liveUrl: location.origin + '/preview-agent?service=' + encodeURIComponent(name), pending: null, message: null, approved: false, n: 0 });
       return json(runView(runs.get(id)));

@@ -21,6 +21,27 @@ describe('cancel-pages data', () => {
       expect(() => new RegExp(p.match, 'i')).not.toThrow();
       const url = (p as { url?: string }).url;
       if (p.how === 'online') { if (url) expect(url).toMatch(/^https:\/\/\S+$/); } else expect(url).toBeUndefined();
+      const more = p as { helpUrl?: string; steps?: unknown };
+      if (more.helpUrl !== undefined) expect(more.helpUrl).toMatch(/^https:\/\/\S+$/);
+      if (more.steps !== undefined) { expect(Array.isArray(more.steps)).toBe(true); for (const t of more.steps as unknown[]) expect(typeof t === 'string' && t.length > 5 && t.length < 200).toBe(true); }
+    }
+  });
+  it('matches whole words and known aliases only, so a similar name does not get the wrong cancel page', () => {
+    for (const [text, name] of [['DISNEYPLUS.COM', 'Disney+'], ['Disney+', 'Disney+'], ['APPLE.COM/BILL', 'Apple subscriptions'], ['ICLOUD.COM/BILL', 'Apple subscriptions'], ['AMAZON PRIME DE', 'Amazon Prime'],
+      ['HBO Max', 'HBO Max'], ['CLAUDE.AI SUBSCRIPTION', 'Claude'], ['Claude', 'Claude'], ['RAILWAY.APP', 'Railway'], ['NZZ DIGITAL ABO', 'NZZ'], ['Swisscom (Schweiz) AG', 'Swisscom'], ['SALT MOBILE SA', 'Salt'],
+      ['SUNRISE UPC GMBH', 'Sunrise'], ['Tages-Anzeiger Digital', 'Tages-Anzeiger'], ['ZATTOO AG', 'Zattoo'], ['Swisscom blue Sport', 'blue Sport'], ['GITHUB INC', 'GitHub'], ['SiriusXM', 'SiriusXM']] as const) {
+      expect(lookupCancelPage(text)?.name, text).toBe(name);
+    }
+    for (const text of ['Pineapple Express', 'Max Mustermann', 'Rhaetian Railway', 'Claude Dubois Coiffure', 'Athletic Club Zurich', 'Salt & Pepper Restaurant', 'Sunrise Bakery', 'Disney Store Zurich', 'Precursor Labs', 'Notional AG', 'Netflixer']) {
+      expect(lookupCancelPage(text)?.name ?? null, text).toBeNull();
+    }
+  });
+  it('has the common Swiss services, with how they are cancelled and an official help page', () => {
+    for (const [name, how] of [['Swisscom', 'phone'], ['Salt', 'phone'], ['Sunrise', 'phone'], ['NZZ', 'online'], ['Tages-Anzeiger', 'online'], ['Zattoo', 'online'], ['blue Sport', 'online']] as const) {
+      const p = pages.find((x) => x.name === name) as { how: string; helpUrl?: string; steps?: string[] } | undefined;
+      expect(p?.how, name).toBe(how);
+      expect(p?.helpUrl, name).toMatch(/^https:\/\//);
+      expect(p?.steps?.length, name).toBeGreaterThan(0);
     }
   });
   it('finds services from statement wording, and says nothing for unknown ones', () => {

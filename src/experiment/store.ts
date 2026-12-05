@@ -4,7 +4,7 @@ export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean
 export type EventProps = Record<string, string | number | boolean | null>;
 export interface EventDoc { uid: string; arm: Arm; type: string; ts: number; props: EventProps }
 /** What we keep of a user's subscriptions: names, prices, cycle. Never the bank statement. */
-export interface SubRow { name: string; amount: number; cycle: 'month' | 'year'; lastCharge: string | null; manual: boolean; cancelled: boolean; how: string | null; hint: string | null; cancelUrl: string | null }
+export interface SubRow { name: string; amount: number; cycle: 'month' | 'year'; lastCharge: string | null; manual: boolean; cancelled: boolean; cancelledAt?: string | null; stillCharged?: boolean; how: string | null; hint: string | null; cancelUrl: string | null }
 
 export interface Store {
   /** Creates the account on first call and puts it in the smallest price group (random among ties). Later calls return it unchanged. */

@@ -4,7 +4,12 @@
  */
 import pages from '../../public/cancel-pages.json' with { type: 'json' };
 
-export interface CancelPage { name: string; match: string; url?: string; how: 'online' | 'phone' | 'in-person' | 'varies'; hint?: string }
+/**
+ * match: a case-insensitive pattern over whole words (\b...\b) and known aliases, so "Pineapple" is not Apple and "Rhaetian Railway" is not Railway.
+ * url: the service's own cancel or account page (online services only; the agent starts there). helpUrl: an official help page about cancelling.
+ * steps: the service's own steps (from its help page), shown in the checklist instead of the general ones.
+ */
+export interface CancelPage { name: string; match: string; url?: string; helpUrl?: string; how: 'online' | 'phone' | 'in-person' | 'varies'; hint?: string; steps?: string[] }
 const PAGES = pages as CancelPage[];
 const COMPILED = PAGES.map((p) => ({ p, re: new RegExp(p.match, 'i') }));
 

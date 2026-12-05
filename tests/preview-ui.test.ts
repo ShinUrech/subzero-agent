@@ -103,7 +103,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await toDashboard(p);
     expect(await p.locator('.row').count()).toBe(8);
     const list = await p.locator('#list').innerText();
-    for (const n of ['Netflix', 'Spotify', 'Disney+', 'Adobe', 'Apple subscriptions', 'Fitness Park', 'Nzz', 'Amazon Prime']) expect(list).toContain(n);
+    for (const n of ['Netflix', 'Spotify', 'Disney+', 'Adobe', 'Apple subscriptions', 'Fitness Park', 'NZZ', 'Amazon Prime']) expect(list).toContain(n);
     for (const n of ['RENT', 'Rent', 'Helsana', 'SALARY', 'Coop', 'Migros']) expect(list).not.toContain(n);
     expect(list).not.toContain('false');
     expect(await p.locator('#total').innerText()).toContain('8 subscriptions');
@@ -195,6 +195,91 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(tiles).toContain('CHF 196.59');                     // 212.49 - 15.90
     expect(tiles).toContain('Saved by cancelling');
     expect(tiles).toContain('CHF 190.80');                     // 15.90 x 12
+    expect(errors).toEqual([]);
+  });
+
+  const editAccount = (p: Page, fn: string) => p.evaluate((body) => {   // changes the stored preview account, as a test hook
+    const d = JSON.parse(localStorage.getItem('sz-preview-v2')!), a = d.accounts[d.current];
+    new Function('a', body)(a);
+    localStorage.setItem('sz-preview-v2', JSON.stringify(d));
+  }, fn);
+  it('cancel: a service cancelled by phone gets only its own checklist and help page, no agent; one whose way varies keeps the agent but says it may not work online', async () => {
+    const { p, errors } = await open();
+    await toDashboard(p);
+    await editAccount(p, `a.adFree = true;
+      a.subs.push({ name: 'Swisscom', amount: 65, cycle: 'month', lastCharge: null, manual: true, cancelled: false, how: 'phone', hint: null, cancelUrl: null });
+      a.subs.push({ name: 'Anytime Fitness', amount: 39, cycle: 'month', lastCharge: null, manual: true, cancelled: false, how: 'varies', hint: null, cancelUrl: null });`);
+    await p.reload(); await p.locator('.row', { hasText: 'Swisscom' }).waitFor();
+    await p.locator('.row', { hasText: 'Swisscom' }).getByRole('button', { name: 'Cancel' }).click();
+    const ask = await p.locator('.modal').innerText();
+    expect(ask).toContain('Swisscom is cancelled by phone, not on a web page, so the agent cannot do it.');
+    expect(ask).toContain('60 days');                                                // its own hint, from cancel-pages.json
+    expect(await p.getByRole('button', { name: 'Yes, cancel it for me' }).count()).toBe(0);
+    await p.getByRole('button', { name: 'Yes, show me how' }).click();
+    await p.locator('.modal ol.how').waitFor();
+    const how = await p.locator('.modal ol.how').innerText();
+    expect(how).toContain('Anruftermin buchen');                                     // Swisscom's own steps, not the general list
+    expect(how).not.toContain('Open the billing, plan or membership page');
+    expect(await p.getByRole('link', { name: 'Open the Swisscom help page' }).getAttribute('href')).toBe('https://www.swisscom.ch/de/privatkunden/hilfe/daten-und-rechnungen/anschluss-kuendigen-pausieren.html');
+    await p.getByRole('button', { name: 'Not yet' }).click();
+
+    await p.locator('.row', { hasText: 'Anytime Fitness' }).getByRole('button', { name: 'Cancel' }).click();
+    expect(await p.locator('#modal p.note').textContent()).toMatch(/^It may not be possible to cancel Anytime Fitness online: The way to cancel depends on the franchise: read your contract\. Preview: the agent is simulated\./);
+    expect(await p.getByRole('button', { name: 'Yes, cancel it for me' }).count()).toBe(1);
+    await p.getByRole('button', { name: "I'll do it myself" }).click();
+    await p.locator('.modal ol.how').waitFor();
+    expect(await p.locator('.modal ol.how').innerText()).toContain('The way to cancel depends on the franchise: read your contract.');
+    expect(await p.getByRole('link', { name: 'Search how to cancel' }).count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('a "Cancelled" mark can be undone, and a later statement with a charge after the mark flags the row "Still being charged" and takes it out of the saving', async () => {
+    const { p, errors } = await open();
+    await toDashboard(p);
+    await editAccount(p, 'a.adFree = true;');
+    await p.reload(); await p.locator('.row').first().waitFor();
+    const netflix = p.locator('.row', { hasText: 'Netflix' });
+    const markNetflix = async () => {
+      await netflix.getByRole('button', { name: 'Cancel' }).click();
+      await p.getByRole('button', { name: "I'll do it myself" }).click();
+      await p.getByRole('button', { name: 'I cancelled it' }).click();
+    };
+    await markNetflix();
+    expect(await netflix.innerText()).toContain('Cancelled (marked ');
+    const tiles = await p.locator('.ins-tiles').innerText();
+    expect(tiles).toContain('Saved by cancelling (estimate)');
+    expect(tiles).toContain('if the 1 subscription you marked cancelled is not charged again');
+    await netflix.getByRole('link', { name: 'Not cancelled after all' }).click();
+    expect(await netflix.innerText()).not.toContain('Cancelled');
+    expect(await netflix.getByRole('button', { name: 'Cancel' }).count()).toBe(1);
+    expect(await p.locator('.ins-tiles').innerText()).not.toContain('Saved by cancelling');
+    expect(await p.locator('#total').innerText()).toContain('CHF 212.49');
+
+    await markNetflix();
+    await p.clock.runFor(1000);                                                     // saved half a second after the change
+    const saved = await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].subs.find((s: { name: string }) => s.name === 'Netflix'); });
+    expect(saved).toMatchObject({ cancelled: true, stillCharged: false });
+    expect(saved.cancelledAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // as if it had been marked long ago: the statement read next has Netflix charges after that day
+    await editAccount(p, `a.subs.find((s) => s.name === 'Netflix').cancelledAt = '2000-01-01';`);
+    await p.reload(); await p.locator('.row').first().waitFor();
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('.drop').waitFor();
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
+    const file = join(tmpdir(), `fake-again-${Date.now()}.csv`);
+    await dl.saveAs(file);
+    await p.locator('#f-file').setInputFiles(file);
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.clock.runFor(2000);
+    await netflix.waitFor();
+    expect(await netflix.innerText()).toContain('Still being charged');
+    expect(await netflix.getByRole('button', { name: 'Cancel' }).count()).toBe(1);   // it can be cancelled again
+    expect(await p.locator('.ins-tiles').innerText()).not.toContain('Saved by cancelling');
+    expect(await p.locator('#total').innerText()).toContain('CHF 212.49');            // it is paid again in the totals
+    await p.clock.runFor(1000);
+    expect(await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].events.some((e: { type: string }) => e.type === 'still_charged'); })).toBe(true);
+    await netflix.getByRole('link', { name: 'Not cancelled after all' }).click();
+    expect(await netflix.innerText()).not.toContain('Still being charged');
     expect(errors).toEqual([]);
   });
 

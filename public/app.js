@@ -15,7 +15,19 @@
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
   const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
   const isHttps = (u) => /^https:\/\/\S+$/.test(u);
-  const lookup = (name) => { const p = pages.find((x) => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); return p ? { cancelUrl: p.url || null, how: p.how, hint: p.hint || null } : { cancelUrl: null, how: null, hint: null }; };
+  // public/cancel-pages.json: per service how it is cancelled (online, phone, in-person, varies), its cancel page (url), an official help page (helpUrl), a hint and its own steps.
+  // Its patterns match whole words, so "Pineapple" is not Apple and "Rhaetian Railway" is not Railway.
+  const pageOf = (name) => pages.find((x) => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }) || null;
+  const lookup = (name) => { const p = pageOf(name); return p ? { cancelUrl: p.url || null, how: p.how, hint: p.hint || null } : { cancelUrl: null, how: null, hint: null }; };
+  // What the cancel screens use: the service's entry as it is now (a saved row can be older than the list), else what the row kept.
+  const cancelInfo = (s) => {
+    const p = pageOf(s.name);
+    return { known: !!p || !!s.how, how: p ? p.how : s.how || null, hint: p ? p.hint || null : s.hint || null, url: s.cancelUrl || (p && p.url) || null, helpUrl: (p && p.helpUrl) || null, steps: (p && p.steps) || null };
+  };
+  const NOT_ONLINE = new Set(['phone', 'in-person']);   // no cancel page on the web: the agent cannot do these
+  const isoDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  // "Cancelled" is what the tester marked. A row stays counted as paid while a statement shows a charge dated after that day (stillCharged).
+  const paying = (s) => !s.cancelled || !!s.stillCharged;
 
   // ---- talking to our API (always with the login token) ----
   // opts.headers: extra request headers. opts.keepalive: false for big bodies (browsers refuse a keepalive request over 64 KB, and a statement sent as it is can be larger).
@@ -31,7 +43,7 @@
   let saveTimer = 0;
   const saveSubs = () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => api('/api/subs', 'PUT', { subs: subs.map((s) => ({ name: s.name, amount: s.amount, cycle: s.cycle, lastCharge: s.lastCharge || null, manual: !!s.manual, cancelled: !!s.cancelled, how: s.how || null, hint: s.hint || null, cancelUrl: s.cancelUrl || null })) }), 500);
+    saveTimer = setTimeout(() => api('/api/subs', 'PUT', { subs: subs.map((s) => ({ name: s.name, amount: s.amount, cycle: s.cycle, lastCharge: s.lastCharge || null, manual: !!s.manual, cancelled: !!s.cancelled, cancelledAt: s.cancelled ? s.cancelledAt || null : null, stillCharged: !!(s.cancelled && s.stillCharged), how: s.how || null, hint: s.hint || null, cancelUrl: s.cancelUrl || null })) }), 500);
   };
 
   // ---- dialog ----
@@ -397,13 +409,15 @@
           subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
-    const active = subs.filter((s) => !s.cancelled);
+    const active = subs.filter(paying);
     $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
-    panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
+    const undo = (s) => h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); unmarkCancelled(s); } }, 'Not cancelled after all');
+    panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled && !s.stillCharged ? ' cancelled' : s.stillCharged ? ' charged' : '') },
       h('div', { class: 'logo-c' }, initials(s.name)),
-      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
+      h('div', { class: 'name' }, s.name, h('small', {}, s.stillCharged ? [h('b', { class: 'warn' }, 'Still being charged'), ' · charged ' + (day(s.lastCharge) || 'again') + ', after you marked it cancelled · ', undo(s)]
+        : s.cancelled ? ['Cancelled' + (day(s.cancelledAt) ? ' (marked ' + day(s.cancelledAt) + ')' : '') + ' · ', undo(s)] : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
       h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
-      h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
+      h('div', { class: 'slot' }, s.cancelled && !s.stillCharged ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
     ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
@@ -437,9 +451,16 @@
     const d = r.data;
     if (!d.subs || !d.subs.length) { stage = 'empty'; auditErr = 'No recurring charges found in that file.'; return render(); }
     // Merge into what is already there: rows added by hand or found earlier stay, and a row marked cancelled stays cancelled.
+    // A cancelled row with a charge in this statement dated after the day it was marked is flagged "Still being charged" (and stays flagged until undone or cancelled again).
     const fresh = d.subs.map((s) => ({ ...s, id: 'r' + Math.random() }));
     const key = (s) => s.name.trim().toLowerCase(), names = new Set(fresh.map(key));
-    subs = [...fresh.map((s) => { const old = subs.find((o) => key(o) === key(s)); return old && old.cancelled ? { ...s, cancelled: true } : s; }), ...subs.filter((o) => !names.has(key(o)))];
+    subs = [...fresh.map((s) => {
+      const old = subs.find((o) => key(o) === key(s));
+      if (!old || !old.cancelled) return s;
+      const charged = !!old.stillCharged || !!(old.cancelledAt && s.lastCharge && s.lastCharge > old.cancelledAt);
+      if (charged && !old.stillCharged) track('still_charged', { service: s.name });
+      return { ...s, cancelled: true, cancelledAt: old.cancelledAt || null, stillCharged: charged };
+    }), ...subs.filter((o) => !names.has(key(o)))];
     currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
     if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 }); }
@@ -455,14 +476,29 @@
   function confirmCancel(s) {
     track('cancel_confirm_opened', { service: s.name });
     const later = async () => { await playAd('checklist'); openChecklist(s); };
+    const info = cancelInfo(s);
+    const agentHere = agentOn && !NOT_ONLINE.has(info.how);   // phone or in person: only the checklist, the agent cannot do it
+    const maybeNot = info.how === 'varies' ? 'It may not be possible to cancel ' + s.name + ' online: ' + (info.hint || 'the way to cancel depends on your contract.') + ' ' : '';
     show(h('h2', {}, 'Cancel ' + s.name + '?'),
       h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount) + ' per ' + s.cycle + ')?'),
-      h('p', { class: 'note' }, !agentOn ? 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'
-        : agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
-        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. ' + browserNote() + ' Or do it yourself with a short checklist.'),
+      agentOn && !agentHere ? h('p', { class: 'hintbox' }, s.name + ' is cancelled ' + (info.how === 'phone' ? 'by phone' : 'in person') + ', not on a web page, so the agent cannot do it. ' + (info.hint ? info.hint + ' ' : '')) : false,
+      h('p', { class: 'note' }, !agentHere ? (agentOn ? 'Next you get a short checklist.' : 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.')
+        : maybeNot + (agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
+        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. ' + browserNote() + ' Or do it yourself with a short checklist.')),
       h('div', { class: 'btns' },
-        agentOn ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
+        agentHere ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
+  }
+  // The tester's own mark (nothing checks it): the day is kept, so a later statement with a charge after it can show "Still being charged".
+  function markCancelled(s, via) {
+    s.cancelled = true; s.cancelledAt = isoDay(new Date()); s.stillCharged = false;
+    track('marked_cancelled', via === 'agent' ? { service: s.name, via } : { service: s.name });
+    saveSubs(); render(); foot();
+  }
+  function unmarkCancelled(s) {
+    s.cancelled = false; s.cancelledAt = null; s.stillCharged = false;
+    track('unmarked_cancelled', { service: s.name });
+    saveSubs(); render(); foot();
   }
   // Who runs the browser and when it closes: Browserbase ends a session after 20 minutes; Kernel deletes an idle browser about 5 minutes after the page stops showing it.
   // What is seen and kept: each look sends the names of the page's buttons, links and other controls to Anthropic; agentRuns.steps keeps page paths and button names.
@@ -557,7 +593,7 @@
             ? 'In the real product you would now check your e-mail or the ' + s.name + ' account page for the confirmation. Mark ' + s.name + ' as cancelled in this preview?'
             : 'Is your ' + s.name + ' subscription cancelled now? Check your e-mail or the ' + s.name + ' account page for the confirmation.'),
           h('div', { class: 'btns' },
-            h('button', { onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name, via: 'agent' }); saveSubs(); render(); close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Yes, it is cancelled'),
+            h('button', { onclick: () => { markCancelled(s, 'agent'); close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Yes, it is cancelled'),
             h('button', { class: 'ghost', onclick: () => agentStopped(s, 'Not cancelled yet') }, 'No')));
         if (v.status === 'declined' || v.status === 'stopped') return stopped();
         return agentStopped(s, 'The agent could not finish.', v.message);
@@ -573,22 +609,30 @@
     show(h('h2', {}, title), detail ? h('p', {}, detail) : false, hint ? h('p', { class: 'hintbox' }, hint) : false, h('p', { class: 'note' }, 'You can still do it yourself with the checklist.'),
       h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'Close')));
   }
+  // The steps come from the service's entry in cancel-pages.json: its own steps when it has them, else steps built from how it is cancelled, its pages and its hint.
+  function checklistSteps(s, info) {
+    const tail = ['Keep the confirmation (a screenshot, the e-mail or a note of the call).', 'Check your next statement: there should be no new charge.'];
+    if (info.steps) return [...info.steps, ...(info.hint ? [info.hint] : []), ...tail];
+    const hint = info.hint ? [info.hint] : [];
+    if (info.how === 'phone') return [info.helpUrl ? 'Open the ' + s.name + ' help page with the button below: it says how to reach them.' : 'Find the ' + s.name + ' customer service number on your contract, a bill or their website.', ...hint, 'Call and say you want to cancel. Say you have decided and do not want offers.', 'Ask for written confirmation.', tail[1]];
+    if (info.how === 'in-person') return ['Find your contract and check the notice period.', ...hint, 'Ask for written confirmation, or keep a copy of what you sent.', tail[1]];
+    if (info.how === 'varies') return ['Find your contract or the terms and check how and when you can cancel.', ...hint, 'Ask for written confirmation, or keep a copy of what you sent.', tail[1]];
+    if (info.how === 'online') return [info.url ? 'Open the ' + s.name + ' account page with the button below and log in.' : 'Log in to your ' + s.name + ' account on their website.', ...hint, 'Open the billing, plan or membership page and choose cancel.', 'Say no to discounts, pauses and plan changes if you have decided.', ...tail];
+    return ['Subzero has no instructions for ' + s.name + ': search how to cancel it with the button below.', 'Log in to your account, or look for the notice period in your contract.', ...tail];
+  }
   function openChecklist(s) {
-    track('checklist_opened', { service: s.name, how: s.how || 'unknown' });
-    const link = s.cancelUrl && isHttps(s.cancelUrl) ? s.cancelUrl : null;
-    const offline = s.how === 'phone' || s.how === 'in-person' || s.how === 'varies';
+    const info = cancelInfo(s);
+    track('checklist_opened', { service: s.name, how: info.how || 'unknown' });
+    const link = info.how !== 'phone' && info.how !== 'in-person' && info.url && isHttps(info.url) ? info.url : null;
+    const help = info.helpUrl && isHttps(info.helpUrl) ? info.helpUrl : null;
     const search = 'https://www.google.com/search?q=' + encodeURIComponent('how to cancel ' + s.name + ' subscription');
-    const li = (t) => h('li', {}, t);
-    const steps = offline
-      ? [li('Find your contract or the terms and check the notice period.'), li(s.how === 'phone' ? 'Call and ask to cancel. Say you have decided and do not want offers.' : 'Do it as described above, in person or in writing.'), li('Ask for written confirmation, or keep a copy of what you sent.'), li('Check your next statement: there should be no new charge.')]
-      : [li('Log in to your ' + s.name + ' account.'), li('Open the billing, plan or membership page and choose cancel.'), li('Say no to discounts, pauses and plan changes if you have decided.'), li('Take a screenshot of the confirmation and keep the email.'), li('Check your next statement: there should be no new charge.')];
+    const ext = (href, label) => h('a', { class: 'btnlink', href, target: '_blank', rel: 'noopener noreferrer' }, label);
     show(h('h2', {}, 'How to cancel ' + s.name),
-      s.hint ? h('p', { class: 'hintbox' }, s.hint) : false,
-      offline && !s.hint ? h('p', { class: 'hintbox' }, 'This one cannot be cancelled online.') : false,
-      h('ol', { class: 'how' }, steps),
+      NOT_ONLINE.has(info.how) ? h('p', { class: 'hintbox' }, s.name + ' is cancelled ' + (info.how === 'phone' ? 'by phone' : 'in person') + ', not on a web page.') : false,
+      h('ol', { class: 'how' }, checklistSteps(s, info).map((t) => h('li', {}, t))),
       h('div', { class: 'btns' },
-        !offline && link ? h('a', { class: 'btnlink', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the account page') : h('a', { class: 'btnlink', href: search, target: '_blank', rel: 'noopener noreferrer' }, 'Search how to cancel'),
-        h('button', { class: 'ghost', onclick: () => { s.cancelled = true; track('marked_cancelled', { service: s.name }); saveSubs(); close(); render(); afterCancel(s, 'checklist', 'cancelled'); } }, 'I cancelled it'),
+        link ? ext(link, 'Open the account page') : help ? ext(help, 'Open the ' + s.name + ' help page') : ext(search, 'Search how to cancel'),
+        h('button', { class: 'ghost', onclick: () => { close(); markCancelled(s, 'checklist'); afterCancel(s, 'checklist', 'cancelled'); } }, 'I cancelled it'),
         h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'checklist', 'not_cancelled'); } }, 'Not yet')));
   }
 

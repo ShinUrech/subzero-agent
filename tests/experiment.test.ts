@@ -104,6 +104,16 @@ describe('/api/subs keeps names and prices only', () => {
     expect(dirty[0]!.name).toHaveLength(60);
     expect(JSON.stringify(dirty)).not.toMatch(/CH93|raw bank text/);   // fields we did not agree to keep are dropped
     expect(cleanSubs([{ name: 'A', amount: -1 }])).toBeNull();
+    // the tester's "cancelled" mark keeps its day and the "still being charged" flag; a row that is not cancelled keeps neither
+    const marks = cleanSubs([
+      { name: 'Netflix', amount: 18.9, cancelled: true, cancelledAt: '2026-11-02', stillCharged: true },
+      { name: 'Spotify', amount: 12.9, cancelled: true, cancelledAt: 'last week' },
+      { name: 'Disney+', amount: 13.9, cancelled: false, cancelledAt: '2026-11-02', stillCharged: true },
+    ])!;
+    expect(marks[0]).toMatchObject({ cancelled: true, cancelledAt: '2026-11-02', stillCharged: true });
+    expect(marks[1]).toMatchObject({ cancelled: true, cancelledAt: null, stillCharged: false });
+    expect(marks[2]).not.toHaveProperty('cancelledAt');
+    expect(marks[2]).not.toHaveProperty('stillCharged');
     expect(cleanSubs(Array.from({ length: 101 }, () => ({ name: 'A', amount: 1 })))).toBeNull();
     expect((await handleSubs(post(null, null, 'GET'), deps)).status).toBe(401);
   });
