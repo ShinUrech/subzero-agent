@@ -74,7 +74,7 @@
       h('label', { class: 'check consent', for: 'consent' }, ok, h('span', {}, 'I agree to take part. I can stop at any time, and I can ask for my answers to be deleted.')),
       err,
       h('div', { class: 'btns' }, h('button', { onclick: () => { if (!ok.checked) { err.textContent = 'Please tick the box to start.'; return; } save(s, { source: 'pilot', variant: s.data.variant || (Math.random() < 0.5 ? 'review' : 'summary'), last_step: 'warmup' }); go('warmup'); } }, 'Start the test')),
-      h('p', { class: 'alt' }, 'No time for the test? ', h('a', { href: '/survey' + location.search }, 'Only answer the questions'), ' · ', h('a', { href: '/preview', target: '_blank', rel: 'noopener' }, 'Look at the app first')));
+      h('p', { class: 'alt' }, 'No time for the test? ', h('a', { href: '/survey' + location.search }, 'Only answer the questions'), ' · ', h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Use the Subzero app (needs an account)')));
   }
 
   // ---------------------------------------------------------------- warm-up: three questions before seeing anything
@@ -374,7 +374,7 @@
       h('h2', {}, 'Thank you!'),
       h('p', { class: 'lead' }, 'Your answers are saved. They help us decide what to fix next in Subzero.'),
       h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
-      h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Try the Subzero MVP'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
+      h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/', target: '_blank', rel: 'noopener' }, 'Try the Subzero app (needs an account)'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
       h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link and quote this code: ' + s.id.slice(0, 8)));
   }
 

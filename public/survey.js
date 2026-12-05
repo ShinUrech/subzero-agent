@@ -1,5 +1,5 @@
 // The questionnaire on its own (/survey), for people who used Subzero already or do not have time for the test.
-// People who have not tried Subzero are asked to try it first (the 10-minute test, or the app preview).
+// People who have not tried Subzero are asked to try it first (the 10-minute test, or the app itself, which needs an account).
 (() => {
   const { h, save, questions, question, sectionPage, progress } = SZStudy;
   const root = document.getElementById('stage');
@@ -30,7 +30,7 @@
     const err = h('div', { class: 'err' });
     const nudge = h('div', { class: 'hintbox', hidden: s.data.tried_before !== 'no' },
       h('b', {}, 'Please try it first, it makes your answers much more useful. '), 'The guided test takes about 10 minutes and ends with these questions, so you only answer once.',
-      h('div', { class: 'btns' }, h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Start the 10-minute test'), h('a', { class: 'btnlink ghostlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Open the app')),
+      h('div', { class: 'btns' }, h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Start the 10-minute test'), h('a', { class: 'btnlink ghostlink', href: '/', target: '_blank', rel: 'noopener' }, 'Open the Subzero app (needs an account)')),
       h('p', { class: 'note' }, 'You can also answer without trying it: press Start below.'));
     return h('div', { class: 'stage' },
       h('h2', {}, 'Questions about Subzero'),
@@ -50,7 +50,7 @@
   function done() {
     return h('div', { class: 'stage center' }, h('h2', {}, 'Thank you!'), h('p', { class: 'lead' }, 'Your answers are saved.'), h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
       h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: back }, 'Back'),
-        s.data.tried_before === 'no' ? h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Now try the 10-minute test') : h('a', { class: 'btnlink', href: '/preview', target: '_blank', rel: 'noopener' }, 'Open the Subzero MVP')),
+        s.data.tried_before === 'no' ? h('a', { class: 'btnlink', href: '/pilot' + location.search }, 'Now try the 10-minute test') : h('a', { class: 'btnlink', href: '/', target: '_blank', rel: 'noopener' }, 'Open the Subzero app (needs an account)')),
       h('p', { class: 'note' }, 'Want your answers deleted? Quote this code to the person who sent you the link: ' + s.id.slice(0, 8)));
   }
   (async () => {
