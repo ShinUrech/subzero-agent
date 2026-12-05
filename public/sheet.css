@@ -87,11 +87,13 @@
 .agent-live { display:block; width:100%; height:min(70vh, calc(92vh - 220px)); min-height:300px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--panel); margin:var(--s4) 0 var(--s2); }
 /* Tablet and wider (>=561px; a phone keeps the rule above): the cloud browser is a 1280x800 window (src/hosted/kernel.ts, browserbase.ts), 16:10, and its live view
    scales that picture to fit the frame. A 16:10 frame shows it with no empty bands: as wide as the dialog, or, when the window is short (an iPad in landscape), as wide as
-   the height left under the heading and the buttons allows (--live-chrome, about two lines of heading and text, the buttons and the dialog's padding). */
+   the height left under the heading and the buttons allows (--live-chrome, about two lines of heading and text, the buttons and the dialog's padding).
+   Never narrower than 480px (a 480x300 picture, the 300px the frame had before): in a short window (a phone held sideways, a low desktop window) the frame keeps that size
+   and the dialog scrolls, as it did before, instead of shrinking the remote page until it cannot be read. */
 @media (min-width:561px) {
   .modal.agent-wide { --live-chrome:220px; }   /* the 220px the frame left free before, so a desktop picture keeps its size */
-  .modal.agent-wide .agent-live { aspect-ratio:1280 / 800; height:auto; min-height:0; width:min(100%, calc((92vh - var(--live-chrome)) * 1.6)); margin-inline:auto; }
-  @supports (height:100dvh) { .modal.agent-wide .agent-live { width:min(100%, calc((92dvh - var(--live-chrome)) * 1.6)); } }
+  .modal.agent-wide .agent-live { aspect-ratio:1280 / 800; height:auto; min-height:0; width:min(100%, max(480px, calc((92vh - var(--live-chrome)) * 1.6))); margin-inline:auto; }
+  @supports (height:100dvh) { .modal.agent-wide .agent-live { width:min(100%, max(480px, calc((92dvh - var(--live-chrome)) * 1.6))); } }
 }
 /* A touch screen of tablet size (an iPad, portrait or landscape, or split view from 561px): the remote page is shown at about half its size, so every pixel of width
    counts when the tester logs in there. The dialog takes the whole window less a small margin (and the safe areas) and has narrower side padding.
@@ -100,9 +102,9 @@
   .veil:has(> .modal.agent-wide) { padding:max(var(--s2), env(safe-area-inset-top, 0px)) max(var(--s2), env(safe-area-inset-right, 0px)) max(var(--s2), env(safe-area-inset-bottom, 0px)) max(var(--s2), env(safe-area-inset-left, 0px)); }
   .modal.agent-wide, .veil.sz-ready .modal.agent-wide { max-width:1100px; padding:var(--s5) var(--s3); max-height:calc(100vh - 2 * var(--s2)); }
   .modal.agent-wide { --live-chrome:15rem; }
-  .modal.agent-wide .agent-live { width:min(100%, calc((100vh - 2 * var(--s2) - var(--live-chrome)) * 1.6)); }
+  .modal.agent-wide .agent-live { width:min(100%, max(480px, calc((100vh - 2 * var(--s2) - var(--live-chrome)) * 1.6))); }
   @supports (height:100dvh) {
     .modal.agent-wide, .veil.sz-ready .modal.agent-wide { max-height:calc(100dvh - 2 * var(--s2) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
-    .modal.agent-wide .agent-live { width:min(100%, calc((100dvh - 2 * var(--s2) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--live-chrome)) * 1.6)); }
+    .modal.agent-wide .agent-live { width:min(100%, max(480px, calc((100dvh - 2 * var(--s2) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--live-chrome)) * 1.6))); }
   }
 }

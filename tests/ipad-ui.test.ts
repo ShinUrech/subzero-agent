@@ -135,6 +135,33 @@ describe('the product on an iPad', () => {
     });
   }
 
+  // A phone held sideways (touch, at least 561px wide, so it gets the tablet rules) and a short desktop window: the 16:10 frame keeps the 480x300 picture it had before
+  // (the old min-height of 300px) instead of shrinking with the window's height, and the dialog scrolls.
+  for (const [name, device, coarse] of [
+    ['iPhone 14 sideways 844x390 (touch)', { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 }, true],
+    ['iPhone SE sideways 667x375 (touch)', { viewport: { width: 667, height: 375 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }, true],
+    ['short desktop window 1280x480 (mouse)', { viewport: { width: 1280, height: 480 } }, false],
+  ] as [string, BrowserContextOptions, boolean][]) {
+    it(`${name}: the agent's live view stays at least 480x300 and the dialog scrolls`, async () => {
+      const { p, errors } = await open(device);
+      expect(await p.evaluate(() => matchMedia('(pointer:coarse)').matches)).toBe(coarse);
+      await toDashboard(p);
+      await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
+      await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
+      await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
+      await until(p, 'Start the agent');
+      await fits(p, 'agent login');
+      const m = await p.evaluate(() => {
+        const f = document.querySelector('iframe.agent-live')!.getBoundingClientRect(), mo = document.getElementById('modal')!;
+        return { fw: f.width, fh: f.height, sh: mo.scrollHeight, ch: mo.clientHeight };
+      });
+      expect(m.fw).toBeGreaterThanOrEqual(479); expect(m.fh).toBeGreaterThanOrEqual(299);
+      expect(Math.abs(m.fw / m.fh - 1.6)).toBeLessThan(0.02);
+      expect(m.sh).toBeGreaterThan(m.ch);                                           // the rest of the dialog is reached by scrolling it
+      expect(errors).toEqual([]);
+    });
+  }
+
   it('the on-screen keyboard: the open dialog moves into the part of the window above it, and back when it closes; the agent\'s live view stays put', async () => {
     // A keyboard cannot be opened in a test: a stand-in window.visualViewport (installed before the page's scripts) reports what iPadOS reports while one is up.
     const { p, errors } = await open(ipad('iPad (gen 7)'), '/preview', () => {
@@ -172,7 +199,7 @@ describe('the product on an iPad', () => {
     expect(errors).toEqual([]);
   });
 
-  it('the chart tip works with a finger: a tap shows the month, it stays, a second tap on the same month hides it', async () => {
+  it('the chart tip works with a finger: a tap shows the month, it stays, a second tap on the same month, a scroll or a tap outside the chart hides it', async () => {
     const { p, errors } = await open(ipad('iPad (gen 7)'));
     await toDashboard(p);
     // iPadOS Safari does not focus an SVG shape on a tap and sends pointerleave right after the finger lifts, so the tip must come from pointerdown and survive the leave.
@@ -190,6 +217,33 @@ describe('the product on an iPad', () => {
     await p.locator('.ins-svg rect[tabindex]').nth(1).dispatchEvent('pointermove', { pointerType: 'mouse', bubbles: true });
     await p.locator('.ins-svg rect[tabindex]').nth(1).dispatchEvent('pointerleave', { pointerType: 'mouse', bubbles: true });
     expect(await tip.isVisible()).toBe(false);                                     // a mouse: shown while over the month, as before
+    // a touch that becomes a scroll: the browser sends pointercancel (then pointerleave), and the tip goes
+    await touch(3, 'pointerdown'); expect(await tip.isVisible()).toBe(true);
+    await touch(3, 'pointercancel'); await touch(3, 'pointerleave');
+    expect(await tip.isVisible()).toBe(false);
+    // a tap anywhere outside the chart hides an open tip; a tap on the chart does not count as outside
+    await touch(4, 'pointerdown'); await touch(4, 'pointerup'); await touch(4, 'pointerleave');
+    expect(await tip.isVisible()).toBe(true);
+    await p.locator('.top').dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true });
+    expect(await tip.isVisible()).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it('the chart tip after a real finger swipe that starts on the chart: the page scrolls and no tip is left open', async () => {
+    const { p, errors } = await open(ipad('iPad (gen 7)'));
+    await toDashboard(p);
+    const svg = p.locator('.ins-svg');
+    await svg.scrollIntoViewIfNeeded();
+    const b = (await svg.boundingBox())!;
+    const x = Math.round(b.x + b.width / 2), y0 = Math.round(b.y + b.height / 2);
+    const cdp = await p.context().newCDPSession(p);
+    const y = await p.evaluate(() => scrollY);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+    for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 - i * 15 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(await p.evaluate(() => scrollY)).toBeGreaterThan(y);                   // it was a scroll
+    expect(await p.locator('.ins-tip').isVisible()).toBe(false);
     expect(errors).toEqual([]);
   });
 
