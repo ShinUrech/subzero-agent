@@ -100,7 +100,9 @@
       // the hit target is the whole column band, much bigger than the bar
       const hit = sv('rect', { x: L + band * c, y: T, width: band, height: ph + B, fill: 'transparent', tabindex: 0, 'aria-label': m.toLocaleDateString('en-GB', { month: 'long' }) + ': ' + ctx.money(totals[c]) });
       hit.addEventListener('pointermove', () => showTip(c, cx)); hit.addEventListener('focus', () => showTip(c, cx));
-      hit.addEventListener('pointerleave', () => { tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
+      // a mouse shows the tip while it is over the month; a finger has no hover: a tap shows it, a tap on another month moves it, a second tap on the same month hides it
+      hit.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; if (!tip.hidden && tip.dataset.col === String(c)) { tip.hidden = true; return; } showTip(c, cx); tip.dataset.col = String(c); });
+      hit.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
       g.append(hit); svg.append(g);
     });
     return { svg, tip };

@@ -16,7 +16,7 @@
 .q { margin:20px 0 0; } .qt { font-weight:600; color:var(--ink); margin:0 0 8px; } .qt.sm { font-size:14px; margin-top:10px; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; }
 .chip { border:1px solid #cbd5e1; background:#fff; color:var(--ink2); border-radius:12px; padding:9px 13px; font-size:15px; text-align:left; line-height:1.25; }
-.chip:hover { border-color:var(--brand); } .chip.on { border-color:var(--brand); background:#e8f2fb; color:var(--brand); font-weight:600; }
+@media (hover:hover) { .chip:hover { border-color:var(--brand); } } .chip.on { border-color:var(--brand); background:#e8f2fb; color:var(--brand); font-weight:600; }
 .chip.sm { padding:6px 10px; font-size:13px; }
 .scale { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
 .scale.nps { grid-template-columns:repeat(11,1fr); gap:4px; }
@@ -40,10 +40,10 @@
 .verdict .chip.v-yes.on { background:#eaf7ef; border-color:var(--ok); color:var(--ok); } .verdict .chip.v-no.on { background:#fdecec; border-color:var(--bad); color:var(--bad); }
 .missed { margin-top:6px; }
 .pick { display:grid; gap:8px; } .pickrow { display:flex; justify-content:space-between; align-items:center; border:1px solid #cbd5e1; border-radius:14px; padding:12px 16px; background:#fff; font-size:16px; color:var(--ink); }
-.pickrow:hover { border-color:var(--brand); background:#f5f9fd; } .pickrow small { color:var(--ink3); }
+@media (hover:hover) { .pickrow:hover { border-color:var(--brand); background:#f5f9fd; } } .pickrow small { color:var(--ink3); }
 .cards2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:6px; }
 .card2 { text-align:left; border:2px solid #cbd5e1; border-radius:18px; padding:18px; background:#fff; display:flex; flex-direction:column; gap:6px; color:var(--ink); }
-.card2:hover { border-color:var(--brand); background:#f5f9fd; } .card2 b { font-size:18px; } .card2 small { color:var(--ink2); font-size:14px; } .card2 .ico { font-size:24px; }
+@media (hover:hover) { .card2:hover { border-color:var(--brand); background:#f5f9fd; } } .card2 b { font-size:18px; } .card2 small { color:var(--ink2); font-size:14px; } .card2 .ico { font-size:24px; }
 .ends.lk { display:none; }
 @media (max-width:560px) { .panel.study { padding:20px 16px 24px; } .cards2 { grid-template-columns:1fr; } .scale .pt small { display:none; } .ends.lk { display:flex; } .scale.nps { grid-template-columns:repeat(6,1fr); } }
 
@@ -67,3 +67,12 @@
   .or::before, .or::after { height:1px; width:auto; }
   .or span { padding:0 10px; }
 }
+
+/* Touch screens (an iPad, a phone): every chip and choice row is at least 44px tall, a checkbox with its words is one 44px target, hover is only for a mouse (above). */
+.chip, .chip.sm { min-height:44px; }
+.chip.sm { display:inline-flex; align-items:center; }
+.pickrow { min-height:44px; }
+.check.consent, .check.qcheck { min-height:44px; padding:10px 0; cursor:pointer; }
+.check.consent input, .check.qcheck input { margin-top:1px; width:20px; height:20px; }
+.numrow input, .qin { font-size:16px; min-height:44px; }   /* 16px: iOS Safari zooms the page into a smaller field */
+.alt a { padding:14px 6px; margin:0 -6px; }   /* a 44px hit area for a link in a sentence; vertical padding on an inline box moves no line */

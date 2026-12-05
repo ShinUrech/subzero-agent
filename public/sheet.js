@@ -243,3 +243,28 @@
     get isOpen() { return state === 'open'; },
   };
 })();
+
+// The on-screen keyboard. iPadOS and iOS Safari, and Chrome on Android since version 108, shrink only the visual viewport when a keyboard opens: the layout (100dvh,
+// a position:fixed veil) keeps its size and the keyboard covers its lower part, so a dialog's field or its Send button could sit under the keyboard. While a dialog is open
+// and a keyboard is up, put the visible part of the window into --sz-vv-top / --sz-vv-h; sheet-motion.css fits the veil and the dialog into it. A pinch zoom is not a keyboard.
+(() => {
+  'use strict';
+  const vv = window.visualViewport, root = document.documentElement;
+  if (!vv) return;
+  let on = false;
+  const sync = () => {
+    const veil = document.getElementById('veil');
+    const modal = document.getElementById('modal');
+    // not the agent's live view: a page typed into there must keep its place and size (sheet.css)
+    const kb = !!veil && !veil.hidden && !(modal && modal.classList.contains('agent-wide')) && Math.abs(vv.scale - 1) < 0.01 && innerHeight - vv.height > 120;
+    if (kb) {
+      root.style.setProperty('--sz-vv-h', Math.round(vv.height) + 'px');
+      root.style.setProperty('--sz-vv-top', Math.round(vv.offsetTop) + 'px');
+      const f = document.activeElement;
+      if (!on && f && veil.contains(f) && f.scrollIntoView) requestAnimationFrame(() => f.scrollIntoView({ block: 'nearest' }));   // the field stays in sight in the shorter dialog
+    } else if (on) { root.style.removeProperty('--sz-vv-h'); root.style.removeProperty('--sz-vv-top'); }
+    on = kb;
+  };
+  vv.addEventListener('resize', sync);
+  vv.addEventListener('scroll', sync);
+})();

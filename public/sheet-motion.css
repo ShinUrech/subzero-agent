@@ -7,6 +7,12 @@
 .veil.sz-ready { background:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
 .sz-scrim { position:absolute; inset:0; background:var(--scrim); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur); }
 .veil.sz-ready .modal { position:relative; z-index:1; max-height:92vh; max-height:92dvh; }
+/* The on-screen keyboard (iPad, iPhone, Android) covers part of the window without making 100dvh or a fixed veil any smaller, so a field or the Send button of a
+   dialog could sit under it. While a keyboard is up, sheet.js puts the visible part of the window into --sz-vv-top / --sz-vv-h (window.visualViewport), and the veil
+   and the dialog fit that part. With no keyboard the two are unset and nothing changes. */
+.veil.sz-ready { top:var(--sz-vv-top, 0px); bottom:auto; height:var(--sz-vv-h, 100%); }
+@supports (height:100dvh) { .veil.sz-ready .modal { max-height:calc(var(--sz-vv-h, 100dvh) * .92); } }
+@media (min-width:561px) { @supports (height:100dvh) { .veil.sz-ready .modal { max-height:min(calc(var(--sz-vv-h, 100dvh) * .92), calc(var(--sz-vv-h, 100dvh) - 40px)); } } }   /* the veil's 20px padding */
 .veil.sz-ready .modal:focus { outline:none; }   /* focus lands on the dialog itself when it has no field to start in */
 
 /* The grab handle exists only on the bottom sheet and only draws when the sheet can be dragged. */

@@ -61,7 +61,7 @@ body .foot:empty { display:none; }
 .btn:disabled, .btn-secondary:disabled, .btn-ghost:disabled { cursor:not-allowed; }
 /* the outlined secondary on the buttons that already exist: .ghost in a button group and in the add row */
 .btns button.ghost, .addrow button.ghost { background:var(--ground); color:var(--ink); border:1px solid var(--line-strong); }
-.btns button.ghost:hover:not(:disabled) { background:var(--ghost-hover); }
+@media (hover:hover) { .btns button.ghost:hover:not(:disabled) { background:var(--ghost-hover); } }   /* no hover stuck on a tapped button on a touch screen */
 
 /* text fields: a baseline for any field a component does not style itself (zero specificity, so every component rule wins). Border --field-line (5.1:1), 16px text so a phone does not zoom. */
 :where(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden]), textarea, select) { font:inherit; font-size:var(--fs-m); color:var(--ink); background:var(--ground); border:1px solid var(--field-line); border-radius:var(--r-s); min-height:var(--tap); padding:0 var(--s3); }
@@ -92,4 +92,18 @@ body .foot:empty { display:none; }
   :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, .acct a):active { transform:none; opacity:.8; }
   :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, summary, .acct a, .alt a) { transition-property:background-color,color,border-color,box-shadow,opacity; }
   html { scroll-behavior:auto; }
+}
+
+/* ---- safe areas, the installed web app, tablets ----
+   The pages say viewport-fit=cover, so the page runs under the status bar of an installed web app (iOS, iPadOS: "Add to Home Screen"), the rounded corners and the
+   home indicator; env(safe-area-inset-*) is how much of each edge they cover (0 where nothing does, as on most screens in a browser tab). */
+.wrap { padding-top:env(safe-area-inset-top, 0px); padding-left:max(20px, env(safe-area-inset-left, 0px)); padding-right:max(20px, env(safe-area-inset-right, 0px)); }
+html.is-auth body .wrap { padding-top:env(safe-area-inset-top, 0px); padding-left:max(clamp(20px,5.5vw,80px), env(safe-area-inset-left, 0px)); padding-right:max(clamp(20px,5.5vw,80px), env(safe-area-inset-right, 0px)); }   /* the login screen's own column (auth.css) */
+body .foot { padding-bottom:calc(var(--s5) + env(safe-area-inset-bottom, 0px)); }
+/* what scrolls under the status bar is hidden behind a strip of page colour, so the clock never sits on text */
+body::before { content:""; position:fixed; z-index:9; top:0; left:0; right:0; height:env(safe-area-inset-top, 0px); background:var(--ground); pointer-events:none; }
+/* Installed web app on a tablet (no browser bar, no tab strip): the header with the account button stays at the top while the list scrolls. A phone keeps its whole
+   height for the content. Below the preview tool button (10) and every dialog (20). */
+@media (display-mode:standalone) and (min-width:561px) and (min-height:600px) {
+  body .top { position:sticky; top:env(safe-area-inset-top, 0px); z-index:8; background:var(--ground); box-shadow:0 0 0 100vmax var(--ground); clip-path:inset(0 -100vmax); }
 }
