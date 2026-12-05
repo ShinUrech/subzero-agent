@@ -5,7 +5,8 @@ import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
  * emailVerified: the `email_verified` claim of the latest login token seen (Firebase's verification e-mail is sent at sign-up; nothing is blocked without it).
  * deletionRequestedAt: when the account asked the team to delete its data ("Delete my data"); the team deletes by hand, nothing is deleted automatically.
  */
-export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number }
+export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
+export interface StripeIds { customer?: string; subscription?: string }
 /** One per account (collection deletionRequests/{uid}): the team deletes the account and its data by hand. */
 export interface DeletionRequest { uid: string; email: string; at: number }
 /** A message from the /contact form (collection contactMessages). uid/accountEmail only when the sender was logged in; replyTo only when typed. */
@@ -25,7 +26,10 @@ export interface Store {
   /** Creates the account on first call and puts it in the smallest price group (random among ties). Later calls return it unchanged. */
   getOrCreateUser(init: NewUser): Promise<UserDoc>;
   getUser(uid: string): Promise<UserDoc | null>;
-  setAdFree(uid: string, value: boolean): Promise<void>;
+  /** Turns ads off (true) or on again (false). `stripe`: the Stripe customer and subscription of a paid checkout, kept on the account so the end of that subscription finds it. */
+  setAdFree(uid: string, value: boolean, stripe?: StripeIds): Promise<void>;
+  /** The account whose paid checkout created this Stripe subscription, or null. */
+  findByStripeSubscription(subscription: string): Promise<UserDoc | null>;
   /** The login token says the e-mail address was confirmed (or no longer is). */
   setEmailVerified(uid: string, value: boolean): Promise<void>;
   /** Records the account's deletion request once (later calls return the first one, created: false) and marks the account. Never deletes anything. */
@@ -81,7 +85,13 @@ export class MemoryStore implements Store {
     return u;
   }
   async getUser(uid: string) { return this.users.get(uid) ?? null; }
-  async setAdFree(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.adFree = v; }
+  async setAdFree(uid: string, v: boolean, stripe?: StripeIds) {
+    const u = this.users.get(uid); if (!u) return;
+    u.adFree = v;
+    if (stripe?.customer) u.stripeCustomer = stripe.customer;
+    if (stripe?.subscription) u.stripeSubscription = stripe.subscription;
+  }
+  async findByStripeSubscription(id: string) { return [...this.users.values()].find((u) => u.stripeSubscription === id) ?? null; }
   async setFinal(uid: string, at: number) { const u = this.users.get(uid); if (u) u.finalAt = at; }
   async setEmailVerified(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.emailVerified = v; }
   async requestDeletion(r: DeletionRequest) {

@@ -194,9 +194,9 @@
     habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
     moments: previewMoments(),   // made-up summaries of the feedback moments, same shape as `moments` from GET /api/results
     arms: [['p290', 41, 38, 14, 9, 7], ['p390', 40, 36, 10, 6, 4], ['p590', 39, 35, 6, 3, 2]].map(([arm, accounts, saw, clicked, checkout, paid]) => ({
-      arm, priceChf: ARMS[arm], accounts, sawOffer: saw, clickedOffer: wilson(clicked, saw), reachedCheckout: wilson(checkout, saw), paidTest: wilson(paid, saw),
+      arm, priceChf: ARMS[arm], accounts, sawOffer: saw, clickedOffer: wilson(clicked, saw), reachedCheckout: wilson(checkout, saw), paidTest: wilson(paid, saw), planEnded: arm === 'p290' ? 1 : 0,
       usage: { readStatement: accounts - 6, avgSubsFound: 6.4, addedManually: 11, openedChecklist: 23, agentStarted: 31, agentConfirmed: 19, markedCancelled: 15, adsStarted: accounts * 3, adsFinished: accounts * 2 },
-      survey: { answers: 12, declined: 7, bargain: { n: 12, median: arm === 'p290' ? 2.5 : arm === 'p390' ? 2.5 : 2 }, tooExpensive: { n: 11, median: arm === 'p290' ? 6 : arm === 'p390' ? 5.5 : 5 }, reason: { ads: 3, curious: 3, support: 1 }, comments: arm === 'p290' ? ['Would pay more if it cancelled for me.'] : [] },
+      survey: { answers: 12, declined: 7, bargain: { n: 12, median: arm === 'p290' ? 2.5 : arm === 'p390' ? 2.5 : 2 }, tooExpensive: { n: 11, median: arm === 'p290' ? 6 : arm === 'p390' ? 5.5 : 5 }, decision: { ad_continue: 5, paid: 5, checkout_cancelled: 2 } },
     })),
   });
 
@@ -294,7 +294,7 @@
     }
     if (path === '/api/audit') { const r = body && body.statement !== undefined ? await auditStatement(body) : await audit((body && body.csvs) || []); return json(r.body, r.status); }
     if (path === '/api/agent') return agent(a, method, url, body);
-    if (path === '/api/checkout') return json({ url: '/preview-checkout' });
+    if (path === '/api/checkout') { a.events = [...a.events, { type: 'checkout_started', props: {} }].slice(-200); saveCur(a); return json({ url: '/preview-checkout' }); }   // like the server, which records it when the checkout page exists
     return json({ error: 'Not part of the preview.' }, 404);
   };
 

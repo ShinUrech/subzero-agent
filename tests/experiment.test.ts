@@ -160,6 +160,8 @@ describe('POST /api/checkout', () => {
     expect(sent!.body.get('mode')).toBe('subscription');
     expect(sent!.body.get('success_url')).toBe('https://subzero.example/?checkout=success');
     expect(sent!.body.get('custom_text[submit][message]')).toContain('4242 4242 4242 4242');   // the test-card hint lives on Stripe's page
+    expect(sent!.body.get('subscription_data[metadata][uid]')).toBe('u1');                    // the subscription can find the account when it ends
+    expect(store.events.filter((e) => e.type === 'checkout_started')).toEqual([{ uid: 'u1', arm, type: 'checkout_started', ts: NOW, props: {} }]);   // "Reached checkout" is recorded here
   });
   it('is off without keys, refuses live keys unless allowed, and hides Stripe errors', async () => {
     let { deps } = mk({}); await handleSession(post({}), deps);
@@ -170,6 +172,7 @@ describe('POST /api/checkout', () => {
     const r = await handleCheckout(post({}), deps);
     expect(r.status).toBe(502);
     expect(await r.text()).not.toContain('secret detail');
+    expect(((deps.store as MemoryStore).events).some((e) => e.type === 'checkout_started')).toBe(false);   // no checkout page, no "reached checkout"
   });
 });
 
@@ -194,6 +197,55 @@ describe('POST /api/stripe-webhook', () => {
     expect(store.users.get('u1')!.adFree).toBe(true);
     expect(store.events.at(-1)).toMatchObject({ type: 'checkout_completed', uid: 'u1' });
   });
+  const sub = (type: string, over: object = {}) => JSON.stringify({ type, data: { object: { id: 'sub_1', object: 'subscription', customer: 'cus_1', status: 'canceled', metadata: {}, ...over } } });
+  const paidUp = async () => {
+    const { deps, store } = mk({ STRIPE_WEBHOOK_SECRET: secret });
+    await handleSession(post({}), deps);
+    const t = Math.floor(NOW / 1000), raw = event({ customer: 'cus_1', subscription: 'sub_1' });
+    expect((await handleWebhook(hook(raw, sign(raw, t)), deps)).status).toBe(200);
+    const send = async (r: string) => (await handleWebhook(hook(r, sign(r, t)), deps)).status;
+    return { deps, store, t, send };
+  };
+  it('keeps the Stripe customer and subscription of a paid checkout on the account', async () => {
+    const { store } = await paidUp();
+    expect(store.users.get('u1')).toMatchObject({ adFree: true, stripeCustomer: 'cus_1', stripeSubscription: 'sub_1' });
+    expect(await store.findByStripeSubscription('sub_1')).toMatchObject({ uid: 'u1' });
+    expect(await store.findByStripeSubscription('sub_other')).toBeNull();
+  });
+  it('a deleted subscription turns the ads back on, once, found by the stored subscription id', async () => {
+    const { store, t, send } = await paidUp();
+    const raw = sub('customer.subscription.deleted');
+    expect((await handleWebhook(hook(raw, `t=${t},v1=${'0'.repeat(64)}`), (await paidUp()).deps)).status).toBe(400);   // the signature is still checked
+    expect(await send(raw)).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(false);
+    expect(store.events.at(-1)).toEqual({ uid: 'u1', arm: store.users.get('u1')!.arm, type: 'subscription_ended', ts: NOW, props: { status: 'canceled', via: 'deleted' } });
+    expect(await send(raw)).toBe(200);                                                     // Stripe may send it again: counted once
+    expect(store.events.filter((e) => e.type === 'subscription_ended')).toHaveLength(1);
+  });
+  it('an updated subscription ends the plan only when canceled, unpaid or incomplete_expired', async () => {
+    for (const status of ['canceled', 'unpaid', 'incomplete_expired']) {
+      const { store, send } = await paidUp();
+      expect(await send(sub('customer.subscription.updated', { status }))).toBe(200);
+      expect(store.users.get('u1')!.adFree).toBe(false);
+      expect(store.events.at(-1)).toMatchObject({ type: 'subscription_ended', props: { status, via: 'updated' } });
+    }
+    for (const status of ['active', 'past_due', 'trialing', 'incomplete']) {
+      const { store, send } = await paidUp();
+      expect(await send(sub('customer.subscription.updated', { status, cancel_at_period_end: true }))).toBe(200);
+      expect(store.users.get('u1')!.adFree).toBe(true);
+      expect(store.events.some((e) => e.type === 'subscription_ended')).toBe(false);
+    }
+  });
+  it('finds the account by the subscription metadata too, and ignores the end of an older or unknown subscription', async () => {
+    let { store, send } = await paidUp();
+    expect(await send(sub('customer.subscription.deleted', { id: 'sub_old', metadata: { uid: 'u1' } }))).toBe(200);   // an older subscription of the same account
+    expect(await send(sub('customer.subscription.deleted', { id: 'sub_nobody' }))).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(true);
+    ({ store, send } = await paidUp());
+    store.users.get('u1')!.stripeSubscription = undefined;                                 // e.g. paid before the ids were kept
+    expect(await send(sub('customer.subscription.deleted', { id: 'sub_9', metadata: { uid: 'u1' } }))).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(false);
+  });
   it('is off without a secret, and verifies signatures exactly', async () => {
     expect((await handleWebhook(hook('{}', 'x'), mk({}).deps)).status).toBe(503);
     const raw = '{"a":1}';
@@ -210,10 +262,13 @@ describe('GET /api/results', () => {
     const armOf = (i: number) => store.users.get(`u${i}`)!.arm;
     const ev = async (i: number, type: string, props = {}) => { await handleEvent(post({ type, props }, `tok-u${i}`), deps); };
     for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
-    await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(1, 'checkout_started');
-    await store.setAdFree('u1', true);
-    await ev(1, 'survey', { paid: true, bargain_chf: 2, too_expensive_chf: 6, reason: 'ads', comment: 'cheaper please' });
-    await ev(0, 'survey', { paid: false, bargain_chf: 3, too_expensive_chf: 5 });
+    await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(2, 'offer_clicked');
+    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_started', ts: NOW, props: {} });     // what /api/checkout records
+    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_completed', ts: NOW, props: {} });   // what the webhook records
+    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'subscription_ended', ts: NOW + 1, props: { status: 'canceled', via: 'deleted' } });   // the plan ended later: still paid once
+    await ev(1, 'm_price', { plan_choice: 'premium_290', price_bargain: 2, price_too_much: 6, decision: 'paid', paid: true });
+    await ev(0, 'm_price', { price_bargain: 3, price_too_much: 5, decision: 'checkout_unavailable', paid: false });
+    await ev(2, 'm_price', { skipped: true, decision: 'checkout_cancelled', paid: false });          // a skip is not an answer
     const get = (code: string | null) => new Request('http://x/api/results', { headers: code ? { 'x-admin-code': code } : {} });
     expect((await handleResults(get(null), deps)).status).toBe(401);
     expect((await handleResults(get('nope'), deps)).status).toBe(401);
@@ -222,14 +277,18 @@ describe('GET /api/results', () => {
     expect(out.accounts).toBe(6);
     expect(out.balanced).toBe(true);
     expect(out.arms.reduce((s, a) => s + a.accounts, 0)).toBe(6);
-    expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(2);
+    expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(3);
+    type Arms = { arm: string; reachedCheckout: { k: number }; paidTest: { k: number }; planEnded: number }[];
+    const a1 = (out.arms as unknown as Arms).find((a) => a.arm === armOf(1))!;
+    expect([a1.reachedCheckout.k, a1.paidTest.k, a1.planEnded]).toEqual([1, 1, 1]);   // counted from the events, though u1 has ads again
     expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
-    type Sv = { arm: string; survey: { answers: number; declined: number; bargain: { n: number; median: number | null }; tooExpensive: { n: number; median: number | null }; reason: Record<string, number>; comments: string[] } };
-    const surveys = (out.arms as unknown as Sv[]).find((a) => a.arm === armOf(1))!.survey;
+    type Sv = { arm: string; survey: { answers: number; declined: number; bargain: { n: number; median: number | null }; tooExpensive: { n: number; median: number | null }; decision: Record<string, number> } };
+    const all = out.arms as unknown as Sv[], surveys = all.find((a) => a.arm === armOf(1))!.survey;
+    expect(all.reduce((s, a) => s + a.survey.answers, 0)).toBe(2);                         // the m_price answers, not the skip
     expect(surveys.bargain).toEqual({ n: armOf(0) === armOf(1) ? 2 : 1, median: armOf(0) === armOf(1) ? 2.5 : 2 });
     expect(surveys.tooExpensive.n).toBe(armOf(0) === armOf(1) ? 2 : 1);
     expect(surveys.declined).toBe(armOf(0) === armOf(1) ? 1 : 0);
-    expect(surveys.reason).toEqual({ ads: 1 }); expect(surveys.comments).toEqual(['cheaper please']);
+    expect(surveys.decision).toEqual(armOf(0) === armOf(1) ? { paid: 1, checkout_unavailable: 1 } : { paid: 1 });
     const a0 = out.arms.find((a) => a.arm === armOf(0))!;
     expect(a0.clickedOffer.n).toBe(a0.sawOffer);
     expect(a0.clickedOffer.lo).toBeLessThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);

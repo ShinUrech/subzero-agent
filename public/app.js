@@ -135,7 +135,9 @@
     for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) { me = r.data; SZMoments.session(me); } }
     updateAcct();
     if (me.adFree) { const r = await SZMoments.run('price', { decision: 'paid', paid: true }); if (r.status === 'done' || r.status === 'unavailable') close(); return; }   // moment "price"
-
+    // Back from a completed checkout, but Stripe has not confirmed it yet: the price questions too (their intro says it is being confirmed), else this note.
+    const r = await SZMoments.run('price', { decision: 'paid_pending', paid: false });
+    if (r.status !== 'done' && r.status !== 'unavailable') return;
     show(h('h2', {}, 'Almost there'), h('p', {}, 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
   }
 
@@ -239,21 +241,31 @@
     });
   }
 
-  // ---- the offer: straight to Stripe Checkout (TEST mode), as in the real product. Questions come after the payment. ----
+  // ---- the offer: straight to Stripe Checkout (TEST mode), as in the real product. The price questions come once the offer is decided. ----
+  // The server records checkout_started when Stripe gives a checkout page. When the checkout cannot open, the price questions (moment "price") are asked
+  // right after OK, then the page goes back to where it was (the ad again, or on). They are asked once per account: SZMoments skips a moment already done.
   async function openOffer(from, back) {
     track('offer_clicked', { where: from });
     show(h('h2', {}, 'Opening checkout…'), h('p', {}, 'One moment.'));
     const r = await api('/api/checkout', 'POST', {});
     if (!r.ok || !r.data.url) {
-      show(h('h2', {}, 'Checkout is not available'), h('p', {}, r.data.error || 'Could not open the checkout. Try again in a moment.'), h('div', { class: 'btns' }, h('button', { onclick: () => { if (back) back(); else close(); } }, 'OK')));
+      let went = false;
+      const ok = async () => {
+        dismissed = null;
+        if (went) return;
+        went = true;
+        await SZMoments.run('price', { decision: 'checkout_unavailable', paid: false });
+        if (back) back(); else close();
+      };
+      show(h('h2', {}, 'Checkout is not available'), h('p', {}, r.data.error || 'Could not open the checkout. Try again in a moment.'), h('div', { class: 'btns' }, h('button', { onclick: ok }, 'OK')));
+      dismissed = ok;   // closed with Escape or a click outside: the same as OK (the questions, then back)
       return;
     }
-    await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
     location.href = r.data.url;
   }
 
-  // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout, back from a cancelled one,
-  // or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
+  // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout (confirmed or not yet),
+  // back from a cancelled one, after a checkout that could not open, or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
   // found subscriptions (moment "results") after the results, see readStatement.
   /** Before a statement is chosen. `next` runs after the answer, the skip, or at once when this was asked before. */
   const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });

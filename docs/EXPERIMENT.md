@@ -13,8 +13,8 @@ How many people would pay to remove ads, at three monthly prices? (Interest, mea
 | Measure | Definition |
 |---|---|
 | **Primary: interest** | share of accounts that saw the offer and clicked it at least once, per price group, with a 95% Wilson range |
-| Reached checkout | share that opened Stripe's page |
-| Paid (test) | share that completed the test payment (artificial: the card is handed out) |
+| Reached checkout | share for whom Stripe created a checkout page, which the page then opens (event `checkout_started`, recorded by `/api/checkout`) |
+| Paid (test) | share that completed the test payment (artificial: the card is handed out), from Stripe's webhook (event `checkout_completed`); it stays counted when the plan ends later (event `subscription_ended`, shown on its own) |
 | Usage | statements read, subscriptions found, added by hand, checklists opened, "I cancelled it" clicks, ads started and finished |
 | After the offer decision (optional) | `plan_choice`, `ads_ok`, `ad_format`, `premium_features`, then `price_bargain` and `price_too_much` last (so the price does not anchor the other answers). Asked of payers and non-payers alike (`m_price` carries `decision` and `paid`), so read the price answers by `decision` and `paid`, not as payer-only answers. Accounts from before the merge answered the older three questions (`survey`) after paying only |
 
