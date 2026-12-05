@@ -4,8 +4,9 @@
  * the next one, and `npm run sheet:sync-mvp` can rewrite every row from Firestore. Every column the product writes is sent on every write
  * (empty when there is nothing), so a cell never keeps a value the account no longer has.
  * Firestore stays the source of truth; the sheet is a copy for reading. Never in the row: the Firebase uid (the row id is a one-way hash of it), statement
- * content. The account's e-mail address is in the row for accounts created from EMAIL_IN_SHEET_FROM (the team's decision; from then the sign-up text and
- * /privacy say so); older accounts were told "without my e-mail address", so theirs stays out. mvp_contact_ok
+ * content. The account's e-mail address is in the row when the account was made with the sign-up text that says so (user.emailInSheet, the team's
+ * decision, Dec 2026; /privacy says so too), and for /testing accounts (ref = testing, made-up addresses); older accounts were told "without my
+ * e-mail address", so theirs stays out. mvp_contact_ok
  * says whether the person agreed to be contacted (the sign-up box "you may email me", or a follow-up chat / "tell me at launch" in the final
  * feedback): only those may be e-mailed.
  */
@@ -16,9 +17,6 @@ import { PRICE_CHF, VARIANTS } from './plans.js';
 import { pickVariant, type EventDoc, type EventProps, type Store, type UserDoc } from './store.js';
 
 /** Row id in the sheet: "mvp-" and 24 hex characters of sha256(uid). The sheet script accepts [a-z0-9-]{8,40}. */
-/** From this time (6 Dec 2026, 00:00 UTC) the sign-up says the sheet copy has the e-mail address; accounts created before were told it does not. */
-export const EMAIL_IN_SHEET_FROM = Date.UTC(2026, 11, 6);
-
 export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('subzero-mvp:' + uid).digest('hex').slice(0, 24);
 
 /**
@@ -191,9 +189,9 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   const finalTs = typeof user.finalAt === 'number' ? user.finalAt : ev.find((e) => e.type === 'm_final' && e.props.skipped !== true)?.ts;
   if (finalTs != null && finalTs >= user.createdAt) rec.minutes_total = Math.round((finalTs - user.createdAt) / 6000) / 10;
 
-  // the e-mail (accounts that signed up under the text that says so), and whether it may be used: the sign-up box (user.contactOk) or follow-up /
+  // the e-mail (accounts that signed up under the text that says so, and made-up /testing accounts), and whether it may be used: the sign-up box (user.contactOk) or follow-up /
   // launch in the final feedback (latest answer)
-  if (user.createdAt >= EMAIL_IN_SHEET_FROM) rec.email = user.email;
+  if (user.emailInSheet === true || rec.ref === 'testing') rec.email = user.email;
   rec.mvp_contact_ok = user.contactOk === true || final?.followup_ok === true || final?.launch_ok === true;
 
   rec.mvp_skipped = MOMENT_TYPE.filter(([, type]) => ev.some((e) => e.type === type && e.props.skipped === true) && !last(type)).map(([id]) => id).join(', ');

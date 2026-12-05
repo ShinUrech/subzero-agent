@@ -170,8 +170,9 @@
   }
 
   // ---- account ----
-  async function startSession(contactOk) {
-    const r = await api('/api/session', 'POST', { contactOk: !!contactOk });
+  // emailInSheet: sent by the sign-up form, whose consent says the study sheet's copy has the e-mail address; the server keeps it only for a new account.
+  async function startSession(contactOk, emailInSheet) {
+    const r = await api('/api/session', 'POST', { contactOk: !!contactOk, emailInSheet: !!emailInSheet });
     if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; signOut(); stage = 'auth'; return render(); }
     me = r.data; SZMoments.session(me); updateAcct();
     sendVisit();
@@ -257,7 +258,7 @@
       if (first) { first.focus(); return; }
       btn.disabled = true;
       try { if (up) await SZAuth.signUp(e, p); else await SZAuth.signIn(e, p); } catch (x) { btn.disabled = false; say(x.message); return; }
-      startSession(contact.checked);
+      startSession(contact.checked, up);
     };
     const submitBtn = h('button', { type: 'submit', class: 'auth-btn' }, up ? 'Create account' : 'Log in');
     const form = h('form', { class: 'authform', id: 'auth', novalidate: '', 'aria-labelledby': 'auth-h', onsubmit: (ev) => { ev.preventDefault(); submit(submitBtn); } },

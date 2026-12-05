@@ -50,9 +50,10 @@ describe('product row: behaviour', () => {
     const r = mvpRow(user, [e('ad_started'), e('ad_finished'), e('ad_started'), e('offer_shown'), e('offer_shown'), e('offer_clicked'), e('checkout_started'), e('checkout_cancelled'), e('m_price', { decision: 'checkout_cancelled', paid: false })]);
     expect(r).toMatchObject({ mvp_ads_started: 2, mvp_ads_finished: 1, mvp_offers_shown: 2, mvp_offer_clicks: 1, mvp_checkouts_started: 1, mvp_checkouts_cancelled: 1, mvp_decision: 'checkout_cancelled', mvp_paid: false, mvp_price_chf: 3.9 });
   });
-  it('the e-mail is in the row for accounts from 6 Dec 2026 (older ones were told it is not); mvp_contact_ok says whether it may be used', () => {
-    expect(mvpRow({ ...user, createdAt: Date.UTC(2026, 11, 6) }, [])).toMatchObject({ email: 'x@example.org', mvp_contact_ok: false });
-    expect(mvpRow({ ...user, createdAt: Date.UTC(2026, 11, 5, 23, 59) }, []).email).toBe('');   // signed up under 'without my e-mail address'
+  it('the e-mail is in the row for accounts made with the sign-up text that says so, and for /testing (older ones were told it is not); mvp_contact_ok says whether it may be used', () => {
+    expect(mvpRow({ ...user, emailInSheet: true }, [])).toMatchObject({ email: 'x@example.org', mvp_contact_ok: false });
+    expect(mvpRow(user, []).email).toBe('');                              // signed up under 'without my e-mail address'
+    expect(mvpRow(user, [e('visit', { ref: 'testing' })]).email).toBe('x@example.org');   // a made-up /testing account
     expect(mvpRow({ ...user, contactOk: true }, [])).toMatchObject({ mvp_contact_ok: true });
     expect(mvpRow(user, [e('m_final', { launch_ok: true })])).toMatchObject({ mvp_contact_ok: true });
   });

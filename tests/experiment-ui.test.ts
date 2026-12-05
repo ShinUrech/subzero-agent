@@ -93,7 +93,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     expect(m.signups[0]).toMatchObject({ email: 'ada@example.org', returnSecureToken: true });
-    expect(m.sessionBodies[0]).toEqual({ contactOk: true });
+    expect(m.sessionBodies[0]).toEqual({ contactOk: true, emailInSheet: true });   // the sign-up text says the sheet copy has the e-mail address
     const acc = await accountText(p);
     expect(acc).toContain('ada@example.org');
     expect(acc).not.toMatch(/ad-free|false/i);   // no badge, and no stray text

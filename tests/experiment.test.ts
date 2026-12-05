@@ -38,6 +38,11 @@ describe('POST /api/session', () => {
     const b = await (await handleSession(post({ contactOk: false }), deps)).json() as { arm: string };
     expect(b.arm).toBe(a.arm);
     expect(store.users.get('u1')!.contactOk).toBe(true);   // the contact choice was made at sign-up and is not flipped later
+    expect(store.users.get('u1')!.emailInSheet).toBeUndefined();   // not sent at sign-up: the e-mail stays out of the sheet
+    await handleSession(post({ emailInSheet: true }), deps);
+    expect(store.users.get('u1')!.emailInSheet).toBeUndefined();   // only the call that creates the account sets it, as the sign-up form does
+    await handleSession(post({ emailInSheet: true }, 'tok-u2'), deps);
+    expect(store.users.get('u2')!.emailInSheet).toBe(true);
   });
 });
 

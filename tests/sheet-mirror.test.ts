@@ -29,7 +29,7 @@ describe('product answers in the pilot sheet', () => {
   beforeEach(() => resetSheetCopy());
   it('every answer rewrites one row per account, in the pilot\'s own columns wherever the question is the same', async () => {
     const { sheet, rows, calls } = fakeSheet(), { deps } = mk(sheet);
-    await handleSession(post({}), deps);
+    await handleSession(post({ emailInSheet: true }), deps);   // signed up with the text that says the sheet has the e-mail
     await send(deps, 'm_signup', { occupation: 'student', age: '18_24', country: 'ch', banks: 'ubs, revolut', tracking: 'bank_app' });
     await send(deps, 'guess', { guess_count: 4, guess_chf: 55 });
     await send(deps, 'guess_result', { found_count: 6, found_chf: 81.5 });

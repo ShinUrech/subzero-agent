@@ -105,7 +105,7 @@ const MVP: Field[] = [
   f('mvp_sample_reads', 'num', 'product: reads of the built-in sample statement ("Use a sample statement"), not their own (from Dec 2026; marked by x-sample or x-statement)'),
   f('mvp_read_seconds', 'num', 'product: seconds the last statement read took'),
   f('mvp_ai_cost_usd', 'num', 'product: what the AI model cost for all statement reads of this account, US$ (from Dec 2026)'),
-  f('mvp_contact_ok', 'bool', 'product: agreed to be contacted (the sign-up box "you may email me", or a follow-up chat / launch news in the final feedback); the email column is filled for accounts created from 6 Dec 2026 (older accounts were told the sheet has no e-mail); only these may be e-mailed'),
+  f('mvp_contact_ok', 'bool', 'product: agreed to be contacted (the sign-up box "you may email me", or a follow-up chat / launch news in the final feedback); the email column is filled for accounts made with the Dec 2026 sign-up text that says so, and for /testing rows (older accounts were told the sheet has no e-mail); only these may be e-mailed'),
   f('mvp_read_errors', 'num', 'product: statement reads that failed (from Dec 2026; the last error is in t1_error, the tries in t1_attempts)'),
   f('mvp_ads_started', 'num', 'product pricing: ads that started playing'),
   f('mvp_ads_finished', 'num', 'product pricing: ads watched to the end'),

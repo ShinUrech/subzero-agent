@@ -53,7 +53,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   const who = await authenticate(request, d.verify);
   if (!who) return json({ error: 'Please log in.' }, 401);
   const body = await readJson(request, 2000);
-  const user = await d.store.getOrCreateUser({ uid: who.uid, email: who.email, contactOk: body?.contactOk === true, emailVerified: who.emailVerified === true, now: d.now() });
+  const user = await d.store.getOrCreateUser({ uid: who.uid, email: who.email, contactOk: body?.contactOk === true, emailVerified: who.emailVerified === true, emailInSheet: body?.emailInSheet === true, now: d.now() });   // emailInSheet: kept only when this call creates the account
   // The verification link was clicked since the last visit (the claim changes with the next login token): kept on the account, it decides who is contactable.
   if (typeof who.emailVerified === 'boolean' && who.emailVerified !== (user.emailVerified === true)) { await d.store.setEmailVerified(who.uid, who.emailVerified); user.emailVerified = who.emailVerified; }
   const done = doneMoments(await d.store.userEvents(who.uid), user), { forceFromMs } = finalSurveyConfig(d.env);

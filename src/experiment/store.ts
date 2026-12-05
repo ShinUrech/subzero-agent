@@ -3,18 +3,19 @@ import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
 /**
  * contactOk / contactAt: the optional "You may e-mail me about Subzero later" box at sign-up, and when it was ticked.
  * emailVerified: the `email_verified` claim of the latest login token seen (Firebase's verification e-mail is sent at sign-up; nothing is blocked without it).
+ * emailInSheet: the account was made with the sign-up text that says the study sheet's copy has the e-mail address (Dec 2026); only then is it copied there.
  * deletionRequestedAt: when the account asked the team to delete its data ("Delete my data"); the team deletes by hand, nothing is deleted automatically.
  */
-export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
+export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; emailInSheet?: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
 export interface StripeIds { customer?: string; subscription?: string }
 /** One per account (collection deletionRequests/{uid}): the team deletes the account and its data by hand. */
 export interface DeletionRequest { uid: string; email: string; at: number }
 /** A message from the /contact form (collection contactMessages). uid/accountEmail only when the sender was logged in; replyTo only when typed. */
 export interface ContactMessage { at: number; uid: string | null; accountEmail: string | null; replyTo: string | null; message: string }
-export interface NewUser { uid: string; email: string; contactOk: boolean; emailVerified?: boolean; now: number }
+export interface NewUser { uid: string; email: string; contactOk: boolean; emailVerified?: boolean; emailInSheet?: boolean; now: number }
 /** The account fields set at sign-up (contactAt only when the box was ticked: Firestore refuses undefined values). */
 export const newUserDoc = (i: NewUser, arm: Arm, variant: Variant): UserDoc => ({
-  uid: i.uid, email: i.email, arm, adFree: false, contactOk: i.contactOk, ...(i.contactOk ? { contactAt: i.now } : {}), emailVerified: i.emailVerified === true,
+  uid: i.uid, email: i.email, arm, adFree: false, contactOk: i.contactOk, ...(i.contactOk ? { contactAt: i.now } : {}), emailVerified: i.emailVerified === true, ...(i.emailInSheet ? { emailInSheet: true } : {}),
   consentAt: i.now, createdAt: i.now, variant,
 });
 export type EventProps = Record<string, string | number | boolean | null>;
