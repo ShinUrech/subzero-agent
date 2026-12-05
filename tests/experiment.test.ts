@@ -98,7 +98,8 @@ describe('/api/subs keeps names and prices only', () => {
     await handleSession(post({}), deps);
     const rows = [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', manual: false, cancelled: false, how: 'online', hint: null, cancelUrl: 'https://www.netflix.com/cancelplan' }];
     expect((await handleSubs(post({ subs: rows }, 'tok-u1', 'PUT'), deps)).status).toBe(200);
-    expect((await (await handleSubs(post(null, 'tok-u1', 'GET'), deps)).json() as { subs: unknown[] }).subs).toEqual(rows);
+    // a page from before currencies were saved sends none: stored as CHF (as it showed them), and not a sample row
+    expect((await (await handleSubs(post(null, 'tok-u1', 'GET'), deps)).json() as { subs: unknown[] }).subs).toEqual(rows.map((r) => ({ ...r, currency: 'CHF', sample: false })));
     const dirty = cleanSubs([{ name: ' '.repeat(2) + 'X'.repeat(100), amount: '12.345', cycle: 'weird', lastCharge: 'yesterday', cancelUrl: 'javascript:alert(1)', how: 'teleport', iban: 'CH93', description: 'raw bank text' }])!;
     expect(dirty[0]).toMatchObject({ amount: 12.35, cycle: 'month', lastCharge: null, cancelUrl: null, how: null });
     expect(dirty[0]!.name).toHaveLength(60);
@@ -106,6 +107,20 @@ describe('/api/subs keeps names and prices only', () => {
     expect(cleanSubs([{ name: 'A', amount: -1 }])).toBeNull();
     expect(cleanSubs(Array.from({ length: 101 }, () => ({ name: 'A', amount: 1 })))).toBeNull();
     expect((await handleSubs(post(null, null, 'GET'), deps)).status).toBe(401);
+  });
+
+  it('keeps each row\'s own currency (a 3-letter code, upper-cased) and the sample mark; anything else as a currency is a bad list', async () => {
+    const { deps } = mk();
+    await handleSession(post({}), deps);
+    const row = { name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: null, manual: false, cancelled: false, how: null, hint: null, cancelUrl: null };
+    const rows = [{ ...row, currency: 'eur', sample: true }, { ...row, name: 'Gym', currency: 'CHF', sample: 'yes' }];
+    expect((await handleSubs(post({ subs: rows }, 'tok-u1', 'PUT'), deps)).status).toBe(200);
+    const back = (await (await handleSubs(post(null, 'tok-u1', 'GET'), deps)).json() as { subs: { currency: string; sample: boolean }[] }).subs;
+    expect(back.map((r) => [r.currency, r.sample])).toEqual([['EUR', true], ['CHF', false]]);   // only a real true marks a sample row
+    for (const currency of ['EURO', 'E1', '', 12, 'Fr.']) {
+      expect(cleanSubs([{ ...row, currency }])).toBeNull();
+      expect((await handleSubs(post({ subs: [{ ...row, currency }] }, 'tok-u1', 'PUT'), deps)).status).toBe(400);
+    }
   });
 });
 
@@ -128,6 +143,13 @@ describe('POST /api/audit (logged in)', () => {
     await handleSession(post({}), deps);
     for (const mode of ['raw', 'clean', 'bogus', undefined]) expect((await handleAuditAuthed(post({ csv: CSV }, 'tok-u1', 'POST', mode ? { 'x-anon-mode': mode } : {}), deps, model)).status).toBe(200);
     expect(store.events.filter((e) => e.type === 'statement_read').map((e) => e.props.anon_mode)).toEqual(['raw', 'clean', undefined, undefined]);
+  });
+
+  it('marks a read of the built-in sample statement (x-sample: 1 | 0) on the read; without the header (an older page) nothing is recorded', async () => {
+    const { deps, store } = mk();
+    await handleSession(post({}), deps);
+    for (const v of ['1', '0', 'yes', undefined]) expect((await handleAuditAuthed(post({ csv: CSV }, 'tok-u1', 'POST', v ? { 'x-anon-mode': 'raw', 'x-sample': v } : { 'x-anon-mode': 'raw' }), deps, model)).status).toBe(200);
+    expect(store.events.filter((e) => e.type === 'statement_read').map((e) => e.props.sample)).toEqual([true, false, undefined, undefined]);
   });
 
   it('a statement sent as it is (raw, with names, IBAN and balances) is cut down on the server before the model sees it, and is never stored', async () => {

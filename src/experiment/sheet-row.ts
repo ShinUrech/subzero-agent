@@ -47,7 +47,7 @@ const RENAME: Record<string, Record<string, string>> = {
 const MANAGED = [...new Set([
   ...Object.values(COPY).flat(), ...Object.values(RENAME).flatMap((m) => Object.values(m)),
   'subs_count', 'subs_spend', 't1_privacy', 't1_choice', 't1_read_ok', 'subs_found', 't3_service', 't3_method', 't3_completed', 'mvp_cancel_outcome',
-  'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'finished', 'mvp_final_forced', 'mvp_skipped',
+  'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'mvp_sample_reads', 'finished', 'mvp_final_forced', 'mvp_skipped',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -110,6 +110,10 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   if (reads.length) rec.t1_read_ok = true;
   const mode = reads.length ? reads[reads.length - 1]!.props.anon_mode : undefined;
   if (mode === 'raw' || mode === 'clean') rec.mvp_anon_mode = mode;
+  // reads of the built-in sample statement (marked since the page sends x-sample; older reads carry no mark and count as neither)
+  rec.mvp_sample_reads = reads.filter((e) => e.props.sample === true).length;
+  const lastSample = reads.length ? reads[reads.length - 1]!.props.sample : undefined;
+  if (typeof lastSample === 'boolean') rec.t1_choice = lastSample ? 'sample' : 'own';   // the latest read decides, as for mvp_anon_mode
 
   const final = last('m_final');
   rec.finished = typeof user.finalAt === 'number' || !!final;

@@ -166,7 +166,7 @@ describe('moment guess (before the upload)', () => {
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     expect(await dialog(p).isVisible()).toBe(false);
     await finish(p);
-    await expect.poll(() => events.filter((e) => e.type === 'guess_result').map((e) => e.props)).toEqual([{ found_count: 2, found_chf: 268.9 }]);
+    await expect.poll(() => events.filter((e) => e.type === 'guess_result').map((e) => e.props)).toEqual([{ found_count: 2, found_chf: 268.9, sample: true }]);
     await p.context().close();
   });
 

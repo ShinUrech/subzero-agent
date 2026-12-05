@@ -84,6 +84,16 @@ describe('product answers in the pilot sheet', () => {
     expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'stopped', t1_choice: 'own', t1_redacted: '', t1_ocr: '', t1_name_in_text: '', t1_rows_read: '' });
   });
 
+  it('reads of the sample statement are counted, and the latest read says own or sample (t1_choice)', () => {
+    const user = { uid: 'u', email: 'u@example.org', arm: 'p390' as const, adFree: false, contactOk: false, consentAt: 0, createdAt: 0 };
+    const read = (ts: number, props: Record<string, unknown>) => ({ uid: 'u', arm: 'p390' as const, type: 'statement_read', ts, props: { subs: 3, seconds: 2, files: 1, anon_mode: 'raw', ...props } });
+    const old = mvpRow(user, [read(1, {})]);   // a read from before the mark: counted as a read, neither own nor sample
+    expect(old).toMatchObject({ mvp_reads: 1, mvp_sample_reads: 0, t1_choice: '' });
+    expect(mvpRow(user, [read(1, { sample: true }), read(2, { sample: true }), read(3, { sample: false })])).toMatchObject({ mvp_reads: 3, mvp_sample_reads: 2, t1_choice: 'own' });
+    expect(mvpRow(user, [read(1, { sample: false }), read(2, { sample: true })])).toMatchObject({ mvp_reads: 2, mvp_sample_reads: 1, t1_choice: 'sample' });
+    expect(COLUMNS).toContain('mvp_sample_reads');
+  });
+
   it('a cell is emptied when the account no longer has that answer (every product column is sent on every write)', async () => {
     const { sheet, rows } = fakeSheet(), { deps } = mk(sheet);
     await handleSession(post({}), deps);

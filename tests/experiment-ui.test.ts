@@ -219,7 +219,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('.row').first().waitFor();
     await expect.poll(() => m.events.find((e) => e.type === 'guess')?.props).toEqual({ guess_count: 3, guess_chf: 40.5 });
-    await expect.poll(() => m.events.find((e) => e.type === 'guess_result')?.props).toEqual({ found_count: 2, found_chf: 268.9 });   // Netflix 18.90 and Equinox 250 from the mocked reply
+    await expect.poll(() => m.events.find((e) => e.type === 'guess_result')?.props).toEqual({ found_count: 2, found_chf: 268.9, sample: true });   // Netflix 18.90 and Equinox 250 from the mocked reply; compared with the sample statement, so marked
     expect(types(m).indexOf('guess')).toBeLessThan(types(m).indexOf('guess_result'));
     expect(await p.evaluate(() => localStorage.getItem('sz-guess-ada@example.org'))).toBe('1');
     await p.context().close();
@@ -602,6 +602,93 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     expect(sent).toContain('14.02.2026;NETFLIX.COM;-18.90;1181.10');    // the rest stays as the bank wrote it
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
     await expect.poll(() => m.events.find((e) => e.type === 'privacy_review')?.props).toMatchObject({ anon_mode: 'clean', sample: false, redacted: expect.stringMatching(/name \d+/), name_in_text: true, ocr: false });
+    await p.context().close();
+  });
+});
+
+describe('statement data: the sample statement is marked, every row keeps its currency', () => {
+  const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+  const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
+  const nf = 'Date,Description,Amount\n2026-09-14,NETFLIX.COM,-18.90\n2026-10-14,NETFLIX.COM,-18.90\n';
+  type Saved = { name: string; currency: string; sample: boolean; cancelled: boolean };
+  const saved = (m: Mock) => (m.puts.at(-1)?.subs ?? []) as unknown as Saved[];
+
+  it('a read of the sample is sent as x-sample 1, its rows say "Example statement" and are saved marked; reading an own statement drops them', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await sample(p);
+    await passAd(p);
+    await p.locator('.row').nth(1).waitFor();
+    expect(m.auditHeaders[0]!['x-sample']).toBe('1');
+    expect(await p.locator('.row .name small').allInnerTexts()).toEqual(['Example statement · Remove', 'Example statement · Remove']);
+    expect(await p.locator('.sample-note').innerText()).toBe('Rows marked "Example statement" come from the sample statement, not from your bank. They are removed when you read your own statement.');
+    await p.clock.runFor(1000);
+    await expect.poll(() => saved(m).map((s) => [s.name, s.sample, s.currency])).toEqual([['Netflix', true, 'CHF'], ['Equinox', true, 'CHF']]);
+
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('#f-file').setInputFiles([csv('mine.csv', nf)]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();   // sent as it is (the default)
+    await passAd(p);
+    await p.locator('.sample-note').waitFor({ state: 'detached' });
+    expect(m.auditHeaders[1]!['x-sample']).toBe('0');
+    expect(await p.locator('.row').count()).toBe(2);   // the sample's rows are gone, replaced by what the own statement shows
+    expect((await p.locator('.row .name small').allInnerTexts()).join(' ')).not.toContain('Example');
+    await p.clock.runFor(1000);
+    await expect.poll(() => saved(m).map((s) => [s.name, s.sample])).toEqual([['Netflix', false], ['Equinox', false]]);
+    await p.context().close();
+  });
+
+  it('a statement in another currency adds its rows in that currency and does not relabel the others; after a reload each row keeps its own', async () => {
+    const { p, m } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Enter manually' }).click();
+    expect(await p.locator('label[for=m-amount]').innerText()).toBe('Price (CHF)');
+    await p.locator('#m-name').fill('Gym Lausanne'); await p.locator('#m-amount').fill('59');
+    await p.getByRole('button', { name: 'Add', exact: true }).click();
+    m.auditReply = { status: 200, body: { currency: 'eur', stats: { seconds: 1 }, subs: [{ name: 'Deezer', amount: 11.99, cycle: 'month', lastCharge: '2026-10-02', cancelUrl: null, how: 'online', hint: null }] } };
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await passAd(p);
+    await p.locator('.row').nth(1).waitFor();
+    const prices = async () => (await p.locator('.row .price').allInnerTexts()).map((t) => t.split('\n')[0]);
+    expect(await prices()).toEqual(['EUR 11.99', 'CHF 59.00']);
+    expect(await p.locator('#total b').innerText()).toBe('EUR 11.99 + CHF 59.00');   // never added together
+    expect(await p.locator('#insights .ins-cur').innerText()).toBe('Only EUR subscriptions are counted here: 1 subscription in another currency is not.');
+    expect(await p.locator('#insights .ins-tile b').first().innerText()).toBe('EUR 11.99');
+    await p.clock.runFor(1000);
+    await expect.poll(() => saved(m).map((s) => [s.name, s.currency])).toEqual([['Deezer', 'EUR'], ['Gym Lausanne', 'CHF']]);
+
+    const rows = saved(m);
+    await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: rows })));
+    await p.reload();
+    await p.locator('.row').nth(1).waitFor();
+    expect(await prices()).toEqual(['EUR 11.99', 'CHF 59.00']);
+    expect(await p.locator('#total b').innerText()).toBe('EUR 11.99 + CHF 59.00');
+    await p.getByRole('button', { name: 'Cancel' }).nth(1).click();
+    expect(await p.locator('#modal').innerText()).toContain('Do you really want to cancel your Gym Lausanne subscription (CHF 59.00 per month)?');
+    await p.context().close();
+  });
+
+  it('the habits card shows each row in its own currency, sums per currency, and sends unused_chf only when every ticked row is in CHF', async () => {
+    const { p, m } = await openApp({ loggedIn: true, live: ['habits'] });
+    await p.getByRole('button', { name: 'Enter manually' }).click();
+    await p.locator('#m-name').fill('Gym Lausanne'); await p.locator('#m-amount').fill('59');
+    await p.getByRole('button', { name: 'Add', exact: true }).click();
+    m.auditReply = { status: 200, body: { currency: 'EUR', stats: { seconds: 1 }, subs: [{ name: 'Deezer', amount: 11.99, cycle: 'month', lastCharge: '2026-10-02', cancelUrl: null, how: 'online', hint: null }] } };
+    await p.getByRole('button', { name: 'Upload statements' }).click();
+    await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
+    await p.locator('.files li').first().waitFor();
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await passAd(p);
+    await p.getByText('3 quick questions about your subscriptions').waitFor();
+    await p.getByRole('button', { name: 'Answer' }).click();
+    expect(await p.locator('#modal .chk small').allInnerTexts()).toEqual(['EUR 11.99 / month', 'CHF 59.00 / month']);
+    await p.locator('#h-sub-0').check(); await p.locator('#h-sub-1').check();
+    expect(await p.locator('#h-sum').innerText()).toBe('2 ticked, EUR 11.99 + CHF 59.00 per month.');
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'habits')?.props).toEqual({ unused_count: 2 });   // no CHF total can be given
     await p.context().close();
   });
 });

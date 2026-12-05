@@ -20,7 +20,8 @@ export const newUserDoc = (i: NewUser, arm: Arm, variant: Variant): UserDoc => (
 export type EventProps = Record<string, string | number | boolean | null>;
 export interface EventDoc { uid: string; arm: Arm; type: string; ts: number; props: EventProps }
 /** What we keep of a user's subscriptions: names, prices, cycle. Never the bank statement. */
-export interface SubRow { name: string; amount: number; cycle: 'month' | 'year'; lastCharge: string | null; manual: boolean; cancelled: boolean; how: string | null; hint: string | null; cancelUrl: string | null }
+/** currency: the 3-letter code of the statement the row came from (rows saved before it existed have none: the page shows them as CHF). sample: found in the built-in sample statement, not the user's own (the list labels it). */
+export interface SubRow { name: string; amount: number; cycle: 'month' | 'year'; currency: string; lastCharge: string | null; manual: boolean; cancelled: boolean; sample: boolean; how: string | null; hint: string | null; cancelUrl: string | null }
 
 export interface Store {
   /** Creates the account on first call and puts it in the smallest price group (random among ties). Later calls return it unchanged. */

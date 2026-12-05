@@ -55,7 +55,8 @@
           props = { found_count: whole(found.length), right_count: count('right'), wrong_count: count('wrong'), price_wrong_count: count('wrong_price'), missed_count: whole(names.length) };
           if (names.length) props.missed = names.join(', ');
           if (keepAns != null) props.l_keep_list = keepAns;
-          if (ctx.anonMode === 'raw' || ctx.anonMode === 'clean') props.anon_mode = ctx.anonMode;   // how the statement was prepared: lets the dashboard split precision by it
+          if (ctx.anonMode === 'raw' || ctx.anonMode === 'clean') props.anon_mode = ctx.anonMode;
+          if (ctx.sample) props.sample = true;   // the verdicts are about the built-in sample statement, not their own   // how the statement was prepared: lets the dashboard split precision by it
         }
         // the marks first, then the answer: the server copies the row to the study sheet on m_results, with every mark already stored
         if (status === 'answered') {
@@ -107,15 +108,16 @@
     let node, close = () => {};
     const val = (n) => { const r = node.querySelector('input[name=' + n + ']:checked'); return r ? r.value : null; };
     const ticks = () => active.filter((_, i) => node.querySelector('#h-sub-' + i + ':checked'));
-    const cost = () => Math.round(ticks().reduce((t, s) => t + monthly(s), 0) * 100) / 100;
+    const isChf = (s) => (s.currency || 'CHF') === 'CHF';
+    const cost = () => Math.round(ticks().reduce((t, s) => t + monthly(s), 0) * 100) / 100;   // sent as unused_chf only when every ticked row is in CHF
     const sum = h('p', { class: 'note', id: 'h-sum', role: 'status' }, 'Nothing ticked yet.');
-    const upd = () => { const t = ticks(); sum.textContent = t.length ? t.length + ' ticked, ' + money(cost()) + ' per month.' : 'Nothing ticked yet.'; };
+    const upd = () => { const t = ticks(); sum.textContent = t.length ? t.length + ' ticked, ' + (ctx.sumOf ? ctx.sumOf(t) : money(cost())) + ' per month.' : 'Nothing ticked yet.'; };
     const finish = async (props) => { await SZMoments.send('habits', props); SZMoments.markDone('habits'); close(); card(last); };
     const send = () => {
       const a = chf(amount.value);
       if (a.bad) { err.textContent = 'Enter an amount in CHF, for example 19.90.'; amount.setAttribute('aria-invalid', 'true'); amount.setAttribute('aria-describedby', 'h-err'); amount.focus(); return; }
       amount.removeAttribute('aria-invalid');
-      const props = { unused_count: ticks().length, unused_chf: cost() }, when = val('surprise'), took = val('cancel');
+      const props = { unused_count: ticks().length, ...(ticks().every(isChf) ? { unused_chf: cost() } : {}) }, when = val('surprise'), took = val('cancel');
       if (when) props.surprise = when;
       if (a.n != null && when !== 'never') props.surprise_chf = a.n;
       if (took) props.cancel_time = took;
@@ -123,7 +125,7 @@
     };
     node = h('div', {}, h('h2', {}, 'About your subscriptions'), h('p', {}, 'Three short questions, all optional. Your best guess is fine.'),
       h('fieldset', { class: 'fs' }, h('legend', {}, '1. Which of these do you rarely use, or are unsure you still need?'),
-        h('div', { class: 'chk', onchange: upd }, ...active.map((s, i) => h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'h-sub-' + i }), h('span', {}, s.name), h('small', {}, money(monthly(s)) + ' / month')))),
+        h('div', { class: 'chk', onchange: upd }, ...active.map((s, i) => h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'h-sub-' + i }), h('span', {}, s.name), h('small', {}, money(monthly(s), s.currency) + ' / month')))),
         sum),
       h('fieldset', { class: 'fs' }, h('legend', {}, '2. When was your last surprise charge (one you did not expect), and how much was it?'),
         radios('surprise', [['never', 'I never had one'], ['month', 'In the last month'], ['quarter', '1 to 3 months ago'], ['year', '3 to 12 months ago'], ['older', 'More than a year ago']]),

@@ -11,8 +11,13 @@
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
   let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
-  const money = (n) => currency + ' ' + n.toFixed(2);
+  // Every row keeps the currency of the statement it came from (saved with it). `currency` is the one of the latest read (or of the first saved row):
+  // new rows typed by hand get it, and the charts count only rows in it. Amounts in different currencies are never added together.
+  const curOf = (c) => (typeof c === 'string' && /^[A-Za-z]{3}$/.test(c.trim()) ? c.trim().toUpperCase() : 'CHF');   // rows saved before currencies were: CHF, as they were shown
+  const money = (n, cur) => (cur || currency) + ' ' + n.toFixed(2);
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
+  /** A monthly total per currency: "CHF 30.00" or "CHF 30.00 + EUR 12.00". */
+  const sumOf = (list) => { const t = new Map(); for (const s of list) { const c = curOf(s.currency); t.set(c, (t.get(c) || 0) + monthly(s)); } return t.size ? [...t].map(([c, n]) => money(n, c)).join(' + ') : money(0); };
   const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
   const isHttps = (u) => /^https:\/\/\S+$/.test(u);
   const lookup = (name) => { const p = pages.find((x) => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); return p ? { cancelUrl: p.url || null, how: p.how, hint: p.hint || null } : { cancelUrl: null, how: null, hint: null }; };
@@ -31,7 +36,7 @@
   let saveTimer = 0;
   const saveSubs = () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => api('/api/subs', 'PUT', { subs: subs.map((s) => ({ name: s.name, amount: s.amount, cycle: s.cycle, lastCharge: s.lastCharge || null, manual: !!s.manual, cancelled: !!s.cancelled, how: s.how || null, hint: s.hint || null, cancelUrl: s.cancelUrl || null })) }), 500);
+    saveTimer = setTimeout(() => api('/api/subs', 'PUT', { subs: subs.map((s) => ({ name: s.name, amount: s.amount, cycle: s.cycle, currency: curOf(s.currency), lastCharge: s.lastCharge || null, manual: !!s.manual, cancelled: !!s.cancelled, sample: !!s.sample, how: s.how || null, hint: s.hint || null, cancelUrl: s.cancelUrl || null })) }), 500);
   };
 
   // ---- dialog ----
@@ -48,7 +53,7 @@
   const close = () => SZSheet.close();
   // The feedback moments (moments.js, docs/MOMENTS.md) use the same dialog, API calls and account.
   SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
-  const ctxOf = () => ({ stage, subs, me, currency, money, monthly });
+  const ctxOf = () => ({ stage, subs, me, currency, money, monthly, sumOf });
 
   // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, whether the e-mail address is confirmed
   // (with a button that sends Firebase's confirmation link again), "Final feedback" (while it is open to this account), "About this test" (once the final feedback
@@ -102,7 +107,7 @@
       h('div', { class: 'btns' }, h('button', { type: 'button', onclick: send }, 'Send the request'), h('button', { type: 'button', class: 'ghost', onclick: openAcct }, 'Back')));
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
-  function signOut() { SZAuth.signOut(); me = null; subs = []; picked = []; holderName = ''; anon = false; }
+  function signOut() { SZAuth.signOut(); me = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = false; }
   function logout() { track('logout'); signOut(); SZMoments.reset(); guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
   // Final feedback (moment "final"): open it early at any time from the account area; mandatory (checkGate) once the server says finalRequired.
   const openFinal = () => SZMoments.run('final', { early: true, logout }).then((r) => { if (r.status === 'unavailable' || r.status === 'done') close(); updateAcct(); });   // nothing to show: do not leave the account sheet open
@@ -120,7 +125,8 @@
     me = r.data; SZMoments.session(me); updateAcct();
     const signup = SZMoments.run('signup');   // moment "signup": right after the account exists, before anything else
     const s = await api('/api/subs');
-    subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, id: 'r' + Math.random() })) : [];
+    subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, currency: curOf(x.currency), id: 'r' + Math.random() })) : [];
+    currency = subs.length ? subs[0].currency : 'CHF';
     stage = subs.length ? 'list' : 'empty';
     render(); foot();
     await signup;
@@ -308,7 +314,7 @@
       catch (e) { close(); auditErr = fileErr(e); return render(); }
       close();
     }
-    readStatement(csvs, 'raw');   // `picked` stays until the read worked, so an error can name the file
+    readStatement(csvs, 'raw', undefined, !!sample);   // `picked` stays until the read worked, so an error can name the file
   }
   // ---- "which sign means money going out?" ----
   // On the default path, a file that does not say which amounts are payments is never guessed: the server refuses and the page asks. The answer is used for
@@ -363,7 +369,7 @@
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
       track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText });
-      close(); readStatement(st.text, 'clean');   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
+      close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
       SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
@@ -401,7 +407,10 @@
   function render() {
     document.documentElement.classList.toggle('is-auth', stage === 'auth' || (stage === 'boot' && !savedLogin()));
     renderMain();
-    if (window.SZInsights) SZInsights.render($('insights'), stage === 'list' ? subs : [], { money, currency });
+    if (window.SZInsights) {   // the charts add amounts up: only the rows in `currency`, and a note when others are left out
+      const inCur = subs.filter((s) => curOf(s.currency) === currency), other = subs.filter((s) => !s.cancelled && curOf(s.currency) !== currency).length;
+      SZInsights.render($('insights'), stage === 'list' ? inCur : [], { money, currency, note: other ? 'Only ' + currency + ' subscriptions are counted here: ' + other + (other === 1 ? ' subscription' : ' subscriptions') + ' in another currency ' + (other === 1 ? 'is' : 'are') + ' not.' : null });
+    }
     SZMoments.rendered(ctxOf());
     checkGate();
   }
@@ -442,11 +451,14 @@
       return;
     }
     const active = subs.filter((s) => !s.cancelled);
-    $('total').replaceChildren(h('b', {}, money(active.reduce((n, s) => n + monthly(s), 0))), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
-    panel.replaceChildren(...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') },
+    $('total').replaceChildren(h('b', {}, sumOf(active)), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
+    const remove = (s) => h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + s.name, onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove');
+    panel.replaceChildren(
+      ...(subs.some((s) => s.sample) ? [h('p', { class: 'note sample-note' }, 'Rows marked "Example statement" come from the sample statement, not from your bank. They are removed when you read your own statement.')] : []),
+      ...subs.map((s) => h('div', { class: 'row' + (s.cancelled ? ' cancelled' : '') + (s.sample ? ' sample' : '') },
       h('div', { class: 'logo-c' }, initials(s.name)),
-      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? 'Cancelled' : s.manual ? ['Added by you · ', h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove')] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
-      h('div', { class: 'price' }, money(s.amount), h('small', {}, 'per ' + s.cycle)),
+      h('div', { class: 'name' }, s.name, h('small', {}, s.cancelled ? (s.sample ? 'Example statement · Cancelled' : 'Cancelled') : s.sample ? ['Example statement · ', remove(s)] : s.manual ? ['Added by you · ', remove(s)] : (day(s.lastCharge) ? 'Last charged ' + day(s.lastCharge) : 'Recurring'))),
+      h('div', { class: 'price' }, money(s.amount, s.currency), h('small', {}, 'per ' + s.cycle)),
       h('div', { class: 'slot' }, s.cancelled ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel'))),
     ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
@@ -456,13 +468,15 @@
   }
 
   // input: the CSV texts as they are (default path), or ONE redacted statement as a string (the opt-in path, body { statement }).
-  async function readStatement(input, mode, spending) {   // spending: the answer to "which sign means money going out?", on the resend only (default path)
+  // sample: it is the built-in sample statement ("Use a sample statement"): sent as x-sample 1 (the server marks the statement_read event), and its rows
+  // are marked sample (saved with the mark, labelled "Example statement" in the list, dropped when the user's own statement is read).
+  async function readStatement(input, mode, spending, sample = false) {   // spending: the answer to "which sign means money going out?", on the resend only (default path)
     const csvs = typeof input === 'string' ? null : input;
     anonMode = mode;
     auditErr = ''; stage = 'reading'; render();
     if (!spending) declinedOffer = false;   // only the ad of THIS read counts as "carried on without the offer"
     const adDone = spending ? Promise.resolve() : playAd('statement');   // the ad plays while the statement is read (not again on the resend)
-    const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode }, keepalive: false });
+    const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode, 'x-sample': sample ? '1' : '0' }, keepalive: false });
     await adDone;
     const r = await res;
     if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
@@ -470,7 +484,7 @@
       stage = 'empty';
       const i = (r.data.file || 1) - 1;
       const s = await askDirection(csvs.length > 1 && picked[i] ? picked[i].name : null, exampleRow(csvs[i]));
-      return s ? readStatement(csvs, mode, s) : render();   // cancelled: back to the upload screen, nothing was sent
+      return s ? readStatement(csvs, mode, s, sample) : render();   // cancelled: back to the upload screen, nothing was sent
     }
     if (!r.ok) {
       stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.';
@@ -480,15 +494,20 @@
     }
     const d = r.data;
     if (!d.subs || !d.subs.length) { stage = 'empty'; auditErr = 'No recurring charges found in that file.'; return render(); }
-    // Merge into what is already there: rows added by hand or found earlier stay, and a row marked cancelled stays cancelled.
-    const fresh = d.subs.map((s) => ({ ...s, id: 'r' + Math.random() }));
+    // Merge into what is already there: rows added by hand or found earlier stay, and a row marked cancelled stays cancelled. Each row keeps its own currency.
+    // The sample's rows are merged only with earlier sample rows and kept apart from the user's own; reading an own statement drops every sample row.
+    const cur = curOf(d.currency);
+    const fresh = d.subs.map((s) => ({ ...s, currency: cur, sample, id: 'r' + Math.random() }));
     const key = (s) => s.name.trim().toLowerCase(), names = new Set(fresh.map(key));
-    subs = [...fresh.map((s) => { const old = subs.find((o) => key(o) === key(s)); return old && old.cancelled ? { ...s, cancelled: true } : s; }), ...subs.filter((o) => !names.has(key(o)))];
-    currency = d.currency || 'CHF'; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
+    const same = subs.filter((o) => !!o.sample === sample);
+    const merged = [...fresh.map((s) => { const old = same.find((o) => key(o) === key(s)); return old && old.cancelled ? { ...s, cancelled: true } : s; }), ...same.filter((o) => !names.has(key(o)))];
+    subs = sample ? [...merged, ...subs.filter((o) => !o.sample)] : merged;
+    currency = cur; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
-    if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 }); }
+    // found_chf only when the statement is in CHF; sample: true when the guess is compared with the sample statement, not their own
+    if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, ...(cur === 'CHF' ? { found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 } : {}), ...(sample ? { sample: true } : {}) }); }
     // Moment "results": right after the AI results appear. Then, if the offer in the ad was passed by, moment "price" (after the decision, never before).
-    await SZMoments.run('results', { ...ctxOf(), anonMode, found: fresh, host: $('m-results'), refresh: () => { render(); foot(); } });
+    await SZMoments.run('results', { ...ctxOf(), anonMode, sample, found: fresh, host: $('m-results'), refresh: () => { render(); foot(); } });
     if (declinedOffer) { declinedOffer = false; await SZMoments.run('price', { decision: 'ad_continue', paid: false }); }
   }
 
@@ -500,7 +519,7 @@
     track('cancel_confirm_opened', { service: s.name });
     const later = async () => { await playAd('checklist'); openChecklist(s); };
     show(h('h2', {}, 'Cancel ' + s.name + '?'),
-      h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount) + ' per ' + s.cycle + ')?'),
+      h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount, s.currency) + ' per ' + s.cycle + ')?'),
       h('p', { class: 'note' }, !agentOn ? 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.'
         : agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
         : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. ' + browserNote() + ' Or do it yourself with a short checklist.'),
@@ -653,7 +672,7 @@
       if (!Number.isFinite(a) || a <= 0) { err.textContent = 'Enter a price above 0.'; return; }
       if (u && !isHttps(u)) { err.textContent = 'The cancel page link must start with https://'; return; }
       const found = lookup(n);
-      subs.push({ id: 'm' + Date.now(), name: n, amount: Math.round(a * 100) / 100, cycle, lastCharge: null, manual: true, ...found, cancelUrl: u || found.cancelUrl });
+      subs.push({ id: 'm' + Date.now(), name: n, amount: Math.round(a * 100) / 100, cycle, currency, lastCharge: null, manual: true, ...found, cancelUrl: u || found.cancelUrl });
       track('subs_added_manual', { service: n });
       stage = 'list'; saveSubs(); close(); render();
     };
