@@ -87,6 +87,8 @@
       const box = host.getBoundingClientRect(), sb = svg.getBoundingClientRect(), px = sb.left - box.left + (cx / W) * sb.width;
       tip.style.left = Math.max(4, Math.min(px - tip.offsetWidth / 2, box.width - tip.offsetWidth - 4)) + 'px';
     };
+    // added while a finger's tip is open (the same function is added only once), removed by the first touch outside the chart
+    const away = (e) => { if (svg.contains(e.target)) return; tip.hidden = true; document.removeEventListener('pointerdown', away, true); };
     labels.forEach((m, c) => {
       const cx = L + band * c + band / 2; let base = 0;
       const g = sv('g', { class: 'ins-col' });
@@ -102,7 +104,11 @@
       // the hit target is the whole column band, much bigger than the bar
       const hit = sv('rect', { x: L + band * c, y: T, width: band, height: ph + B, fill: 'transparent', tabindex: 0, 'aria-label': m.toLocaleDateString('en-GB', { month: 'long' }) + ': ' + ctx.money(totals[c]) });
       hit.addEventListener('pointermove', () => showTip(c, cx)); hit.addEventListener('focus', () => showTip(c, cx));
-      hit.addEventListener('pointerleave', () => { tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
+      // a mouse shows the tip while it is over the month; a finger has no hover: a tap shows it, a tap on another month moves it, a second tap on the same month
+      // or a touch anywhere outside the chart hides it. A touch that turns into a scroll gets pointercancel from the browser, so a swipe over the chart leaves no tip.
+      hit.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; if (!tip.hidden && tip.dataset.col === String(c)) { tip.hidden = true; return; } showTip(c, cx); tip.dataset.col = String(c); document.addEventListener('pointerdown', away, true); });
+      hit.addEventListener('pointercancel', () => { tip.hidden = true; });
+      hit.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
       g.append(hit); svg.append(g);
     });
     return { svg, tip };

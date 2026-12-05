@@ -28,7 +28,7 @@ h1 { color:#fff; font-size:clamp(34px,6vw,48px); font-weight:700; margin-top:18p
 .price { font:700 18px "Space Grotesk",Inter,sans-serif; letter-spacing:-.02em; text-align:right; min-width:88px; }
 .price small { display:block; font:400 13px Inter,sans-serif; color:var(--ink3); letter-spacing:0; }
 .act { border:0; border-radius:999px; background:var(--brand); color:#fff; font-weight:600; padding:10px 20px; }
-.act:hover { background:#084f86; }
+@media (hover:hover) { .act:hover { background:#084f86; } }
 .slot { min-width:96px; text-align:right; }
 .row.cancelled .name, .row.cancelled .price { opacity:.45; text-decoration:line-through; }
 .tag { color:var(--ok); font-weight:600; font-size:14px; }
@@ -67,12 +67,12 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .btnlink { display:inline-block; border-radius:999px; padding:12px 24px; font-weight:600; background:var(--brand); color:#fff; text-decoration:none; }
 .drop { margin:18px auto 4px; max-width:440px; border:2px dashed #b4c2d3; border-radius:18px; padding:30px 18px; background:var(--soft); cursor:pointer; transition:border-color .15s,background .15s; }
 .drop b { display:block; color:var(--ink); font-size:17px; word-break:break-all; } .drop small { display:block; color:var(--ink3); font-size:14px; margin-top:4px; }
-.drop:hover, .drop:focus-visible, .drop.over { border-color:var(--brand); background:#e8f2fb; outline:none; } .drop.has { border-style:solid; border-color:var(--brand); }
+.drop:focus-visible, .drop.over { border-color:var(--brand); background:#e8f2fb; outline:none; } .drop.has { border-style:solid; border-color:var(--brand); }
 .btns button:disabled { opacity:.4; cursor:not-allowed; }
 .alt { font-size:14px; margin:14px 0 0 !important; color:var(--ink3) !important; } .alt a { color:var(--brand); }
 .modal.wide { max-width:600px; } .how { margin:4px 0 12px; padding-left:22px; color:var(--ink2); font-size:15px; } .how li { margin:0 0 9px; } .how b { color:var(--ink); font-weight:600; }
 .ad { padding:18px 18px 22px; } .adframe { display:block; width:100%; aspect-ratio:16/9; border:0; border-radius:12px; background:#000; margin:6px 0 12px; }
-.addrow { border-top:1px solid var(--line); padding:18px 0 14px; text-align:center; } .addrow .add { border:0; border-radius:999px; padding:10px 22px; font-weight:600; background:#e9eef4; color:var(--ink); } .addrow .add:hover { background:#dde6ef; }
+.addrow { border-top:1px solid var(--line); padding:18px 0 14px; text-align:center; } .addrow .add { border:0; border-radius:999px; padding:10px 22px; font-weight:600; background:#e9eef4; color:var(--ink); } @media (hover:hover) { .addrow .add:hover { background:#dde6ef; } }
 .none { text-align:center; color:var(--ink3); margin:26px 0 8px; } .rm { color:var(--brand); }
 .mform label { display:block; font-size:14px; font-weight:600; color:var(--ink); margin:0 0 4px; } .modal input[type=number] { width:100%; font:inherit; padding:12px 14px; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:14px; }
 .ask { color:var(--ink); margin:12px 0 0 !important; } .warn { color:var(--bad); font-weight:600; }
@@ -169,3 +169,8 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 /* Links to /privacy and /contact under the footer text. */
 .legal { display:flex; justify-content:center; flex-wrap:wrap; gap:0 16px; margin:4px 0 0; font-size:13px; }
 .legal a { display:inline-flex; align-items:center; min-height:44px; color:#8ea5c0; }
+
+/* hover only with a mouse (a tapped drop zone on a touch screen keeps no stuck colour) */
+@media (hover:hover) { .drop:hover { border-color:var(--brand); background:#e8f2fb; } }
+/* Safe areas (only with viewport-fit=cover in the page; 0 otherwise): the rounded corners and the status bar of an installed web app */
+.wrap { padding-top:env(safe-area-inset-top, 0px); padding-left:max(20px, env(safe-area-inset-left, 0px)); padding-right:max(20px, env(safe-area-inset-right, 0px)); padding-bottom:calc(60px + env(safe-area-inset-bottom, 0px)); }
