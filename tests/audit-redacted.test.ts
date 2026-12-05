@@ -124,7 +124,7 @@ describe('POST /api/audit with a redacted statement (logged in)', () => {
     expect(eleventh.status).toBe(429);
     const reads = store.events.filter((e) => e.type === 'statement_read');
     expect(reads).toHaveLength(10);
-    expect(reads[0]!.props).toEqual({ subs: 1, seconds: expect.any(Number), files: 1, anon_mode: 'clean' });
+    expect(reads[0]!.props).toEqual({ subs: 1, seconds: expect.any(Number), files: 1, anon_mode: 'clean', cost_usd: expect.any(Number) });   // the model's cost, since Dec 2026
     expect(JSON.stringify([...store.events, ...store.users.values(), ...store.subs.values()])).not.toMatch(/NETFLIX\.COM|CH93|Kontoinhaber|\[NAME\]/);
   });
 });

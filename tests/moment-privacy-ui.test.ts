@@ -113,7 +113,7 @@ describe('moment privacy: the strip on the review screen', () => {
     expect(mp(events).length).toBe(1);
     await p.context().close();
 
-    const other = await openApp({ session: { done: ['signup', 'guess', 'privacy'] } });
+    const other = await openApp({ session: { done: ['signup', 'guess', 'sample', 'privacy'] } });   // sample: the why-the-sample question (Dec 2026) is answered too
     await review(other.p);
     await other.p.getByRole('button', { name: 'Find my subscriptions' }).waitFor();
     expect(await other.p.locator('#pv-feedback .mm-strip').count()).toBe(0);
@@ -276,7 +276,7 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
       await p.getByRole('button', { name: 'Find my subscriptions' }).click();
       await p.locator('.adframe').waitFor();
       const props = pr(events);
-      expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true }]);
+      expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true, holder_auto: expect.any(Boolean) }]);
       expect(Object.keys(props[0]!).length).toBeLessThanOrEqual(12);
       expect(audits).toHaveLength(1);
       const a = audits[0]!;
@@ -306,7 +306,7 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
       await review(p);
       await p.getByRole('button', { name: 'Find my subscriptions' }).click();
       await p.locator('.adframe').waitFor();
-      expect(pr(events)[1]).toEqual({ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
+      expect(pr(events)[1]).toEqual({ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false });
       expect(Object.keys(audits[0]!.body)).toEqual(['statement']);
       expect(audits[0]!.headers['x-anon-mode']).toBe('clean');
       await p.context().close();

@@ -19,13 +19,16 @@ export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('su
  * Events that change what the row shows. `sub_verdict` is left out: the results moment sends one per marked subscription and only then
  * `m_results` (public/moments/results.js), whose write carries them all. `survey` is the price survey of accounts from before the merge.
  */
-export const SHEET_EVENT_TYPES = new Set(['m_signup', 'guess', 'guess_result', 'statement_read', 'privacy_review', 'm_privacy', 'm_results', 'habits', 'm_cancel', 'm_price', 'survey', 'm_final', 'checkout_completed']);
+// The offer and checkout steps and the end of an agent run rewrite the row too (pricing and cancelling behaviour); ads and offer_shown come often, so they
+// are only counted on the next write.
+export const SHEET_EVENT_TYPES = new Set(['m_signup', 'guess', 'guess_result', 'statement_read', 'privacy_review', 'm_privacy', 'm_results', 'habits', 'm_cancel', 'm_sample', 'm_price', 'survey', 'm_final', 'checkout_completed',
+  'offer_clicked', 'checkout_started', 'checkout_cancelled', 'agent_run', 'statement_failed', 'visit']);
 
 /** Moment id -> its event type, for mvp_skipped (same ids as src/experiment/moments.ts). */
-const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['price', 'm_price'], ['final', 'm_final']];
+const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['sample', 'm_sample'], ['price', 'm_price'], ['final', 'm_final']];
 
 const COPY: Record<string, string[]> = {
-  m_signup: ['occupation', 'age', 'country', 'banks', 'tracking'],
+  m_signup: ['occupation', 'age', 'country', 'banks', 'tracking', 'unwanted_charge', 'comfort_pre'],
   m_privacy: ['l_priv_understand', 'l_priv_trust', 'l_priv_see'],
   m_cancel: ['l_cancel_important', 'l_agent_trust', 'cancel_pref', 'cancel_worry'],
   m_price: ['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much'],
@@ -33,7 +36,14 @@ const COPY: Record<string, string[]> = {
 };
 /** Event key -> sheet column, where the names differ. */
 const RENAME: Record<string, Record<string, string>> = {
-  m_results: { found_count: 't2_found', right_count: 't2_correct', wrong_count: 't2_not_sub', price_wrong_count: 't2_wrong_price', missed_count: 't2_missed', missed: 't2_missed_names', l_keep_list: 'l_keep_list' },
+  m_results: { found_count: 't2_found', right_count: 't2_correct', wrong_count: 't2_not_sub', price_wrong_count: 't2_wrong_price', missed_count: 't2_missed', missed: 't2_missed_names', l_keep_list: 'l_keep_list',
+    seq_list: 't2_seq', comfort_post: 'comfort_post', statement_bank: 't1_bank' },
+  // the pilot's task 3 ease question (event keys may not hold a digit); why the sample (the pilot's task 1)
+  m_cancel: { seq_cancel: 't3_seq' },
+  m_sample: { sample_reason: 't1_sample_reason' },
+  // the pilot asked "Subzero kept my name, IBAN and other private details on my device" (trust_device) after its privacy screen; the product asks the
+  // same in the privacy moment as l_priv_trust, so it fills both columns (the Summary's privacy A/B reads trust_device)
+  m_privacy: { l_priv_trust: 'trust_device' },
   guess: { guess_count: 'mvp_guess_count', guess_chf: 'mvp_guess_chf' },
   guess_result: { found_count: 'mvp_found_count', found_chf: 'mvp_found_chf' },
   // cancel_time is the pilot's question with the same option ids; the surprise charge is NOT the pilot's unwanted_charge (another question)
@@ -41,13 +51,17 @@ const RENAME: Record<string, Record<string, string>> = {
   // the privacy review screen, as the pilot's task 1 records it (redacted = counts per kind, e.g. "name 2, iban 1": never the values;
   // series / unticked come only from events of the older privacy screen, before the redactor)
   privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind',
-    redacted: 't1_redacted', ocr: 't1_ocr', name_in_text: 't1_name_in_text' },
+    redacted: 't1_redacted', ocr: 't1_ocr', name_in_text: 't1_name_in_text', holder_auto: 't1_holder_auto' },
 };
 /** Every column this file may fill (besides source, variant, started_at, mvp_price_chf, which are always set): sent empty when there is nothing. */
 const MANAGED = [...new Set([
   ...Object.values(COPY).flat(), ...Object.values(RENAME).flatMap((m) => Object.values(m)),
   'subs_count', 'subs_spend', 't1_privacy', 't1_choice', 't1_read_ok', 'subs_found', 't3_service', 't3_method', 't3_completed', 'mvp_cancel_outcome',
-  'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'mvp_sample_reads', 'finished', 'mvp_final_forced', 'mvp_skipped',
+  'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'finished', 'mvp_final_forced', 'mvp_skipped',
+  'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
+  'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
+  'mvp_agent_runs', 'mvp_agent_finished', 'mvp_agent_last', 'mvp_agent_minutes', 'mvp_agent_cost_usd',
+  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -82,6 +96,13 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
     rec.t1_privacy = review.stopped === true ? 'stopped' : 'continued';
     if (typeof review.sample === 'boolean') rec.t1_choice = review.sample ? 'sample' : 'own';
   }
+  // own statement or the sample, from every read of either way (x-statement, recorded with statement_read since Dec 2026): own as soon as one own
+  // statement was read, as the pilot's t1_choice (the study's main measure: did they trust Subzero with their real statement?)
+  const isSample = (p: EventProps) => p.statement != null ? p.statement === 'sample' : p.sample === true, isOwn = (p: EventProps) => p.statement != null ? p.statement === 'own' : p.sample === false;   // x-statement, or x-sample (a boolean) from the page's other mark
+  const own = ev.filter((e) => e.type === 'statement_read' && isOwn(e.props)).length, sample = ev.filter((e) => e.type === 'statement_read' && isSample(e.props)).length;
+  rec.mvp_own_reads = own; rec.mvp_sample_reads = sample;
+  if (own || ev.some((e) => e.type === 'privacy_review' && e.props.sample === false && e.props.stopped !== true)) rec.t1_choice = 'own';
+  else if (sample && !rec.t1_choice) rec.t1_choice = 'sample';
 
   // results: latest verdict per subscription, close to the pilot's subs_found ("Name 12.90 ✓"; the product has no rhythm here)
   const verdicts = new Map<string, EventProps>();
@@ -108,16 +129,57 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   const reads = ev.filter((e) => e.type === 'statement_read');
   rec.mvp_reads = reads.length;
   if (reads.length) rec.t1_read_ok = true;
+  // failed reads (recorded since Dec 2026): as the pilot's t1_attempts / t1_read_ok / t1_error, so the Summary's "files Subzero can read" counts the product too
+  const failed = ev.filter((e) => e.type === 'statement_failed');
+  rec.mvp_read_errors = failed.length;
+  rec.t1_attempts = reads.length + failed.length;
+  if (failed.length) { rec.t1_error = String(failed[failed.length - 1]!.props.error ?? ''); if (!reads.length) rec.t1_read_ok = false; }
   const mode = reads.length ? reads[reads.length - 1]!.props.anon_mode : undefined;
   if (mode === 'raw' || mode === 'clean') rec.mvp_anon_mode = mode;
-  // reads of the built-in sample statement (marked since the page sends x-sample; older reads carry no mark and count as neither)
-  rec.mvp_sample_reads = reads.filter((e) => e.props.sample === true).length;
-  const lastSample = reads.length ? reads[reads.length - 1]!.props.sample : undefined;
-  if (typeof lastSample === 'boolean') rec.t1_choice = lastSample ? 'sample' : 'own';   // the latest read decides, as for mvp_anon_mode
+  // what reading costs: seconds of the last read, the model's cost of all reads in US$ (recorded since Dec 2026)
+  if (reads.length && typeof reads[reads.length - 1]!.props.seconds === 'number') rec.mvp_read_seconds = reads[reads.length - 1]!.props.seconds;
+  const costs = reads.map((e) => e.props.cost_usd).filter((c): c is number => typeof c === 'number');
+  if (costs.length) rec.mvp_ai_cost_usd = Math.round(costs.reduce((a, b) => a + b, 0) * 1e4) / 1e4;
+
+  // pricing behaviour: how often the ad-free offer was seen, clicked and taken to checkout (the price group is mvp_price_chf; paid is mvp_paid)
+  const n = (type: string) => ev.filter((e) => e.type === type).length;
+  Object.assign(rec, { mvp_ads_started: n('ad_started'), mvp_ads_finished: n('ad_finished'), mvp_offers_shown: n('offer_shown'), mvp_offer_clicks: n('offer_clicked'),
+    mvp_checkouts_started: n('checkout_started'), mvp_checkouts_cancelled: n('checkout_cancelled') });
+
+  // the cancel agent: runs (one agent_run event when a run ends, keyed by the run's id), finished ones, how the last one ended, minutes and model cost
+  const runs = new Map<string, EventProps>();
+  for (const e of ev) if (e.type === 'agent_run') runs.set(String(e.props.run ?? e.ts), e.props);
+  const list = [...runs.values()];
+  rec.mvp_agent_runs = list.length;
+  if (list.length) {
+    const sum = (k: string) => Math.round(list.reduce((a, p) => a + (typeof p[k] === 'number' ? p[k] as number : 0), 0) * 1e4) / 1e4;
+    Object.assign(rec, { mvp_agent_finished: list.filter((p) => p.status === 'finished').length, mvp_agent_last: String(list[list.length - 1]!.status ?? ''), mvp_agent_minutes: sum('minutes') });
+    if (list.some((p) => typeof p.cost_usd === 'number')) rec.mvp_agent_cost_usd = sum('cost_usd');
+  }
 
   const final = last('m_final');
   rec.finished = typeof user.finalAt === 'number' || !!final;
   if (final && typeof final.forced === 'boolean') rec.mvp_final_forced = final.forced;
+
+  // where they came from (?ref=... in the link) and the kind of screen, as the pilot recorded them: from the first visit (first touch)
+  const visit = ev.find((e) => e.type === 'visit');
+  if (visit) { if (typeof visit.props.ref === 'string') rec.ref = visit.props.ref; if (typeof visit.props.device === 'string') rec.device = visit.props.device; }
+  if (reads.length && typeof reads[reads.length - 1]!.props.files === 'number') rec.t1_files = reads[reads.length - 1]!.props.files;
+
+  // time per step, from the times of the account's own events (the pilot timed its tasks on the page):
+  //   t1 = starting the upload (the guess, asked first) -> the first statement read (the ad and the AI reading included)
+  //   t2 = the first read -> the results answered or skipped;  t3 = Cancel pressed -> the cancel questions answered or skipped
+  //   minutes_total = account created -> final feedback answered
+  const secs = (a?: number, b?: number) => (a != null && b != null && b >= a ? Math.round((b - a) / 1000) : '');
+  const first = (type: string, from = -Infinity) => ev.find((e) => e.type === type && e.ts >= from)?.ts;
+  const read1 = first('statement_read');
+  rec.t1_seconds = secs(first('guess'), read1);
+  rec.t2_seconds = read1 == null ? '' : secs(read1, first('m_results', read1));
+  const cancel1 = first('m_cancel');
+  const opened = cancel1 == null ? undefined : [...ev].reverse().find((e) => e.type === 'cancel_confirm_opened' && e.ts <= cancel1)?.ts;
+  rec.t3_seconds = secs(opened, cancel1);
+  const finalTs = typeof user.finalAt === 'number' ? user.finalAt : ev.find((e) => e.type === 'm_final' && e.props.skipped !== true)?.ts;
+  if (finalTs != null && finalTs >= user.createdAt) rec.minutes_total = Math.round((finalTs - user.createdAt) / 6000) / 10;
 
   rec.mvp_skipped = MOMENT_TYPE.filter(([, type]) => ev.some((e) => e.type === type && e.props.skipped === true) && !last(type)).map(([id]) => id).join(', ');
   return cleanRecord(rec);

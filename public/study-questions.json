@@ -84,5 +84,16 @@
         { "id": "launch_ok", "type": "check", "text": "Tell me when Subzero launches." }
       ]
     }
-  ]
+  ],
+  "product": {
+    "note": "Asked only in the product (the feedback moments, docs/MOMENTS.md), with the pilot's wording; not shown in /survey. Event keys may not hold a digit, so some ids differ from the pilot's column: src/experiment/sheet-row.ts maps them (statement_bank -> t1_bank, sample_reason -> t1_sample_reason, seq_list -> t2_seq, seq_cancel -> t3_seq).",
+    "questions": [
+      { "id": "comfort_pre", "type": "scale", "text": "How comfortable would you be uploading your bank statement to a new app like this?", "labels": ["Very uncomfortable", "Uncomfortable", "Neutral", "Comfortable", "Very comfortable"] },
+      { "id": "comfort_post", "type": "scale", "text": "How comfortable would you now be using your real statement with Subzero?", "labels": ["Very uncomfortable", "Uncomfortable", "Neutral", "Comfortable", "Very comfortable"] },
+      { "id": "statement_bank", "type": "single", "text": "Which bank is this statement from?", "options": [["ubs", "UBS"], ["postfinance", "PostFinance"], ["raiffeisen", "Raiffeisen"], ["cantonal", "ZKB / cantonal"], ["revolut", "Revolut"], ["neobank_ch", "Neon / Yuh / Zak"], ["wise", "Wise"], ["foreign", "Bank abroad"], ["other", "Other"]] },
+      { "id": "sample_reason", "type": "single", "text": "Why the sample statement?", "options": [["privacy", "I don't want to share my statement"], ["no_file", "I don't have one at hand"], ["effort", "Exporting it is too much effort"], ["format", "My file did not work"], ["other", "Other reason"]] },
+      { "id": "seq_list", "type": "seq", "text": "Overall, how easy or difficult was it to get this list?" },
+      { "id": "seq_cancel", "type": "seq", "text": "Overall, how easy or difficult was cancelling with Subzero?" }
+    ]
+  }
 }

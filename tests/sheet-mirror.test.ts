@@ -67,7 +67,8 @@ describe('product answers in the pilot sheet', () => {
     for (const k of Object.keys(r)) expect(COLUMNS).toContain(k);
     expect(JSON.stringify(r)).not.toMatch(/example\.org|u1"/);
     expect(r.email).toBeUndefined();
-    expect('unwanted_charge' in r).toBe(false);   // the habits card asks another question than the pilot's unwanted_charge
+    // the habits card's surprise charge is another question than the pilot's unwanted_charge: it never fills it (only the sign-up question does, since Dec 2026)
+    expect(r.unwanted_charge).toBe('');
   });
 
   it('the privacy review of the redactor way: what was removed (counts only), text recognition and whether the typed name was in the text', async () => {
@@ -77,9 +78,10 @@ describe('product answers in the pilot sheet', () => {
     const r = rows.get(sheetId('u1'))!;
     expect(r).toMatchObject({ t1_privacy: 'continued', t1_choice: 'own', t1_rows_read: 84, t1_rows_sent: 84, t1_kind: 'scan', t1_opened_rows: true, t1_redacted: 'name 2, iban 1', t1_ocr: true, t1_name_in_text: true, t1_series: '', t1_unticked: '' });
     for (const k of Object.keys(r)) expect(COLUMNS).toContain(k);
-    // the sample statement (no holder data: nothing removed), then stopped: the stop wins and the redactor cells are emptied (a stop carries none of them)
+    // the sample statement (no holder data: nothing removed), then stopped: the stop wins and the redactor cells are emptied (a stop carries none of them).
+    // t1_choice stays 'own': they already sent their own statement once (the study's H1 asks whether they did at all; since Dec 2026)
     await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'review', rows_read: 60, rows_sent: 60, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
-    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_choice: 'sample', t1_redacted: '', t1_ocr: false, t1_name_in_text: false });
+    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_choice: 'own', t1_redacted: '', t1_ocr: false, t1_name_in_text: false });
     await send(deps, 'privacy_review', { anon_mode: 'clean', stopped: true, sample: false, variant: 'review' });
     expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'stopped', t1_choice: 'own', t1_redacted: '', t1_ocr: '', t1_name_in_text: '', t1_rows_read: '' });
   });
@@ -194,11 +196,11 @@ describe('product answers in the pilot sheet', () => {
     expect([0, 19.9, 20, 49.9, 50, 99, 100, 200, 201].map((n) => at(0, n).subs_spend)).toEqual(['lt20', 'lt20', '20_50', '20_50', '50_100', '50_100', '100_200', '100_200', 'gt200']);
   });
 
-  it('the pilot Summary counts pilot and survey rows only: product rows do not move its numbers', () => {
+  it('the Summary counts the product rows too (since Dec 2026 the product is the study)', () => {
     const pilot = { id: 'p1', source: 'pilot', last_step: 't1', pmf: 'very', nps: 10 };
     const user = { uid: 'u', email: 'x@example.org', arm: 'p290', adFree: false, contactOk: false, consentAt: 0, createdAt: 0 } as const;
     const mvp = { id: sheetId('u'), ...mvpRow(user, [{ uid: 'u', arm: 'p290', type: 'm_final', ts: 1, props: { pmf: 'not', nps: 0 } }]) };
-    expect(studyMetrics([pilot, mvp]).n).toBe(studyMetrics([pilot]).n);
-    expect(JSON.stringify(studyMetrics([pilot, mvp]).sections)).toBe(JSON.stringify(studyMetrics([pilot]).sections));
+    expect(studyMetrics([pilot, mvp]).n).toBe(studyMetrics([pilot]).n + 1);
+    expect(JSON.stringify(studyMetrics([pilot, mvp]).sections)).toContain('"Net Promoter Score","0"');   // (one 10, one 0) -> 0
   });
 });

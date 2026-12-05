@@ -27,7 +27,9 @@
 .mm-strip { border-top:1px solid var(--line); margin-top:16px; padding-top:12px; } .mm-strip .btns { margin-top:12px; }
 .mm-host[hidden] { display:none; }
 /* the words sit inside the five buttons on a wide screen; the caption row under the scale is only for a narrow one (no word twice) */
-.mm-scale:not(.nps) + .mm-ends { display:none; }
+.mm-scale:not(.nps):not(.seq) + .mm-ends { display:none; }
+/* the 1-7 ease scale (Single Ease Question) has words only at its ends, so its caption row always shows */
+.mm-scale.seq { grid-template-columns:repeat(7,1fr); gap:4px; }
 @media (max-width:560px) { .mm-scale:not(.nps) + .mm-ends { display:flex; } .mm-pt small { display:none; } .mm-scale.nps { grid-template-columns:repeat(6,1fr); } }
 
 .mm .note { color:var(--ink2); }

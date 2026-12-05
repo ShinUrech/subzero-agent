@@ -489,7 +489,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     const call = (path: string, body?: unknown) => p.evaluate(async ([u, b]) => (await fetch(u as string, { method: 'POST', body: JSON.stringify(b ?? {}) })).json(), [path, body] as const) as Promise<{ variant: string; done: string[]; finalAt: number | null; finalRequired: boolean }>;
     const a = await call('/api/session');
     expect(['review', 'summary']).toContain(a.variant);
-    expect(a.done.sort()).toEqual(['cancel', 'guess', 'habits', 'price', 'privacy', 'results']);   // the pre-marked ones; signup and final are live
+    expect(a.done.sort()).toEqual(['cancel', 'guess', 'habits', 'price', 'privacy', 'results', 'sample']);   // the pre-marked ones; signup and final are live
     expect(a).toMatchObject({ finalAt: null, finalRequired: false });
     await call('/api/event', { type: 'm_signup', props: { skipped: true } }); await call('/api/event', { type: 'm_final', props: { skipped: true } });
     const b = await call('/api/session');

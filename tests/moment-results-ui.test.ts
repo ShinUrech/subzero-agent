@@ -5,7 +5,7 @@ import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { momentsSession } from './helpers/moments.js';
-import { lastStep } from './helpers/steps.js';
+import { gotoStep, lastStep } from './helpers/steps.js';
 
 // Moment "results" (docs/MOMENTS.md): after the AI results appear, mark each found subscription, name the missed ones, l_keep_list; plus the habits card.
 let server: Server, base: string, browser: Browser;
@@ -67,12 +67,17 @@ describe('moment results', () => {
     await sub(p, 'Netflix').getByLabel('Right', { exact: true }).check();
     await sub(p, 'Spotify').getByLabel('Wrong', { exact: true }).check();
     await sub(p, 'iCloud').getByLabel('Wrong price').check();
-    expect(await p.locator('#modal .mm-stepno').textContent()).toBe('1 of 2');   // the 3 subscriptions, then the missed names and the scale
-    await lastStep(p);
+    expect(await p.locator('#modal .mm-stepno').textContent()).toBe('1 of 3');   // the 3 subscriptions, then the missed names and the scale, then the pilot's three (Dec 2026)
+    await gotoStep(p, 2);
     await p.locator('#rv-missed').fill('  Disney+ , HBO Max;\n disney+ ,, ');
     await p.getByRole('radio', { name: /^4, / }).check();
+    await lastStep(p);
+    expect(await p.locator('[data-q="seq_list"] input').count()).toBe(7);   // the Single Ease Question, 1..7
+    await p.locator('[data-q="seq_list"]').getByRole('radio', { name: /^6$/ }).check();
+    await p.locator('[data-q="comfort_post"]').getByRole('radio', { name: /^5, Very comfortable/ }).check();
+    await p.locator('[data-q="statement_bank"]').getByLabel('PostFinance').check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, anon_mode: 'raw', sample: true }]);
+    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, seq_list: 6, comfort_post: 5, statement_bank: 'postfinance', anon_mode: 'raw', sample: true }]);
     await expect.poll(() => of(events, 'sub_verdict').length).toBe(3);
     expect(of(events, 'sub_verdict')).toEqual(expect.arrayContaining([
       { service: 'Netflix', verdict: 'right', amount_chf: 18.9 }, { service: 'Spotify', verdict: 'wrong', amount_chf: 12.9 }, { service: 'iCloud', verdict: 'wrong_price', amount_chf: 119 }]));
@@ -92,8 +97,9 @@ describe('moment results', () => {
     const r = sub(p, 'Netflix').getByLabel('Right', { exact: true });
     await r.click(); await r.click();                                      // marked, then cleared
     expect(await r.isChecked()).toBe(false);
-    await lastStep(p);
+    await gotoStep(p, 2);
     await p.getByRole('radio', { name: /^2, / }).check();
+    await lastStep(p);
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 0, wrong_count: 0, price_wrong_count: 0, missed_count: 0, l_keep_list: 2, anon_mode: 'raw', sample: true }]);
     expect(of(events, 'sub_verdict')).toEqual([]);
@@ -125,10 +131,10 @@ describe('moment results', () => {
 
   it('bad input: a long missed list is cut at whole names (280 characters, 20 names), text is never read as markup', async () => {
     const { p, events } = await openApp();
-    await readSample(p); await dlg(p).waitFor(); await lastStep(p);
+    await readSample(p); await dlg(p).waitFor(); await gotoStep(p, 2);
     const names = Array.from({ length: 60 }, (_, i) => 'Service' + String.fromCharCode(65 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26)) + ' long name x');
     await p.locator('#rv-missed').fill(names.join(', ') + ', <img src=x onerror=alert(1)>');
-    await p.getByRole('button', { name: 'Send' }).click();
+    await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => of(events, 'm_results').length).toBe(1);
     const props = of(events, 'm_results')[0]!, missed = props.missed as string;
     expect(missed.length).toBeLessThanOrEqual(280);
@@ -137,9 +143,9 @@ describe('moment results', () => {
     expect(missed.split(', ').every((n) => names.includes(n))).toBe(true);   // no name cut in the middle
     await p.context().close();
     const b = await openApp();
-    await readSample(b.p); await dlg(b.p).waitFor(); await lastStep(b.p);
+    await readSample(b.p); await dlg(b.p).waitFor(); await gotoStep(b.p, 2);
     await b.p.locator('#rv-missed').fill('<b>x</b>');
-    await b.p.getByRole('button', { name: 'Send' }).click();
+    await lastStep(b.p); await b.p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => of(b.events, 'm_results')[0]?.missed).toBe('<b>x</b>');   // sent as text
     expect(await b.p.locator('b', { hasText: /^x$/ }).count()).toBe(0);
     await b.p.context().close();
@@ -154,10 +160,11 @@ describe('moment results', () => {
     expect(await sub(p, 'Netflix').getByLabel('Wrong', { exact: true }).isChecked()).toBe(true);
     await p.keyboard.press('Tab');                                         // out of the group: the next subscription
     expect(await sub(p, 'Spotify').getByLabel('Right', { exact: true }).evaluate((e) => e === document.activeElement || (e as HTMLInputElement).name === (document.activeElement as HTMLInputElement).name)).toBe(true);
-    await lastStep(p);
+    await gotoStep(p, 2);
     await p.locator('#rv-missed').focus(); await p.keyboard.type('Gym');
     await p.keyboard.press('Tab');                                         // into the l_keep_list scale
     await p.keyboard.press('Space');
+    await p.locator('#modal .mm-stepped .btns button[type=submit]').focus(); await p.keyboard.press('Enter');   // Next: the last step (the pilot's three), by keyboard
     await p.getByRole('button', { name: 'Send' }).focus(); await p.keyboard.press('Enter');
     await expect.poll(() => of(events, 'm_results')[0]).toMatchObject({ found_count: 3, wrong_count: 1, missed: 'Gym', missed_count: 1, l_keep_list: 1 });
     await p.context().close();

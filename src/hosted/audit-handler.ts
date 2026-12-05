@@ -22,6 +22,9 @@ export type ModelCall = (system: string, user: string) => Promise<{ text: string
 
 const MAX_FILE = 1_000_000, MAX_TOTAL = 3_000_000, MAX_BODY = MAX_TOTAL + 200_000;   // per statement, all statements, whole request
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+/** The model's cost of a read, for the logged-in endpoint to record (src/experiment/handlers.ts handleAuditAuthed, which removes the header before answering). */
+export const COST_HEADER = 'x-sz-cost-usd';
+const withCost = (res: Response, costUsd: number | null) => { if (costUsd != null && Number.isFinite(costUsd)) res.headers.set(COST_HEADER, String(Math.round(costUsd * 1e6) / 1e6)); return res; };
 
 export const SYSTEM = `You read a bank statement (CSV with a date, a description and an amount) and list the SUBSCRIPTIONS in it: the same service charged again and again, monthly or yearly, at about the same price (streaming, music, software, news, cloud storage, gyms, memberships, mobile plans).
 Do NOT list shops, supermarkets, restaurants, cafes, public transport, fuel, cash withdrawals, currency exchanges, transfers or one-off purchases, even when they appear many times.
@@ -110,7 +113,7 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
       ? `Here are ${csvs.length} bank statements of the same person, merged into one CSV (they can be other months, accounts or banks, so date and amount formats may differ between rows). List each subscription once.\n\n${minimal}`
       : `Here is the bank statement (CSV):\n\n${minimal}`);
     const parsed = parseAudit(JSON.stringify({ result: text, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
-    return json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files: csvs.length } });
+    return withCost(json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files: csvs.length } }), costUsd);
   } catch {
     return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
   }
@@ -130,7 +133,7 @@ async function readRedacted(statement: unknown, call: ModelCall): Promise<Respon
   try {
     const { text: reply, costUsd } = await call(SYSTEM, `${STATEMENT_NOTE}\n\n${text}`);
     const parsed = parseAudit(JSON.stringify({ result: reply, total_cost_usd: costUsd }), Math.round((Date.now() - t0) / 1000));
-    return json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files } });
+    return withCost(json({ currency: parsed.currency, subs: withLinks(parsed.subs), stats: { seconds: parsed.stats.seconds, files } }), costUsd);
   } catch {
     return json({ error: 'Could not read the statement. Try again in a moment.' }, 502);
   }

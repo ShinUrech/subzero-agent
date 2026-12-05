@@ -219,7 +219,7 @@ describe('opt-in with the redactor: what is sent', () => {
     await findSubs(p);
     await expect.poll(() => reviews(w).length).toBe(1);
     const props = reviews(w)[0]!;
-    expect(Object.keys(props).sort()).toEqual(['anon_mode', 'kind', 'name_in_text', 'ocr', 'opened_rows', 'redacted', 'rows_read', 'rows_sent', 'sample', 'variant'].sort());
+    expect(Object.keys(props).sort()).toEqual(['anon_mode', 'holder_auto', 'kind', 'name_in_text', 'ocr', 'opened_rows', 'redacted', 'rows_read', 'rows_sent', 'sample', 'variant'].sort());
     expect(Object.keys(props).length).toBeLessThanOrEqual(12);
     expect(props).toMatchObject({ anon_mode: 'clean', variant: 'review', kind: 'csv', sample: false, opened_rows: false, ocr: false, name_in_text: true });
     expect(props.redacted).toMatch(/^[a-z]+ \d+(, [a-z]+ \d+)*$/);            // "name 4, iban 1"
