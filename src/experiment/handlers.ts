@@ -181,28 +181,57 @@ export async function handleCheckout(request: Request, d: Deps): Promise<Respons
   const form = new URLSearchParams({
     mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, customer_email: user.email,
     success_url: `${origin}/?checkout=success`, cancel_url: `${origin}/?checkout=cancel`, 'metadata[uid]': who.uid, 'metadata[arm]': user.arm,
+    // The subscription carries the account too, so its end (customer.subscription.deleted / .updated) finds the account even if the paid checkout's webhook was lost.
+    'subscription_data[metadata][uid]': who.uid, 'subscription_data[metadata][arm]': user.arm,
     // Shown on Stripe's page itself, so our offer can lead straight to checkout like the real product would.
     'custom_text[submit][message]': 'Class experiment: nothing is charged. Pay with the test card 4242 4242 4242 4242, any future date, any 3 digits.',
   });
   const r = await d.fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/x-www-form-urlencoded' }, body: form });
   if (!r.ok) return json({ error: 'Could not start the checkout.' }, 502);
   const s = await r.json() as { url?: string };
-  return s.url ? json({ url: s.url }) : json({ error: 'Could not start the checkout.' }, 502);
+  if (!s.url) return json({ error: 'Could not start the checkout.' }, 502);
+  // "Reached checkout" on /results: recorded here, when Stripe has given a checkout page, not by the page (which leaves for Stripe right after).
+  await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'checkout_started', ts: d.now(), props: {} });
+  return json({ url: s.url });
 }
 
-/** POST /api/stripe-webhook: a paid checkout turns ads off for that account. Needs the exact raw body for the signature. */
+/** Subscription states after which the ad-free plan is over (Stripe: the subscription was cancelled, or its payment failed for good). */
+export const ENDED_STATUSES = new Set(['canceled', 'unpaid', 'incomplete_expired']);
+type StripeObject = { id?: string; client_reference_id?: string; payment_status?: string; customer?: unknown; subscription?: unknown; status?: string; metadata?: Record<string, unknown> };
+const idOf = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+
+/**
+ * POST /api/stripe-webhook (signed by Stripe; needs the exact raw body for the signature):
+ *  - checkout.session.completed, paid: ads off for that account; the Stripe customer and subscription ids are kept on the account. Event checkout_completed.
+ *  - customer.subscription.deleted, or customer.subscription.updated to canceled / unpaid / incomplete_expired: ads on again. Event subscription_ended { status, via }.
+ *    The account is found by the subscription's metadata uid (set at checkout) or else by the stored subscription id. The end of an older subscription
+ *    than the one stored on the account changes nothing, and an account that already has ads is not changed or counted again.
+ * Every other event is answered 200 and ignored.
+ */
 export async function handleWebhook(request: Request, d: Deps): Promise<Response> {
   const secret = d.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) return json({ error: 'Not set up.' }, 503);
   const raw = await request.text();
   if (!verifyStripeSignature(raw, request.headers.get('stripe-signature'), secret, Math.floor(d.now() / 1000))) return json({ error: 'Bad signature.' }, 400);
-  let ev: { type?: string; data?: { object?: { client_reference_id?: string; payment_status?: string } } };
+  let ev: { type?: string; data?: { object?: StripeObject } };
   try { ev = JSON.parse(raw); } catch { return json({ error: 'Bad body.' }, 400); }
+  const o = ev.data?.object;
   if (ev.type === 'checkout.session.completed') {
-    const s = ev.data?.object, uid = s?.client_reference_id;
-    if (uid && (s?.payment_status === 'paid' || s?.payment_status === 'no_payment_required')) {
+    const uid = o?.client_reference_id;
+    if (uid && (o?.payment_status === 'paid' || o?.payment_status === 'no_payment_required')) {
       const user = await d.store.getUser(uid);
-      if (user) { await d.store.setAdFree(uid, true); await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} }); await copyToSheet(d, uid); }
+      if (user) {
+        await d.store.setAdFree(uid, true, { customer: idOf(o.customer), subscription: idOf(o.subscription) });
+        await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} });
+        await copyToSheet(d, uid);
+      }
+    }
+  } else if (ev.type === 'customer.subscription.deleted' || (ev.type === 'customer.subscription.updated' && ENDED_STATUSES.has(String(o?.status)))) {
+    const sub = idOf(o?.id), metaUid = idOf(o?.metadata?.uid);
+    const user = (metaUid ? await d.store.getUser(metaUid) : null) ?? (sub ? await d.store.findByStripeSubscription(sub) : null);
+    if (user && user.adFree && (!user.stripeSubscription || user.stripeSubscription === sub)) {
+      await d.store.setAdFree(user.uid, false);
+      await d.store.addEvent({ uid: user.uid, arm: user.arm, type: 'subscription_ended', ts: d.now(), props: { status: String(o?.status ?? 'unknown').slice(0, 40), via: ev.type === 'customer.subscription.deleted' ? 'deleted' : 'updated' } });
     }
   }
   return json({ received: true });
@@ -378,20 +407,22 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
   const arms = ARMS.map((arm: Arm) => {
     const us = users.filter((u) => u.arm === arm), ids = new Set(us.map((u) => u.uid));
     const ev = events.filter((e) => ids.has(e.uid));
+    // Reached checkout: Stripe gave a checkout page (recorded by /api/checkout). Paid (test): the webhook saw a paid checkout (checkout_completed);
+    // it stays counted when the plan ends later (subscription_ended), which is counted on its own.
     const saw = distinct(ev, 'offer_shown'), clicked = distinct(ev, 'offer_clicked'), checkout = distinct(ev, 'checkout_started');
-    const paid = us.filter((u) => u.adFree).length;
+    const paid = distinct(ev, 'checkout_completed').size, ended = distinct(ev, 'subscription_ended').size;
     const reads = ev.filter((e) => e.type === 'statement_read');
-    const survey = ev.filter((e) => e.type === 'survey');
-    const tally = (key: string) => survey.reduce<Record<string, number>>((acc, e) => { const v = String(e.props[key] ?? 'skipped'); acc[v] = (acc[v] ?? 0) + 1; return acc; }, {});
+    // The price questions (moment "price", event m_price): each account's latest answer, not the skips.
+    const price = [...latestPerUser(ev, 'm_price').values()];
     return {
       arm, priceChf: PRICE_CHF[arm], accounts: us.length, sawOffer: saw.size,
-      clickedOffer: pct(clicked.size, saw.size), reachedCheckout: pct(checkout.size, saw.size), paidTest: pct(paid, saw.size),
+      clickedOffer: pct(clicked.size, saw.size), reachedCheckout: pct(checkout.size, saw.size), paidTest: pct(paid, saw.size), planEnded: ended,
       usage: {
         readStatement: distinct(ev, 'statement_read').size, avgSubsFound: reads.length ? reads.reduce((s, e) => s + Number(e.props.subs ?? 0), 0) / reads.length : 0,
         addedManually: distinct(ev, 'subs_added_manual').size, agentStarted: distinct(ev, 'agent_started').size, agentConfirmed: distinct(ev, 'agent_confirmed').size, openedChecklist: distinct(ev, 'checklist_opened').size, markedCancelled: distinct(ev, 'marked_cancelled').size,
         adsStarted: ev.filter((e) => e.type === 'ad_started').length, adsFinished: ev.filter((e) => e.type === 'ad_finished').length,
       },
-      survey: { answers: survey.filter((e) => e.props.skipped !== true).length, declined: survey.filter((e) => e.props.paid === false && e.props.skipped !== true).length, bargain: median(prices(survey, 'bargain_chf')), tooExpensive: median(prices(survey, 'too_expensive_chf')), reason: tally('reason'), comments: survey.map((e) => e.props.comment).filter((c): c is string => typeof c === 'string' && c.trim() !== '') },
+      survey: { answers: price.length, declined: price.filter((e) => e.props.decision !== 'paid' && e.props.decision !== 'paid_pending').length, bargain: median(prices(price, 'price_bargain')), tooExpensive: median(prices(price, 'price_too_much')), decision: oneOf(price, 'decision').counts },
     };
   });
   const sizes = arms.map((a) => a.accounts);

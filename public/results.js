@@ -4,7 +4,7 @@
   const pc = (x) => (x.n ? Math.round(x.p * 100) + '% (' + x.k + '/' + x.n + ', range ' + Math.round(x.lo * 100) + '–' + Math.round(x.hi * 100) + '%)' : 'no data');
   const table = (head, rows) => h('div', { class: 'rs-scroll', tabindex: '0', role: 'group', 'aria-label': 'Table, scrolls sideways when it is wider than the screen' }, h('table', { class: head.length === 2 ? 'rs-kv' : head.length >= 5 ? 'rs-wide' : '' }, h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? 'num' : '' }, t)))), h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, c)))))));
   const chf = (x) => (x.n ? x.median.toFixed(2) + ' (' + x.n + ')' : '–');
-  const tally = (o) => Object.entries(o).map(([k, v]) => k + ' ' + v).join(', ') || '–';
+  const tally = (o) => Object.entries(o || {}).map(([k, v]) => (own(OWN, k) || k) + ' ' + v).join(', ') || '–';   // OWN and own are defined below (used only after the page loaded)
   const num = (x, d = 1) => (x && x.n ? x.median.toFixed(d) + ' (mean ' + x.mean.toFixed(d) + ', ' + x.n + ' answers)' : '–');
   const LABELS = { never: 'never', month: 'in the last month', quarter: '1 to 3 months ago', year: '3 to 12 months ago', older: 'over a year ago', lt5m: 'under 5 min', lt30m: '5 to 30 min', lt2h: '30 min to 2 h', gt2h: 'over 2 h', days: 'several days' };
   const words = (o) => Object.entries(o).map(([k, v]) => (LABELS[k] || k) + ' ' + v).join(', ') || '–';
@@ -24,7 +24,7 @@
   // ---- the feedback moments (docs/MOMENTS.md): labels come from study-questions.json when it loads, else the raw ids are shown ----
   const OPTS = Object.create(null);
   const loadLabels = () => fetch('/study-questions.json').then((r) => r.json()).then((d) => { for (const sec of d.sections || []) for (const q of sec.questions || []) for (const o of q.options || []) (OPTS[q.id] = OPTS[q.id] || {})[o[0]] = o[1]; }).catch(() => {});
-  const OWN = { review: 'Review screen (summary, tick list, exact rows)', summary: 'Summary only', checklist: 'checklist', agent: 'agent', cancelled: 'cancelled', not_cancelled: 'not cancelled', paid: 'paid (test)', checkout_cancelled: 'left the checkout', ad_continue: 'kept the ads' };
+  const OWN = { review: 'Review screen (summary, tick list, exact rows)', summary: 'Summary only', checklist: 'checklist', agent: 'agent', cancelled: 'cancelled', not_cancelled: 'not cancelled', paid: 'paid (test)', paid_pending: 'paid (test), not yet confirmed', checkout_cancelled: 'left the checkout', checkout_unavailable: 'checkout did not open', ad_continue: 'kept the ads' };
   const own = (o, k) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);   // answers are typed by users: "constructor" must stay a plain word
   const lab = (q, id) => (q === 'plan_choice' && id === 'premium_290' ? 'Premium at the group price, no ads' : own(OPTS[q], id) || own(OWN, id) || id);
   const mean = (x, d = 1) => (x && x.n ? x.mean.toFixed(d) + ' (n ' + x.n + ')' : '–');
@@ -83,17 +83,15 @@
     $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' agreed to be contacted · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
     $('out').replaceChildren(
       h('h3', {}, 'Who clicked "Remove ads", by price (share of people who saw the offer)'),
-      table(['Price (CHF / month)', 'Accounts', 'Saw offer', 'Clicked the offer', 'Reached checkout', 'Paid (test)'], d.arms.map((a) => [a.priceChf.toFixed(2), a.accounts, a.sawOffer, pc(a.clickedOffer), pc(a.reachedCheckout), pc(a.paidTest)])),
-      h('p', { class: 'note' }, 'A click is interest, not a payment. With about 40 people per price, ranges are wide: only big differences mean something.'),
+      table(['Price (CHF / month)', 'Accounts', 'Saw offer', 'Clicked the offer', 'Reached checkout', 'Paid (test)', 'Plan ended later'], d.arms.map((a) => [a.priceChf.toFixed(2), a.accounts, a.sawOffer, pc(a.clickedOffer), pc(a.reachedCheckout), pc(a.paidTest), a.planEnded ?? 0])),
+      h('p', { class: 'note' }, 'A click is interest, not a payment. "Reached checkout": Stripe opened a checkout page. "Paid (test)": Stripe reported a paid test checkout; it stays counted if the plan ends later (cancelled or unpaid in Stripe), which is the last column. With about 40 people per price, ranges are wide: only big differences mean something.'),
       h('h3', {}, 'Usage'),
       table(['Price group', 'Read a statement', 'Avg subscriptions found', 'Added by hand', 'Opened a checklist', 'Agent started / confirmed', 'Marked cancelled', 'Ads started / finished'], d.arms.map((a) => [a.priceChf.toFixed(2), a.usage.readStatement, a.usage.avgSubsFound.toFixed(1), a.usage.addedManually, a.usage.openedChecklist, a.usage.agentStarted + ' / ' + a.usage.agentConfirmed, a.usage.markedCancelled, a.usage.adsStarted + ' / ' + a.usage.adsFinished])),
-      h('h3', {}, 'What people say the price should be (optional questions, after paying or after leaving the checkout)'),
-      table(['Price group', 'Answers (of which did not pay)', 'A bargain at (median, CHF)', 'Too expensive at (median, CHF)', 'What made them pay'], d.arms.map((a) => [a.priceChf.toFixed(2), a.survey.answers + ' (' + a.survey.declined + ')', chf(a.survey.bargain), chf(a.survey.tooExpensive), tally(a.survey.reason)])),
+      h('h3', {}, 'What people say the price should be (optional questions, once the offer was decided: paid, left or could not open the checkout, or kept the ads)'),
+      table(['Price group', 'Answers (of which did not pay)', 'A bargain at (median, CHF)', 'Too expensive at (median, CHF)', 'Asked after'], d.arms.map((a) => [a.priceChf.toFixed(2), a.survey.answers + ' (' + a.survey.declined + ')', chf(a.survey.bargain), chf(a.survey.tooExpensive), tally(a.survey.decision)])),
       h('p', { class: 'note' }, 'Each answer gives two prices: below the first it is a bargain, above the second it is too expensive. The price people can accept lies between the medians.'),
       momentsView(d.moments),
       guessTable(d.guess),
-      habitsTable(d.habits),
-      h('h3', {}, 'Comments'),
-      h('ul', {}, d.arms.flatMap((a) => a.survey.comments.map((c) => h('li', {}, a.priceChf.toFixed(2) + ' CHF group: ' + c)))));
+      habitsTable(d.habits));
   });
 })();

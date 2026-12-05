@@ -53,4 +53,18 @@ describe('FirestoreStore (against a stand-in for Firestore)', () => {
     expect(data.get('users/u1')).toMatchObject({ uid: 'u1', email: 'a@x.org', finalAt: 99, adFree: true });
     expect((await s.allEvents()).length).toBe(USER_EVENTS_MAX + 7);
   });
+
+  it('setAdFree keeps the Stripe ids of a paid checkout, findByStripeSubscription finds the account, and turning ads on again keeps the ids', async () => {
+    const { db, data } = fakeDb(), s = new FirestoreStore(db);
+    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
+    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: false, now: 1 });
+    await s.setAdFree('u1', true, { customer: 'cus_1', subscription: 'sub_1' });
+    expect(data.get('users/u1')).toMatchObject({ adFree: true, stripeCustomer: 'cus_1', stripeSubscription: 'sub_1', email: 'a@x.org' });
+    expect((await s.findByStripeSubscription('sub_1'))?.uid).toBe('u1');
+    expect(await s.findByStripeSubscription('sub_2')).toBeNull();
+    await s.setAdFree('u1', false);
+    expect(data.get('users/u1')).toMatchObject({ adFree: false, stripeSubscription: 'sub_1' });
+    await s.setAdFree('ghost', true, { subscription: 'sub_3' });
+    expect(data.has('users/ghost')).toBe(false);                         // no half-empty account
+  });
 });

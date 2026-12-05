@@ -29,6 +29,7 @@ beforeAll(async () => {
   ev('u1', 'm_cancel', { cancel_pref: 'confirm', l_agent_trust: 3, service: 'Netflix', via: 'agent', outcome: 'cancelled' });
   ev('u1', 'm_price', { plan_choice: 'premium_290', price_bargain: 2, price_too_much: 6, decision: 'paid', paid: true });
   ev('u3', 'm_price', { plan_choice: 'free_ads', price_bargain: 1, price_too_much: 4, decision: 'ad_continue', paid: false });
+  ev('u1', 'offer_shown', {}); ev('u1', 'offer_clicked', { where: 'ad_video' }); ev('u1', 'checkout_started', {}); ev('u1', 'checkout_completed', {});
   ev('u1', 'm_final', { nps: 9, pmf: 'very', l_easy: 5, open_one_thing: 'Cancel for me.', forced: false });
   ev('u3', 'm_final', { nps: 4, pmf: 'not', l_easy: 3, forced: true });
   server = createServer(async (rq, rs) => {
@@ -88,6 +89,23 @@ describe('team page: feedback summaries', () => {
     await p.getByRole('button', { name: 'Show' }).click();
     await p.getByText('Wrong code.').waitFor();
     expect(await p.locator('#moments').count()).toBe(0);
+  });
+
+  it('the price-test tables count checkouts and payments from the events and read the price answers (m_price) per group', async () => {
+    const { p, errors } = await open('/results');
+    await p.locator('#code').fill('sesame'); await p.getByRole('button', { name: 'Show' }).click();
+    await p.getByText('Feedback from the test users').waitFor();
+    const rows = (h: string) => p.locator('h3', { hasText: h }).locator('xpath=following-sibling::div[1]//tbody/tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => (td as HTMLElement).innerText)));
+    const offer = await rows('Who clicked "Remove ads"');
+    expect(offer[0]!.slice(0, 2)).toEqual(['2.90', '1']);
+    expect(offer[0]![4]).toContain('(1/1');                                // reached checkout
+    expect(offer[0]![5]).toContain('(1/1');                                // paid (test), from checkout_completed
+    const say = await rows('What people say the price should be');
+    expect(say.map((r) => r[0])).toEqual(['2.90', '3.90', '5.90']);
+    expect(say[0]!.slice(1)).toEqual(['1 (0)', '2.00 (1)', '6.00 (1)', 'paid (test) 1']);
+    expect(say[1]!.slice(1)).toEqual(['0 (0)', '–', '–', '–']);
+    expect(say[2]!.slice(1)).toEqual(['1 (1)', '1.00 (1)', '4.00 (1)', 'kept the ads 1']);
+    expect(errors).toEqual([]);
   });
 
   it('an old server answer without moments does not break the page', async () => {

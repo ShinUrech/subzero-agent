@@ -1,6 +1,7 @@
 import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
 
-export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number }
+export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
+export interface StripeIds { customer?: string; subscription?: string }
 export type EventProps = Record<string, string | number | boolean | null>;
 export interface EventDoc { uid: string; arm: Arm; type: string; ts: number; props: EventProps }
 /** What we keep of a user's subscriptions: names, prices, cycle. Never the bank statement. */
@@ -10,7 +11,10 @@ export interface Store {
   /** Creates the account on first call and puts it in the smallest price group (random among ties). Later calls return it unchanged. */
   getOrCreateUser(init: { uid: string; email: string; contactOk: boolean; now: number }): Promise<UserDoc>;
   getUser(uid: string): Promise<UserDoc | null>;
-  setAdFree(uid: string, value: boolean): Promise<void>;
+  /** Turns ads off (true) or on again (false). `stripe`: the Stripe customer and subscription of a paid checkout, kept on the account so the end of that subscription finds it. */
+  setAdFree(uid: string, value: boolean, stripe?: StripeIds): Promise<void>;
+  /** The account whose paid checkout created this Stripe subscription, or null. */
+  findByStripeSubscription(subscription: string): Promise<UserDoc | null>;
   /** The final feedback was answered (at this time). */
   setFinal(uid: string, at: number): Promise<void>;
   /** Counts one statement read for the day; false when the daily cap is used up. */
@@ -56,7 +60,13 @@ export class MemoryStore implements Store {
     return u;
   }
   async getUser(uid: string) { return this.users.get(uid) ?? null; }
-  async setAdFree(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.adFree = v; }
+  async setAdFree(uid: string, v: boolean, stripe?: StripeIds) {
+    const u = this.users.get(uid); if (!u) return;
+    u.adFree = v;
+    if (stripe?.customer) u.stripeCustomer = stripe.customer;
+    if (stripe?.subscription) u.stripeSubscription = stripe.subscription;
+  }
+  async findByStripeSubscription(id: string) { return [...this.users.values()].find((u) => u.stripeSubscription === id) ?? null; }
   async setFinal(uid: string, at: number) { const u = this.users.get(uid); if (u) u.finalAt = at; }
   async bumpAudit(uid: string, day: string, max: number) {
     const u = this.users.get(uid); if (!u) return false;

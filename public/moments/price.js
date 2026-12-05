@@ -1,6 +1,7 @@
 // Moment "price": questions about plans, ads and price, asked only AFTER the upgrade / ad offer is decided (docs/MOMENTS.md, section 6).
-// Hook in app.js: SZMoments.run('price', { decision, paid }) with decision 'paid' (back from a paid test checkout), 'checkout_cancelled' (left the checkout)
-// or 'ad_continue' (saw the offer in an ad and went on without it). paid is true only for 'paid'.
+// Hook in app.js: SZMoments.run('price', { decision, paid }) with decision 'paid' (back from a paid test checkout, confirmed by Stripe), 'paid_pending' (back
+// from a completed checkout that Stripe has not confirmed yet), 'checkout_cancelled' (left the checkout), 'checkout_unavailable' (clicked the offer but the
+// checkout could not open) or 'ad_continue' (saw the offer in an ad and went on without it). paid is true only for 'paid'. Asked once per account, whichever comes first.
 // Order: plan_choice, ads_ok, ad_format, premium_features, and LAST price_bargain, price_too_much (so the question about price never anchors the others).
 // plan_choice shows the account's own price (ctx.me.priceChf). Same wording in all three price groups: only that number differs.
 // Event m_price: { plan_choice?, ads_ok?, ad_format?, premium_features?, price_bargain?, price_too_much?, decision, paid } or { skipped: true, decision, paid }.
@@ -8,10 +9,12 @@
   const { h } = SZMoments;
   const ORDER = ['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much'];
   const PRICE_AT = 4;                       // index in ORDER of the first of the two price questions
-  const TITLES = { paid: 'Thank you, ads are off', checkout_cancelled: 'No problem', ad_continue: 'About the free version' };
+  const TITLES = { paid: 'Thank you, ads are off', paid_pending: 'Thank you', checkout_cancelled: 'No problem', checkout_unavailable: 'About the ad-free plan', ad_continue: 'About the free version' };
   const INTROS = {
     paid: 'This was a test payment, nothing was charged.',
+    paid_pending: 'This was a test payment, nothing was charged. It is still being confirmed: reload the page in a minute to have the ads off.',
     checkout_cancelled: 'Nothing was charged.',
+    checkout_unavailable: 'The checkout did not open, so nothing was charged. A few quick questions about plans and ads.',
     ad_continue: 'A few quick questions about plans and ads.',
   };
   const DECISIONS = Object.keys(TITLES);

@@ -6,7 +6,7 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
-import { pickArm, pickVariant, USER_EVENTS_MAX, type EventDoc, type Store, type SubRow, type UserDoc } from './store.js';
+import { pickArm, pickVariant, USER_EVENTS_MAX, type EventDoc, type Store, type StripeIds, type SubRow, type UserDoc } from './store.js';
 
 export class FirestoreStore implements Store {
   constructor(private db: Firestore) {}
@@ -31,7 +31,13 @@ export class FirestoreStore implements Store {
   private async patchUser(uid: string, fields: Partial<UserDoc>) {
     try { await this.db.collection('users').doc(uid).update(fields); } catch (e) { if ((e as { code?: number }).code !== 5) throw e; }   // 5 = NOT_FOUND
   }
-  async setAdFree(uid: string, value: boolean) { await this.patchUser(uid, { adFree: value }); }
+  async setAdFree(uid: string, value: boolean, stripe?: StripeIds) {
+    await this.patchUser(uid, { adFree: value, ...(stripe?.customer ? { stripeCustomer: stripe.customer } : {}), ...(stripe?.subscription ? { stripeSubscription: stripe.subscription } : {}) });
+  }
+  async findByStripeSubscription(id: string) {
+    const s = await this.db.collection('users').where('stripeSubscription', '==', id).limit(1).get();
+    return s.docs.length ? (s.docs[0]!.data() as UserDoc) : null;
+  }
   async setFinal(uid: string, at: number) { await this.patchUser(uid, { finalAt: at }); }
   async bumpAudit(uid: string, day: string, max: number) {
     const ref = this.db.collection('users').doc(uid);
