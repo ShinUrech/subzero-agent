@@ -277,7 +277,7 @@
       approve.hidden = d.status !== 'awaiting_approval';
       if (d.status === 'awaiting_approval') summary.textContent = d.summary || '(no text found)';
       askBox.hidden = d.status !== 'awaiting_click';
-      if (d.ask) askText.replaceChildren(h('b', {}, 'The agent wants to click “' + d.ask.name + '”.'), d.ask.why ? ' Reason: ' + d.ask.why + '. ' : ' ', h('span', { class: 'warn' }, 'This could change or end your subscription.'));
+      if (d.ask) askText.replaceChildren(h('b', {}, d.ask.kind === 'choose' ? 'The agent wants to choose “' + (d.ask.option || d.ask.name) + '”' + (d.ask.option ? ' in “' + d.ask.name + '”.' : '.') : 'The agent wants to click “' + d.ask.name + '”.'), d.ask.why ? ' Reason: ' + d.ask.why + '. ' : ' ', h('span', { class: 'warn' }, 'This could change or end your subscription.'));
       const final = ['done', 'stopped', 'failed'].includes(d.status);
       stopBtn.hidden = final || d.mode !== 'generic';
       if (!final) title.textContent = { awaiting_approval: 'Your decision', awaiting_click: 'Allow this click?', needs_code: 'Login code needed', cancelling: 'Cancelling…' }[d.status] || 'Working…';

@@ -10,3 +10,12 @@ export function needsOwnerApproval(name: string): boolean {
   const n = name.trim().replace(/\s+/g, ' ');
   return n === '' || !NAVIGATION.test(n);
 }
+
+/**
+ * Choosing an option (a radio button, a checkbox or a dropdown option, e.g. a reason in a cancel survey) always needs the account
+ * owner's yes. No option counts as navigation: which option is "plain" cannot be told from its label (a survey reason, "Turn off
+ * auto-renew" or "I agree to lose my data" all look alike), so in doubt the owner is asked.
+ */
+export function choiceNeedsOwnerApproval(_label: string, _option = ''): boolean {
+  return true;
+}

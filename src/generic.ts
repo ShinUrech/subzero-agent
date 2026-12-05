@@ -17,7 +17,8 @@ import { chromium } from 'playwright';
 import { genericSystem, runApiAgent } from './agent/api-agent.js';
 import type { AiStats, Deps, PendingAgent, Status } from './product.js';
 
-export interface ClickRequest { name: string; why: string; page: string }
+/** kind 'choose' (API agent only): choose `option` in the dropdown `name`, or (option '') the radio button / checkbox `name`. */
+export interface ClickRequest { name: string; why: string; page: string; kind?: 'click' | 'choose'; option?: string }
 
 const freePort = () => new Promise<number>((resolve, reject) => {
   const s = createServer();
@@ -64,7 +65,7 @@ export class GenericRun {
     if (this.askResolve || this.aborted || !['running', 'awaiting_click'].includes(this.status)) return Promise.resolve(false);
     this.askInfo = req;
     this.status = 'awaiting_click';
-    this.message = 'The agent wants to click a button. You decide.';
+    this.message = req.kind === 'choose' ? 'The agent wants to choose an option. You decide.' : 'The agent wants to click a button. You decide.';
     return new Promise((res) => {
       const t = setTimeout(() => done(false), this.deps.askTimeoutMs ?? 120_000);
       const done = (allow: boolean) => {
@@ -111,10 +112,11 @@ export class GenericRun {
         let lines: string[] = [];
         try { lines = readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean); } catch { return; }
         for (; seen < lines.length; seen++) {
-          const e = JSON.parse(lines[seen]!) as { kind: string; name?: string; why?: string };
+          const e = JSON.parse(lines[seen]!) as { kind: string; name?: string; option?: string; why?: string };
           if (e.kind === 'click') this.stepsDone.push({ name: `AI agent clicked “${e.name}”${e.why ? `: ${e.why}` : ''}`, ok: true });
+          else if (e.kind === 'choose') this.stepsDone.push({ name: `AI agent chose “${e.option || e.name}”${e.option ? ` in “${e.name}”` : ''}${e.why ? `: ${e.why}` : ''}`, ok: true });
           else if (e.kind === 'wait') this.stepsDone.push({ name: 'AI agent waited for you to log in', ok: true });
-          else if (e.kind === 'refused') this.stepsDone.push({ name: `Not clicked: “${e.name}” (${e.why})`, ok: false });
+          else if (e.kind === 'refused') this.stepsDone.push({ name: `${e.option !== undefined ? 'Not chosen' : 'Not clicked'}: “${e.option || e.name}” (${e.why})`, ok: false });
           else if (e.kind === 'finish') { finishSeenAt = Date.now(); this.stepsDone.push({ name: `AI agent finished${e.why ? `: ${e.why}` : ''}`, ok: true }); }
         }
       };

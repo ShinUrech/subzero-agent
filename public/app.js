@@ -555,7 +555,7 @@
       agentOn && !agentHere ? h('p', { class: 'hintbox' }, s.name + ' is cancelled ' + (info.how === 'phone' ? 'by phone' : 'in person') + ', not on a web page, so the agent cannot do it. ' + (info.hint ? info.hint + ' ' : '')) : false,
       h('p', { class: 'note' }, !agentHere ? (agentOn ? 'Next you get a short checklist.' : 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.')
         : maybeNot + (agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
-        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. ' + browserNote() + ' Or do it yourself with a short checklist.')),
+        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one, and before it chooses any option, such as a reason in a cancel survey. It cannot type anything. ' + browserNote() + ' Or do it yourself with a short checklist.')),
       h('div', { class: 'btns' },
         agentHere ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
@@ -572,8 +572,9 @@
     saveSubs(); render(); foot();
   }
   // Who runs the browser and when it closes: Browserbase ends a session after 20 minutes; Kernel deletes an idle browser about 5 minutes after the page stops showing it.
-  // What is seen and kept: each look sends the names of the page's buttons, links and other controls to Anthropic; agentRuns.steps keeps page paths and button names.
-  const agentData = ' The agent is an AI model from Anthropic: it sees the names of the buttons and links on each page, never your password. Subzero keeps a short list of the pages it opened and the buttons it clicked.';
+  // What is seen and kept (src/agent/actions.ts listing): each look sends the names of the page's buttons, links, radio buttons, checkboxes and dropdown options, plus its
+  // headings, alert / status / dialog messages and short paragraphs (never form field values) to Anthropic; agentRuns.steps keeps page paths, button names and chosen options.
+  const agentData = ' The agent is an AI model from Anthropic: on each page it sees the names of the buttons, links and options and the headings and short messages, which can include your name or plan. It never sees your password or anything you type. Subzero keeps a short list of the pages it opened, the buttons it clicked and the options it chose.';
   const browserNote = () => (agentBy === 'Kernel' ? 'The browser is run for Subzero by Kernel. Kernel makes no video of it, and it is closed when the agent is done, or about 5 minutes after you close this page.'
     : agentBy === 'Browserbase' ? 'The browser is run for Subzero by Browserbase. Browserbase makes no video of it, and it is closed when the agent is done, or after 20 minutes at the latest.'
     : 'No video is made of the browser.') + agentData;
@@ -600,7 +601,7 @@
       if (!on) return;
       on = false;
       api('/api/agent', 'POST', { action: 'stop', id });   // releases the browser
-      agentStopped(s, 'This took too long, so the agent stopped.', approved ? 'You allowed at least one click, so check the ' + s.name + ' account page to see whether it is still active.' : null);
+      agentStopped(s, 'This took too long, so the agent stopped.', approved ? 'You allowed at least one click or choice, so check the ' + s.name + ' account page to see whether it is still active.' : null);
     }, 17 * 60_000);
     const off = () => { on = false; clearTimeout(deadline); };
     const ownSite = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch { return false; } };   // /preview shows a page of this site
@@ -620,7 +621,7 @@
       }
     };
     const stopped = () => show(h('h2', {}, 'Stopped'),
-      h('p', {}, approved ? 'The agent stopped. You allowed at least one click, so check the ' + s.name + ' account page to see whether it is still active.' : 'The agent stopped, and you did not allow any click. Check the ' + s.name + ' account page if you want to be sure it is still active.'),
+      h('p', {}, approved ? 'The agent stopped. You allowed at least one click or choice, so check the ' + s.name + ' account page to see whether it is still active.' : 'The agent stopped, and you did not allow any click or choice. Check the ' + s.name + ' account page if you want to be sure it is still active.'),
       h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'OK')));
     const stop = async (e) => {
       if (!on) return;
@@ -630,7 +631,7 @@
       lock(false); stopped();
     };
     const stopBtn = () => h('button', { class: 'ghost', onclick: stop }, 'Stop');
-    const working = () => paint('The agent is working on ' + s.name, [h('p', { class: 'note' }, 'You can watch it in the window below. It asks you before every click that is not plain navigation.')], [stopBtn()]);
+    const working = () => paint('The agent is working on ' + s.name, [h('p', { class: 'note' }, 'You can watch it in the window below. It asks you before every click that is not plain navigation and before every choice.')], [stopBtn()]);
     const decide = async (approve) => {
       if (!on) return;
       if (approve) approved = true;
@@ -647,9 +648,10 @@
         if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, agentBy === 'preview' ? 'Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".' : 'Log in in the window below, as you normally do. When you see your account, press "Start the agent". If the window stays empty, press Stop and try again.')],
           [h('button', { onclick: async (e) => { e.target.disabled = true; working(); drive(await call({ action: 'go' })); } }, 'Start the agent'), stopBtn()]);
         if (v.status === 'awaiting_approval') {
-          const p = v.pending || { name: '?', why: '' };
-          return paint('The agent wants to click "' + p.name + '"', [p.why ? h('p', {}, p.why) : null, h('p', { class: 'ask' }, 'Allow this click?')],
-            [h('button', { onclick: () => decide(true) }, 'Yes, click it'), h('button', { class: 'ghost', onclick: () => decide(false) }, 'No, stop')]);
+          const p = v.pending || { name: '?', why: '' }, choice = p.kind === 'choose';   // a choice: option p.option in the dropdown p.name, or the radio button / checkbox p.name
+          return paint(choice ? 'The agent wants to choose "' + (p.option || p.name) + '"' + (p.option ? ' in "' + p.name + '"' : '') : 'The agent wants to click "' + p.name + '"',
+            [p.why ? h('p', {}, p.why) : null, h('p', { class: 'ask' }, choice ? 'Allow this choice?' : 'Allow this click?')],
+            [h('button', { onclick: () => decide(true) }, choice ? 'Yes, choose it' : 'Yes, click it'), h('button', { class: 'ghost', onclick: () => decide(false) }, 'No, stop')]);
         }
         if (v.status === 'running') {
           working();

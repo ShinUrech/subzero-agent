@@ -3,8 +3,8 @@
  *
  * One AgentRun = one tester cancelling one subscription with the agent:
  *   login               a cloud browser (Kernel or Browserbase) is open on the service's page, shown in our page (liveUrl); the tester logs in there
- *   running             the AI agent works: each POST {action:'step'} runs it for about 10 s, at most ~95 s (look / click / wait / finish)
- *   awaiting_approval   the agent wants a click that is not plain navigation (gate.ts): `pending` says which; the tester answers
+ *   running             the AI agent works: each POST {action:'step'} runs it for about 10 s, at most ~95 s (look / click / choose / wait / finish)
+ *   awaiting_approval   the agent wants a click that is not plain navigation, or a choice (gate.ts): `pending` says which; the tester answers
  *   finished            the agent says it is done; the tester confirms in the page whether the subscription is really cancelled
  *   declined            the tester said no to a click (nothing more is clicked)
  *   stopped             the tester pressed Stop
@@ -21,8 +21,11 @@ import type { BrowserProvider } from './browserbase.js';
 export type RunStatus = 'login' | 'running' | 'awaiting_approval' | 'finished' | 'declined' | 'stopped' | 'failed';
 export const END_STATES: ReadonlySet<RunStatus> = new Set(['finished', 'declined', 'stopped', 'failed']);
 
-/** A click the agent wants and the tester must allow. `page` is the path only (no query, no host). */
-export interface Pending { name: string; why: string; page: string }
+/**
+ * A click (or, kind 'choose', a choice) the agent wants and the tester must allow. `page` is the path only (no query, no host).
+ * A choice: `option` in the dropdown `name`, or (option '') the radio button / checkbox `name`. kind and option are absent for a click.
+ */
+export interface Pending { name: string; why: string; page: string; kind?: 'choose'; option?: string }
 
 export interface AgentRun {
   id: string;
@@ -36,7 +39,7 @@ export interface AgentRun {
   connectUrl: string;
   liveUrl: string;
   status: RunStatus;
-  /** Short lines for the tester, newest last, at most 20 (e.g. 'Clicked "Account"'). Never page text or form values. */
+  /** Short lines for the tester, newest last, at most 20 (e.g. 'Clicked "Account"', 'Chose "Too expensive"'). Never page text or form values. */
   steps: string[];
   /** The model conversation as JSON (Anthropic.MessageParam[]); '' before the first step and after the end. */
   messages: string;

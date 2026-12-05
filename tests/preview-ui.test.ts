@@ -395,7 +395,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await until(p, 'No, stop');
     await p.getByRole('button', { name: 'No, stop' }).click();
     await expect.poll(() => agentTitle(p)).toBe('Stopped');
-    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click.');
+    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click or choice.');
     await p.getByRole('button', { name: 'OK' }).click();
     expect(await p.locator('.row', { hasText: 'Spotify' }).innerText()).not.toContain('Cancelled');
     expect(errors).toEqual([]);
@@ -437,7 +437,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await startAgent();
     await p.getByRole('button', { name: 'Stop' }).click();
     await expect.poll(() => agentTitle(p)).toBe('Stopped');
-    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click.');
+    expect(await p.locator('.modal').innerText()).toContain('The agent stopped, and you did not allow any click or choice.');
     expect(await p.locator('iframe.agent-live').count()).toBe(0);
     await p.getByRole('button', { name: 'OK' }).click();
     expect(await p.locator('.row', { hasText: 'Anytime Fitness' }).innerText()).not.toContain('Cancelled');
