@@ -118,6 +118,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(of(w, 'm_signup')).toEqual([{ occupation: 'student', age: '25_34', country: 'ch', banks: 'ubs, wise', tracking: 'sheet', comfort_pre: 3 }]);
+    expect(of(w, 'visit')).toEqual([{ ref: 'direct', device: 'desktop' }]);   // where they came from (no ?ref= in this link) and the screen, once (Dec 2026)
 
     // (2) guess: before the statement is chosen
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
@@ -144,7 +145,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await strip(p).getByRole('button', { name: 'Send feedback' }).click();
     await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_understand: 5, l_priv_trust: 4, l_priv_see: 3, variant, anon_mode: 'clean' }]);
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false }]);   // through the real cleanProps
+    await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false }]);   // through the real cleanProps
     await p.locator('.adframe').waitFor();
     expect(w.audits).toHaveLength(1);                                          // the redacted statement, as one string, marked clean
     expect(Object.keys(w.audits[0]!.body)).toEqual(['statement']);

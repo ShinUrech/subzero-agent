@@ -76,9 +76,12 @@ function studyMetrics(rows) {
     ['Funnel (product)', 'accounts ' + prod.length + ' \u2192 read a statement ' + prod.filter(function (r) { return num(r.mvp_reads) > 0; }).length + ' \u2192 marked the list ' + prod.filter(function (r) { return num(r.t2_found) != null; }).length + ' \u2192 cancel step ' + prod.filter(function (r) { return r.t3_method; }).length + ' \u2192 offer decided ' + prod.filter(function (r) { return r.mvp_decision; }).length + ' \u2192 final feedback ' + prod.filter(function (r) { return yes(r.finished); }).length, 'how many got at least that far'],
     ['Pilot test started (no longer developed)', pilot.length, 'reached task 1: ' + pilot.filter(function (r) { return reached(r, 't1'); }).length + ', finished: ' + pilot.filter(function (r) { return yes(r.finished); }).length],
     ['Questionnaire only', survey.length, 'tried Subzero before: ' + tally(survey, 'tried_before')],
-    ['Where the link came from', tally(all, 'ref'), 'pilot and questionnaire links only'],
+    ['Where the link came from', tally(all, 'ref'), '?ref=... in the link (product: the first visit of the account); direct = no ref'],
+    ['Screen', tally(all, 'device'), 'mobile = up to 700px wide'],
     ['Funnel (pilot)', ['warmup', 't1', 't1q', 't2', 't3'].map(function (s) { return s + ' ' + pilot.filter(function (r) { return reached(r, s); }).length; }).join(' \u2192 ') + ' \u2192 done ' + pilot.filter(function (r) { return yes(r.finished); }).length, 'how many got at least that far'],
     ['Question moments skipped (product)', tally(prod, 'mvp_skipped'), 'skipped and never answered later'],
+    ['Time per step (median seconds)', 'upload ' + f1(median(all.map(function (r) { return num(r.t1_seconds); }))) + ' \u00b7 marking the list ' + f1(median(all.map(function (r) { return num(r.t2_seconds); }))) + ' \u00b7 cancelling ' + f1(median(all.map(function (r) { return num(r.t3_seconds); }))), 'product: upload started \u2192 first read (ad and AI included), read \u2192 results answered, Cancel pressed \u2192 cancel questions answered'],
+    ['Minutes to the end (median)', f1(median(all.map(function (r) { return num(r.minutes_total); }))), 'pilot: the whole test; product: account created \u2192 final feedback (can span days)'],
   ] });
   sections.push({ title: 'Decisions (thresholds fixed before testing)', rows: [
     ['H1 Trust: used their OWN statement', share(own.length, t1.length), verdict(t1.length, ownRate >= T.ownSuccess, ownRate < T.ownFail) + ' \u00b7 success \u2265 ' + pct(T.ownSuccess) + ', failure < ' + pct(T.ownFail) + ' \u00b7 ' + bySource(t1)],

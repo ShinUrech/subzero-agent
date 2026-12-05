@@ -50,6 +50,20 @@ describe('product row: behaviour', () => {
     const r = mvpRow(user, [e('ad_started'), e('ad_finished'), e('ad_started'), e('offer_shown'), e('offer_shown'), e('offer_clicked'), e('checkout_started'), e('checkout_cancelled'), e('m_price', { decision: 'checkout_cancelled', paid: false })]);
     expect(r).toMatchObject({ mvp_ads_started: 2, mvp_ads_finished: 1, mvp_offers_shown: 2, mvp_offer_clicks: 1, mvp_checkouts_started: 1, mvp_checkouts_cancelled: 1, mvp_decision: 'checkout_cancelled', mvp_paid: false, mvp_price_chf: 3.9 });
   });
+  it('where they came from and the screen (first visit), files of the last read, the holder found by the redactor itself', () => {
+    const r = mvpRow(user, [e('visit', { ref: 'dp', device: 'mobile' }), e('visit', { ref: 'direct', device: 'desktop' }), e('statement_read', { files: 3 }),
+      e('privacy_review', { anon_mode: 'clean', variant: 'review', rows_read: 9, rows_sent: 9, kind: 'csv', sample: false, holder_auto: true })]);
+    expect(r).toMatchObject({ ref: 'dp', device: 'mobile', t1_files: 3, t1_holder_auto: true });
+    expect(mvpRow(user, [])).toMatchObject({ ref: '', device: '', t1_files: '', t1_seconds: '', t2_seconds: '', t3_seconds: '', minutes_total: '' });
+  });
+  it('time per step from the event times: upload, marking the list, cancelling, and minutes to the final feedback', () => {
+    const at = (type: string, sec: number, props: Record<string, unknown> = {}): EventDoc => ({ uid: 'u', arm: 'p390', type, ts: 1_000 * sec, props: props as EventDoc['props'] });
+    const r = mvpRow({ ...user, createdAt: 0, finalAt: 1_000 * 600 }, [
+      at('m_signup', 5), at('guess', 20, { skipped: true }), at('statement_read', 65), at('m_results', 155, { found_count: 2 }),
+      at('cancel_confirm_opened', 200), at('cancel_confirm_opened', 230), at('m_cancel', 290, { via: 'checklist', outcome: 'cancelled' }), at('m_final', 600, { pmf: 'very' }),
+    ]);
+    expect(r).toMatchObject({ t1_seconds: 45, t2_seconds: 90, t3_seconds: 60, minutes_total: 10 });   // t3 from the Cancel pressed last before the answer
+  });
   it('agent runs: counted once per run, how the last ended, minutes and cost', () => {
     const r = mvpRow(user, [e('agent_run', { run: 'a', status: 'finished', minutes: 4, cost_usd: 0.03 }), e('agent_run', { run: 'a', status: 'finished', minutes: 4, cost_usd: 0.03 }), e('agent_run', { run: 'b', status: 'failed', minutes: 1.5, cost_usd: 0.01 })]);
     expect(r).toMatchObject({ mvp_agent_runs: 2, mvp_agent_finished: 1, mvp_agent_last: 'failed', mvp_agent_minutes: 5.5, mvp_agent_cost_usd: 0.04 });
@@ -75,6 +89,7 @@ describe('server: the new answers and what is recorded', () => {
     expect((await handleEvent(req('/api/event', { type: 'm_results', props: { seq_list: 7, comfort_post: 6 } }), deps)).status).toBe(200);
     expect((await handleEvent(req('/api/event', { type: 'm_cancel', props: { seq_cancel: 8 } }), deps)).status).toBe(200);
     expect((await handleEvent(req('/api/event', { type: 'm_sample', props: { sample_reason: 'effort' } }), deps)).status).toBe(200);
+    expect((await handleEvent(req('/api/event', { type: 'visit', props: { ref: 'dp', device: 'mobile' } }), deps)).status).toBe(200);
     const ev = await store.userEvents('u1');
     expect(ev.find((x) => x.type === 'm_signup')!.props).toEqual({ comfort_pre: 3 });
     expect(ev.find((x) => x.type === 'm_results')!.props).toEqual({ seq_list: 7 });   // comfort_post 6 is out of range: dropped

@@ -56,7 +56,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', 'visit', ...MOMENT_EVENT_TYPES]);
 /**
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);

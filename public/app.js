@@ -28,6 +28,17 @@
     } catch { return { ok: false, status: 0, data: {} }; }
   };
   const track = (type, props) => { api('/api/event', 'POST', { type, props: props || {} }); };
+  // Where this person came from (?ref=… in the link, e.g. ?ref=dp for design partners; the pilot's rule: a-z 0-9 - _, 20 characters, else "direct"), read when
+  // the page opens and kept for this tab, and the kind of screen (mobile up to 700px wide). Sent once per account in this browser as the event "visit".
+  const REF = (() => {
+    const q = (new URLSearchParams(location.search).get('ref') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
+    try { if (q) sessionStorage.setItem('sz-ref', q); return q || sessionStorage.getItem('sz-ref') || 'direct'; } catch { return q || 'direct'; }
+  })();
+  function sendVisit() {
+    const key = 'sz-visit-' + ((me && me.email) || '');
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { /* storage blocked: once per page */ }
+    track('visit', { ref: REF, device: matchMedia('(max-width: 700px)').matches ? 'mobile' : 'desktop' });
+  }
   let saveTimer = 0;
   const saveSubs = () => {
     clearTimeout(saveTimer);
@@ -87,6 +98,7 @@
     const r = await api('/api/session', 'POST', { contactOk: !!contactOk });
     if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; signOut(); stage = 'auth'; return render(); }
     me = r.data; SZMoments.session(me); updateAcct();
+    sendVisit();
     const signup = SZMoments.run('signup');   // moment "signup": right after the account exists, before anything else
     const s = await api('/api/subs');
     subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, id: 'r' + Math.random() })) : [];
@@ -322,7 +334,7 @@
     const send = h('button', { onclick: () => {
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
-      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText });
+      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readSource = sample ? 'sample' : 'own'; readStatement(st.text, 'clean');   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),

@@ -12,14 +12,14 @@ const f = (key: string, kind: Kind, note: string, max?: number): Field => ({ key
 /** Session and test behaviour. */
 const PILOT: Field[] = [
   f('source', 'str', 'pilot = 10-minute test + questions; survey = questions only; mvp = an account in the product (its answers to the questions asked inside the product)', 10),
-  f('ref', 'str', 'where the link came from (?ref=… in the link, e.g. dp for design partners)', 20),
+  f('ref', 'str', 'where the link came from (?ref=… in the link, e.g. dp for design partners; product: the first visit of the account)', 20),
   f('variant', 'str', 'privacy screen shown: review (what was removed + the exact redacted statement on request) or summary (what was removed only); random 50/50', 10),
   f('started_at', 'str', 'browser time the session started (ISO)', 30),
   f('last_step', 'str', 'furthest step reached', 20),
   f('finished', 'bool', 'reached the thank-you page'),
   f('back_count', 'num', 'how often they went back a page (Back button or the browser\'s back)'),
-  f('minutes_total', 'num', 'minutes from start to finish'),
-  f('device', 'str', 'mobile or desktop', 10),
+  f('minutes_total', 'num', 'minutes from start to finish (product: account created -> final feedback answered)'),
+  f('device', 'str', 'mobile or desktop (screen up to 700px wide = mobile; product: the first visit)', 10),
   f('tried_before', 'str', 'survey only: had they used Subzero before answering', 20),
   // warm-up
   f('comfort_pre', 'num', '1-5 before seeing Subzero: how comfortable uploading a bank statement to a new app (product: sign-up questions)'),
@@ -28,7 +28,7 @@ const PILOT: Field[] = [
   f('t1_sample_reason', 'str', 'why the sample (privacy, no_file, effort, format, other) (product: asked when the sample is first picked)', 20),
   f('t1_bank', 'str', 'which bank the statement came from (product: results questions)', 20),
   f('t1_kind', 'str', 'csv, pdf, scan (PDF read with OCR), image (photo, OCR), text; several joined with +', 10),
-  f('t1_files', 'num', 'number of files'),
+  f('t1_files', 'num', 'number of files (product: of the last statement read)'),
   f('t1_read_ok', 'bool', 'the file(s) could be read and redacted'),
   f('t1_error', 'str', 'error shown when it could not (no file names)', 160),
   f('t1_attempts', 'num', 'files tried before one was read (product: every statement read tried, failed or not)'),
@@ -38,12 +38,12 @@ const PILOT: Field[] = [
   f('t1_series', 'num', 'regular payments found by the rules on the device'),
   f('t1_unticked', 'num', 'regular payments the participant unticked (older version of the privacy screen only)'),
   f('t1_redacted', 'str', 'what the redactor replaced, counts per kind (e.g. name 3, iban 2): never the values', 120),
-  f('t1_holder_auto', 'bool', 'the redactor found the holder name by itself (label or address), not only from the typed name'),
+  f('t1_holder_auto', 'bool', 'the redactor found the holder name by itself (label or address), not only from the typed name (product: opt-in way, last privacy screen)'),
   f('t1_name_in_text', 'bool', 'the name the participant typed appears in the statement (the name itself is never stored)'),
   f('t1_ocr', 'bool', 'read with text recognition (scan or photo)'),
   f('t1_opened_rows', 'bool', 'opened "show exactly what will be sent"'),
   f('t1_privacy', 'str', 'continued or stopped on the privacy screen', 10),
-  f('t1_seconds', 'num', 'seconds on task 1'),
+  f('t1_seconds', 'num', 'seconds on task 1 (product: upload started -> first statement read, the ad and the AI reading included)'),
   f('trust_device', 'num', '1-5 after the privacy screen: own statement = my private details stayed on my device; sample = I would trust it with my own statement (split them by t1_choice); product: l_priv_trust of the privacy questions, asked only when personal details are removed on the device'),
   f('comfort_post', 'num', '1-5 after the privacy screen: comfortable using my real statement with Subzero (product: results questions, after the list)'),
   // task 2: check the list
@@ -55,7 +55,7 @@ const PILOT: Field[] = [
   f('t2_missed', 'num', 'subscriptions in the statement that Subzero missed'),
   f('t2_missed_names', 'str', 'names of the missed ones, as typed', 200),
   f('subs_found', 'str', 'what Subzero listed: name price/cycle [✓ correct | ✗ not a subscription | ~ wrong price]', 600),
-  f('t2_seconds', 'num', 'seconds on task 2'),
+  f('t2_seconds', 'num', 'seconds on task 2 (product: first statement read -> results questions answered or skipped)'),
   f('t2_seq', 'num', '1-7 single ease question for task 2 (product: getting the list, results questions)'),
   // task 3: cancel one
   f('t3_service', 'str', 'which subscription they chose to cancel', 60),
@@ -63,7 +63,7 @@ const PILOT: Field[] = [
   f('t3_method', 'str', 'agent (Subzero does it, asks before the last click) or checklist (link + steps)', 10),
   f('t3_approved', 'str', 'agent only: yes/no at the final-click question', 5),
   f('t3_completed', 'bool', 'reached the end of the cancellation (simulated)'),
-  f('t3_seconds', 'num', 'seconds on task 3'),
+  f('t3_seconds', 'num', 'seconds on task 3 (product: Cancel pressed -> cancel questions answered or skipped)'),
   f('t3_seq', 'num', '1-7 single ease question for task 3 (product: cancelling, cancel questions)'),
 ];
 

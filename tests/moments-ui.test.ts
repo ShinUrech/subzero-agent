@@ -91,7 +91,7 @@ describe('moments kit', () => {
     await register(p, 'signup', SIGNUP);
     await signUp(p);
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    expect(await p.locator('#veil').isHidden()).toBe(true); expect(events).toEqual([]);   // done on the server (another device): never asked again
+    expect(await p.locator('#veil').isHidden()).toBe(true); expect(events.filter((e) => e.type !== 'visit')).toEqual([]);   // done on the server (another device): never asked again (visit: where they came from, Dec 2026)
     await p.context().close();
   });
 

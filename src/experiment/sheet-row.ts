@@ -22,7 +22,7 @@ export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('su
 // The offer and checkout steps and the end of an agent run rewrite the row too (pricing and cancelling behaviour); ads and offer_shown come often, so they
 // are only counted on the next write.
 export const SHEET_EVENT_TYPES = new Set(['m_signup', 'guess', 'guess_result', 'statement_read', 'privacy_review', 'm_privacy', 'm_results', 'habits', 'm_cancel', 'm_sample', 'm_price', 'survey', 'm_final', 'checkout_completed',
-  'offer_clicked', 'checkout_started', 'checkout_cancelled', 'agent_run', 'statement_failed']);
+  'offer_clicked', 'checkout_started', 'checkout_cancelled', 'agent_run', 'statement_failed', 'visit']);
 
 /** Moment id -> its event type, for mvp_skipped (same ids as src/experiment/moments.ts). */
 const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['sample', 'm_sample'], ['price', 'm_price'], ['final', 'm_final']];
@@ -51,7 +51,7 @@ const RENAME: Record<string, Record<string, string>> = {
   // the privacy review screen, as the pilot's task 1 records it (redacted = counts per kind, e.g. "name 2, iban 1": never the values;
   // series / unticked come only from events of the older privacy screen, before the redactor)
   privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind',
-    redacted: 't1_redacted', ocr: 't1_ocr', name_in_text: 't1_name_in_text' },
+    redacted: 't1_redacted', ocr: 't1_ocr', name_in_text: 't1_name_in_text', holder_auto: 't1_holder_auto' },
 };
 /** Every column this file may fill (besides source, variant, started_at, mvp_price_chf, which are always set): sent empty when there is nothing. */
 const MANAGED = [...new Set([
@@ -61,6 +61,7 @@ const MANAGED = [...new Set([
   'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
   'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
   'mvp_agent_runs', 'mvp_agent_finished', 'mvp_agent_last', 'mvp_agent_minutes', 'mvp_agent_cost_usd',
+  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -158,6 +159,26 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   const final = last('m_final');
   rec.finished = typeof user.finalAt === 'number' || !!final;
   if (final && typeof final.forced === 'boolean') rec.mvp_final_forced = final.forced;
+
+  // where they came from (?ref=... in the link) and the kind of screen, as the pilot recorded them: from the first visit (first touch)
+  const visit = ev.find((e) => e.type === 'visit');
+  if (visit) { if (typeof visit.props.ref === 'string') rec.ref = visit.props.ref; if (typeof visit.props.device === 'string') rec.device = visit.props.device; }
+  if (reads.length && typeof reads[reads.length - 1]!.props.files === 'number') rec.t1_files = reads[reads.length - 1]!.props.files;
+
+  // time per step, from the times of the account's own events (the pilot timed its tasks on the page):
+  //   t1 = starting the upload (the guess, asked first) -> the first statement read (the ad and the AI reading included)
+  //   t2 = the first read -> the results answered or skipped;  t3 = Cancel pressed -> the cancel questions answered or skipped
+  //   minutes_total = account created -> final feedback answered
+  const secs = (a?: number, b?: number) => (a != null && b != null && b >= a ? Math.round((b - a) / 1000) : '');
+  const first = (type: string, from = -Infinity) => ev.find((e) => e.type === type && e.ts >= from)?.ts;
+  const read1 = first('statement_read');
+  rec.t1_seconds = secs(first('guess'), read1);
+  rec.t2_seconds = read1 == null ? '' : secs(read1, first('m_results', read1));
+  const cancel1 = first('m_cancel');
+  const opened = cancel1 == null ? undefined : [...ev].reverse().find((e) => e.type === 'cancel_confirm_opened' && e.ts <= cancel1)?.ts;
+  rec.t3_seconds = secs(opened, cancel1);
+  const finalTs = typeof user.finalAt === 'number' ? user.finalAt : ev.find((e) => e.type === 'm_final' && e.props.skipped !== true)?.ts;
+  if (finalTs != null && finalTs >= user.createdAt) rec.minutes_total = Math.round((finalTs - user.createdAt) / 6000) / 10;
 
   rec.mvp_skipped = MOMENT_TYPE.filter(([, type]) => ev.some((e) => e.type === type && e.props.skipped === true) && !last(type)).map(([id]) => id).join(', ');
   return cleanRecord(rec);
