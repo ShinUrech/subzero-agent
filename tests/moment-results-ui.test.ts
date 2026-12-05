@@ -49,7 +49,7 @@ async function openApp(live: string[] = ['results'], session: Record<string, unk
 }
 /** Sample statement (sent as it is) -> the ad -> the list (the results dialog opens on top of it when live). */
 async function readSample(p: Page) {
-  await p.getByRole('link', { name: 'Use a sample statement' }).click();   // sent as it is (the default): no review screen
+  await p.locator('#f-anon').uncheck(); await p.getByRole('link', { name: 'Use a sample statement' }).click();   // sent as it is (box unticked; ticked by default since Dec 2026): no review screen
   await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
   await p.locator('.row').first().waitFor();
 }

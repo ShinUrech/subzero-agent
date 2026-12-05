@@ -217,7 +217,7 @@ describe('the product: install entry points, and the checkout from inside the in
     const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
     const file = join(tmpdir(), `fake-pwa-${Date.now()}-${Math.random()}.csv`);
     await dl.saveAs(file);
-    await p.locator('#f-file').setInputFiles(file);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
     await p.getByRole('button', { name: 'Read my statement' }).click();
     return { p, errors, seen };
   }

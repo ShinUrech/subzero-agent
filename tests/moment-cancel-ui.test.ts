@@ -53,7 +53,7 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
 }
 /** Sample statement -> results list -> the Cancel button of the first row (the confirm dialog opens). */
 async function toConfirm(p: Page) {
-  await p.getByRole('link', { name: 'Use a sample statement' }).click();   // sent as it is (the default): no review screen
+  await p.locator('#f-anon').uncheck(); await p.getByRole('link', { name: 'Use a sample statement' }).click();   // sent as it is (box unticked; ticked by default since Dec 2026): no review screen
   await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
   await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
 }

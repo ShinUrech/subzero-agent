@@ -81,7 +81,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
     await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await p.locator('#f-anon').isChecked()).toBe(false);
+    expect(await p.locator('#f-anon').isChecked()).toBe(true);           // ticked by default since Dec 2026
+    await p.locator('#f-anon').uncheck();                                   // this test follows the sent-as-it-is path
     await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.locator('#g-count').fill('3'); await p.locator('#g-total').fill('40');
     await p.getByRole('button', { name: 'Continue' }).click();

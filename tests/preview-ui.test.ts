@@ -54,7 +54,7 @@ async function toDashboard(p: Page, guess = false, clean = false): Promise<void>
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
   const file = join(tmpdir(), `fake-${Date.now()}.csv`);
   await dl.saveAs(file);
-  await p.locator('#f-file').setInputFiles(file);
+  await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
   if (clean) await optIn(p);
   await p.getByRole('button', { name: 'Read my statement' }).click();
   if (guess) { await p.locator('#g-count').fill('4'); await p.locator('#g-total').fill('60'); await p.getByRole('button', { name: 'Continue' }).click(); }   // the guess comes before the statement is read
@@ -145,7 +145,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
-    await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
     await p.clock.runFor(2000);
@@ -154,15 +154,13 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(await p.locator('.pv').count()).toBe(0);
   });
 
-  it('opt-in: the name comes first; a file with no statement text is refused on the device, and a bad upload does not crash', async () => {
+  it('opt-in: a file with no statement text is refused on the device, and a bad upload does not crash', async () => {
     const { p, errors } = await open();
     await p.getByRole('button', { name: 'Fill it in' }).click();
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
     await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
-    await p.getByRole('button', { name: 'Read my statement' }).click();
-    expect(await p.locator('.err').innerText()).toBe('Type your name first (it is removed on this device).');
     await p.locator('#f-name').fill('Laura Meier');
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.err', { hasText: 'notes.csv' }).waitFor();  // refused on the device, before the privacy review and before any ad
@@ -278,7 +276,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
     const file = join(tmpdir(), `fake-again-${Date.now()}.csv`);
     await dl.saveAs(file);
-    await p.locator('#f-file').setInputFiles(file);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.clock.runFor(2000);
     await netflix.waitFor();

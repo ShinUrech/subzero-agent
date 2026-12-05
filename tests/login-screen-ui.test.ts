@@ -60,8 +60,8 @@ describe('login screen: design "Day"', () => {
   it('keeps the ids, the exact consent wording, 44px targets and the switch to sign-in and back', async () => {
     const { p } = await open();
     for (const id of ['a-email', 'a-pw', 'a-consent', 'a-contact']) expect(await p.locator('#' + id).count()).toBe(1);
-    // /preview only simulates: its consent must not say that anything is sent to a server or a Google Sheet (the real consent is checked in tests/privacy-pages-ui.test.ts)
-    expect(await p.locator('label[for=a-consent]').innerText()).toBe('I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent to a server or copied to a Google Sheet; it all stays in this browser. I can clear this site\'s data in the browser to remove it.');
+    // /preview only simulates: its consent must not say that anything is sent anywhere (the real consent is checked in tests/privacy-pages-ui.test.ts)
+    expect(await p.locator('label[for=a-consent]').innerText()).toBe('I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent anywhere; it all stays in this browser. I can clear this site\'s data in the browser to remove it.');
     expect(await p.locator('label[for=a-contact]').innerText()).toBe('Optional: you may email me about Subzero later.');
     for (const sel of ['#a-email', '#a-pw', '.auth-btn', 'label[for=a-consent]', 'label[for=a-contact]', '.alt a']) expect((await p.locator(sel).first().boundingBox())!.height).toBeGreaterThanOrEqual(44 - 0.5 - (sel === '.alt a' ? 100 : 0));
     await p.getByRole('link', { name: 'Log in' }).click();

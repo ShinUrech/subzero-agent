@@ -201,7 +201,7 @@ describe('moment privacy: the strip on the review screen', () => {
 describe('moment privacy: only on the opt-in path', () => {
   it('by default the statement is sent as it is: no review screen, no strip, nothing asked or recorded; the moment stays open for an opt-in later', async () => {
     const { p, events } = await openApp();
-    await p.getByRole('link', { name: 'Use a sample statement' }).click();      // the box is not ticked
+    await p.locator('#f-anon').uncheck(); await p.getByRole('link', { name: 'Use a sample statement' }).click();      // the box is not ticked
     await p.locator('.adframe').waitFor();
     expect(await p.locator('.pv').count()).toBe(0);
     expect(await p.locator('#pv-feedback').count()).toBe(0);
@@ -302,20 +302,19 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
     }
   });
 
-  it('an own file without a name is not read or sent; the name field shows only while the box is ticked', async () => {
+  it('an own file without a name is read on the device and shown for review, nothing sent yet; the name field shows only while the box is ticked', async () => {
     const { p, events, audits } = await openApp();
+    expect(await p.locator('#f-name').isVisible()).toBe(true);            // the box is ticked by default (Dec 2026)
+    await p.locator('#f-anon').uncheck();
     expect(await p.locator('#f-name').isVisible()).toBe(false);
     await p.locator('#f-anon').check();
     expect(await p.locator('#f-name').isVisible()).toBe(true);
     expect(await p.locator('label[for=f-name]').count()).toBe(1);
     await p.locator('#f-file').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(OWN) });
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.getByText('Type your name first (it is removed on this device).').waitFor();
-    expect(await p.locator('.pv').count()).toBe(0);
+    await p.locator('.pv').waitFor();                                     // the name is optional (Dec 2026): the redactor looks for the holder itself
     expect(audits).toHaveLength(0);
     expect(pr(events)).toEqual([]);
-    await p.locator('#f-anon').uncheck();
-    expect(await p.locator('#f-name').isVisible()).toBe(false);
     await p.context().close();
   });
 });

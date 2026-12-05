@@ -62,7 +62,7 @@ async function leaveCheckout(p: Page) {
 }
 const prices = (events: Ev[]) => events.filter((e) => e.type === 'm_price').map((e) => e.props);
 const qOrder = (p: Page) => p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')));
-const sample = async (p: Page) => { await p.getByRole('link', { name: 'Use a sample statement' }).click(); };   // sent as it is (the default): no review screen
+const sample = async (p: Page) => { await p.locator('#f-anon').uncheck(); await p.getByRole('link', { name: 'Use a sample statement' }).click(); };   // sent as it is (box unticked; ticked by default since Dec 2026): no review screen
 
 describe('moment price: questions after the offer', () => {
   it('opens after the checkout is left, asks the price questions LAST, sends one m_price event and is remembered after a reload', async () => {

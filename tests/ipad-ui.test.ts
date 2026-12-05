@@ -55,7 +55,7 @@ async function toDashboard(p: Page) {
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
   const file = join(tmpdir(), `fake-ipad-${Date.now()}.csv`);
   await dl.saveAs(file);
-  await p.locator('#f-file').setInputFiles(file);
+  await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
   await p.getByRole('button', { name: 'Read my statement' }).click();
   await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
   await p.clock.runFor(2000);

@@ -66,7 +66,7 @@ type Upload = { name: string; mimeType: string; buffer: Buffer };
 const csv = (name: string, text: string): Upload => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 const pdf = (name: string, lines: [number, string][][]): Upload => ({ name, mimeType: 'application/pdf', buffer: textPdf(lines) });
 const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
-const choose = async (p: Page, files: Upload[]) => { await p.locator('#f-file').setInputFiles(files); await p.locator('.files li').first().waitFor(); await p.getByRole('button', { name: 'Read my statement' }).click(); };
+const choose = async (p: Page, files: Upload[], raw = true) => { if (raw) await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(files); await p.locator('.files li').first().waitFor(); await p.getByRole('button', { name: 'Read my statement' }).click(); };   // raw: untick the box (ticked by default since Dec 2026)
 const question = (p: Page) => p.locator('#modal', { has: p.getByRole('heading', { name: 'Which sign means money going out?' }) });
 const MINUS = 'Payments out are shown as minus (-)', PLUS = 'Payments out are shown as plus (+)';
 
@@ -178,7 +178,7 @@ describe('the question "which sign means money going out?"', () => {
   it('opt-in path: the redacted statement goes to the model whole, so the question is never asked', async () => {
     const w = await openApp(), { p } = w;
     await p.locator('#f-anon').check(); await p.locator('#f-name').fill('Ada Muster');
-    await choose(p, [csv('bank.csv', 'Kontoinhaber;Ada Muster\n' + AMBIGUOUS)]);
+    await choose(p, [csv('bank.csv', 'Kontoinhaber;Ada Muster\n' + AMBIGUOUS)], false);
     await p.locator('.pv').waitFor();                             // the review screen, no question before it
     expect(await question(p).count()).toBe(0);
     expect(w.audits).toEqual([]);
@@ -318,7 +318,7 @@ describe('other statement files on the default path: turned into rows on the dev
       const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), 'image/png'));
       return Array.from(new Uint8Array(await b.arrayBuffer()));
     });
-    await p.locator('#f-file').setInputFiles([{ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png) }]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([{ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png) }]);
     await p.locator('.files li').first().waitFor();
     expect(await p.locator('.err').count()).toBe(0);
     expect(await p.locator('#f-drop').getAttribute('aria-label')).toBe('Choose one or more bank statements: CSV, Excel, camt XML, PDF or a photo');

@@ -118,7 +118,7 @@
   }
   // "Delete my data" records a request (POST /api/contact { kind: 'deletion' }, one per account); the team deletes by hand. Nothing is deleted automatically.
   // /preview only simulates the request (public/preview.js keeps it in this browser): it must not say the team has it.
-  const PREVIEW_CONSENT = 'I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent to a server or copied to a Google Sheet; it all stays in this browser. I can clear this site\'s data in the browser to remove it.';
+  const PREVIEW_CONSENT = 'I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent anywhere; it all stays in this browser. I can clear this site\'s data in the browser to remove it.';
   const deletionDone = () => (agentBy === 'preview' ? 'Preview: nothing was sent. In the real product the team would have your request.' : 'The team has your request and will delete your account and data by hand.');
   function openDelete() {
     const err = h('p', { class: 'err', role: 'alert' });
@@ -142,7 +142,7 @@
     } catch { /* blocked storage: nothing was kept */ }
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
-  function signOut() { forgetNotes(me && me.email); SZAuth.signOut(); me = null; pendingPrice = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = false; }
+  function signOut() { forgetNotes(me && me.email); SZAuth.signOut(); me = null; pendingPrice = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = true; }
   // The price questions (moment "price") come after the cancellation has been tried (Dec 2026), so they are about the whole product. What happened at the
   // remove-ads offer (went on with ads, left the checkout, paid) is kept here until then; the latest one wins. Without a cancellation they come before the
   // final feedback. The tab keeps it through a reload (sessionStorage, with the account's e-mail, gone at log-out); without one it is 'paid' for an ad-free
@@ -266,7 +266,7 @@
       h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
       mkField('a-email', 'Email', email, 'e-email'),
       mkField('a-pw', 'Password', pw, 'e-pw'),
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, agentBy === 'preview' ? PREVIEW_CONSENT : 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my e-mail address, my subscription list, what I do in the app and my answers, including what I type. My answers and a summary of my use are copied to the team\'s Google Sheet, with my e-mail address: this includes my occupation, age range and country, my bank, the names and prices of the subscriptions Subzero found and whether I marked each one right or wrong, names I type as missed, and the service I choose to cancel. Nothing is deleted automatically, except that a cancel run\'s conversation with the model is emptied when the run ends: I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, agentBy === 'preview' ? PREVIEW_CONSENT : 'I understand this is a student experiment: ads are simulated and no real payment is taken. A bank statement I upload is not stored: by default my personal details are removed on my device first (this can miss some), then an AI model reads it to find my subscriptions. The team keeps my e-mail address with my answers and what I do in the app, for the course project; I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
       up ? h('p', { class: 'auth-more' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')) : false,
       up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
       err,
@@ -389,18 +389,20 @@
   const askSample = (next) => SZMoments.run('sample').then(() => next());
 
   // ---- uploading ----
-  // Several statements can be added (other months, accounts or banks). By DEFAULT (box not ticked) a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML
+  // Several statements can be added (other months, accounts or banks). With the box UNticked a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML
   // file, a scan or a photo is first turned into rows of text on this device (scans and photos with text recognition), see SZPrivacy.readRaw; the server
-  // cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are
+  // cuts them down (src/audit.ts). With "Remove my personal details on my device first" ticked (anon; ticked by default since Dec 2026, so everyone
+  // sees the privacy screen of their group and its questions unless they untick it) are
   // they read ON THIS DEVICE by the redactor, as in /pilot (redactor.js, redact-io.js, SZPrivacy.readStatements): CSV/TXT, text PDF, and scans or photos
-  // through text recognition (loaded only then). The holder's name (typed here, never sent or kept) and identifiers are replaced by tags, the user sees what was
+  // through text recognition (loaded only then). The holder's name (optional since Dec 2026: typed here, never sent or kept; without it the redactor looks
+  // for the holder itself, which can miss) and identifiers are replaced by tags, the user sees what was
   // removed, and only that redacted statement is sent (body { statement }); the server redacts it once more and the AI model reads it whole.
   // anon_mode ('raw' | 'clean') is recorded with the read (x-anon-mode header -> statement_read) and with the events of the clean path.
   const MAX_FILES = 5, MAX_TOTAL = 15_000_000, MAX_RAW = 1_000_000;   // MAX_RAW: what the server takes per file (src/hosted/audit-handler.ts)
   /** Files sent byte for byte (CSV/TXT); every other kind is turned into rows on this device first, and its rows are what is measured. */
   const sentAsIs = (f) => !SZPrivacy.isPdf(f) && !SZPrivacy.isImage(f) && !SZFormats.isXlsx(f) && !SZFormats.isXml(f);
   const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
-  let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
+  let anon = true, anonMode = 'raw';   // anon: the checkbox (ticked at every visit, Dec 2026); anonMode: how the latest read was done
   let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
   /** The statement readers (SZPrivacy, SZFormats, SZAnon, SZRedact, SZRedactIO) are loaded on first use, see lazy.js; false when they could not be loaded (auditErr says so). */
   const readers = () => SZLazy.load().then(() => true, (e) => { auditErr = e.message; return false; });
@@ -463,7 +465,6 @@
   const readNow = (sample) => (anon ? readRedacted(sample) : sendAsIs(sample));
 
   // ---- the opt-in: the redactor, on this device ----
-  const NAME_FIRST = 'Type your name first (it is removed on this device).';
   /** The holder's name(s) as typed, as /pilot reads them (pilot.js): several separated by a comma; "Joe and Jane Smith" -> Joe Smith, Jane Smith. */
   const typedNames = () => holderName.split(/[,;]/).map((x) => x.trim()).filter((x) => /\p{L}.*\p{L}.*\p{L}/u.test(x)).flatMap((part) => {
     const pair = part.split(/\s+(?:and|&|\+|und|et|e|y|en)\s+/i);
@@ -475,12 +476,7 @@
   async function readRedacted(sample) {
     auditErr = '';
     if (!(await readers())) return render();
-    const names = sample ? [] : typedNames();   // the sample is made up: no name needed
-    if (!sample && !names.length) {   // nothing is read or sent without the name
-      auditErr = NAME_FIRST; render();
-      const f = $('f-name'); if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
-      return;
-    }
+    const names = sample ? [] : typedNames();   // the sample is made up: no name needed; for an own file it is optional (Dec 2026), the redactor also looks for the holder itself
     const state = h('p', { class: 'note', role: 'status' });
     show(h('h2', {}, 'Reading on this device…'), h('p', {}, 'Nothing is sent yet.'), state);
     let st;
@@ -495,7 +491,9 @@
       track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
-    show(h('h2', {}, 'Check what leaves your device'),
+    // an own file read without a typed name, and the redactor did not find the holder by itself: say so before anything is sent
+    const noName = !sample && !names.length && !st.holderAuto ? h('p', { class: 'hintbox' }, 'Subzero could not find your name in this statement by itself, and you did not type it, so it may still be in the text. Check it below, or stop here and read it again with your name typed.') : false;
+    show(h('h2', {}, 'Check what leaves your device'), noName,
       SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
       h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant() }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
@@ -503,7 +501,7 @@
 
   /** The choice before reading: sent as it is (default), or personal details removed on this device first (beta). */
   const anonNote = () => anon
-    ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags. You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more and read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in. This is a beta and can miss things.'
+    ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags (your name most reliably if you type it below). You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more and read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in. This is a beta and can miss things.'
     : 'Not ticked: the file you choose is sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first. So it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
   // The same files on both paths (SZPrivacy.check / checkAny).
   const ACCEPT = '.csv,.txt,.tsv,.pdf,.xlsx,.xml,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*';
@@ -511,11 +509,11 @@
   const dropHint = () => 'CSV, Excel (.xlsx), camt.052/053/054 XML, PDF (also scanned) or a photo · or click to choose · 3 months or more works best';
   function anonChoice() {
     const note = h('p', { class: 'note anon-note', id: 'f-anon-note' }, anonNote());
-    const nameIn = h('input', { type: 'text', id: 'f-name', autocomplete: 'name', maxlength: '120', spellcheck: 'false', placeholder: 'e.g. Laura Meier', 'aria-describedby': 'f-name-hint', oninput: (e) => { holderName = e.target.value; e.target.removeAttribute('aria-invalid'); if (auditErr === NAME_FIRST) { auditErr = ''; const x = document.querySelector('.empty .err'); if (x) x.textContent = ''; } } });
+    const nameIn = h('input', { type: 'text', id: 'f-name', autocomplete: 'name', maxlength: '120', spellcheck: 'false', placeholder: 'e.g. Laura Meier', 'aria-describedby': 'f-name-hint', oninput: (e) => { holderName = e.target.value; e.target.removeAttribute('aria-invalid'); } });
     nameIn.value = holderName;
     const nameField = h('div', { class: 'field anon-name', hidden: !anon },
-      h('label', { for: 'f-name' }, 'Your name, as on the account'), nameIn,
-      h('p', { class: 'note', id: 'f-name-hint' }, 'So it is removed wherever it appears in the statement. It stays on this device: it is not sent or saved. Joint account: both names, separated by a comma. Not needed for the sample statement.'));
+      h('label', { for: 'f-name' }, 'Your name, as on the account (optional)'), nameIn,
+      h('p', { class: 'note', id: 'f-name-hint' }, 'Helps remove it wherever it appears in the statement. Without it, Subzero looks for the name of the account holder by itself, which can miss it; you see the result before anything is sent. It stays on this device: it is not sent or saved. Joint account: both names, separated by a comma. Not needed for the sample statement.'));
     const box = h('input', { type: 'checkbox', id: 'f-anon', checked: anon, onchange: (e) => {
       anon = e.target.checked; note.textContent = anonNote(); nameField.hidden = !anon;
       if (!anon) { holderName = ''; nameIn.value = ''; nameIn.removeAttribute('aria-invalid'); }

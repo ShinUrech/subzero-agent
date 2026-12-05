@@ -68,7 +68,7 @@ const cancelFirst = async (p: Page, adFree = false) => {
   await p.getByRole('button', { name: 'I cancelled it' }).click();
 };
 const sample = async (p: Page, clean = false) => {
-  if (clean) await p.locator('#f-anon').check();
+  await p.locator('#f-anon').setChecked(clean);   // ticked by default since Dec 2026: unticked here for the sent-as-it-is path
   await p.getByRole('link', { name: 'Use a sample statement' }).click();
   if (!clean) return;
   await p.locator('.pv').waitFor();
@@ -517,7 +517,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('opt-in: the user can stop (nothing is sent); the name is asked again for the next read', async () => {
+  it('opt-in: the user can stop (nothing is sent); a read without the name, where the holder is not found by itself, warns before anything is sent', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await optIn(p);
     await p.locator('#f-file').setInputFiles([csv('a.csv', 'Kontoinhaber;Ada Muster\nDate,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
@@ -525,17 +525,19 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     expect(m.audits).toHaveLength(0);
-    await p.getByRole('button', { name: 'Read my statement' }).click();
-    expect(await p.locator('.err').innerText()).toBe('Type your name first (it is removed on this device).');
-    expect(m.audits).toHaveLength(0);
+    await p.getByRole('button', { name: 'Read my statement' }).click();   // the name was used once and forgotten: read without it (optional since Dec 2026)
+    await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).waitFor();   // not found by itself in this file: it may still be in the text
+    expect(m.audits).toHaveLength(0);                                      // nothing sent while the review screen is open
+    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     await p.locator('#f-name').fill('Ada Muster');
     await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = m.audits[0]!.statement!;
     expect(sent).toContain('NETFLIX'); expect(sent).toContain('SPOTIFY'); expect(sent).toContain('Kontoinhaber;[NAME]');
-    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, false]);
+    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, true, false]);
     await p.context().close();
   });
 
@@ -562,7 +564,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: 'Add', exact: true }).click();
     await p.getByRole('button', { name: 'Upload statements' }).click();
     expect(await p.getByRole('link', { name: 'Back to my list' }).count()).toBe(1);
-    await p.locator('#f-file').setInputFiles([csv('a.csv', nf('2025-12-14', '2026-01-14'))]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([csv('a.csv', nf('2025-12-14', '2026-01-14'))]);
     await p.locator('.files li').first().waitFor();
     await read(p);
     await passAd(p);
@@ -574,7 +576,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await passAd(p);
     await p.getByRole('button', { name: 'I cancelled it' }).click();
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([csv('b.csv', nf('2026-02-14', '2026-03-14'))]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([csv('b.csv', nf('2026-02-14', '2026-03-14'))]);
     await p.locator('.files li').first().waitFor();
     await read(p);
     await passAd(p);
@@ -598,23 +600,25 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     await p.getByRole('button', { name: 'Read my statement' }).click();
   };
 
-  it('the choice is on the upload screen, in plain words, and OFF by default', async () => {
+  it('the choice is on the upload screen, in plain words, and ON by default (Dec 2026: so everyone sees the privacy screen of their group)', async () => {
     const { p } = await openApp({ loggedIn: true });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     const box = p.getByLabel('Remove my personal details on my device first');
-    expect(await box.isChecked()).toBe(false);
+    expect(await box.isChecked()).toBe(true);
     expect(await p.locator('.anon-choice').innerText()).toContain('(beta, may miss some)');
-    expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first.*does not store it/s);
-    expect(await p.locator('#f-name').isHidden()).toBe(true);           // the name is asked only on the opt-in path
-    await box.check();
     expect(await p.locator('#f-anon-note').innerText()).toMatch(/read in your browser.*replaced by tags.*stop before anything is sent/s);
     expect(await p.locator('#f-name').isVisible()).toBe(true);
+    expect(await p.locator('label[for=f-name]').innerText()).toBe('Your name, as on the account (optional)');
+    await box.uncheck();
+    expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first.*does not store it/s);
+    expect(await p.locator('#f-name').isHidden()).toBe(true);           // the name is asked only on the remove-first path
     expect(await p.locator('#list').innerText()).not.toMatch(/not uploaded|never leaves|stays on your device/i);
     await p.context().close();
   });
 
   it('default: the file is sent as it is, there is no review screen, and the anonymizer is never called', async () => {
     const { p, m } = await openApp({ loggedIn: true });
+    await p.locator('#f-anon').uncheck();                                   // the box is ticked by default since Dec 2026
     await chooseAndRead(p, [file('bank.csv', PERSONAL)]);
     await passAd(p);
     await p.locator('.row').first().waitFor();
@@ -631,7 +635,7 @@ describe('upload paths: sent as it is (default) or personal details removed on t
   it('default: several files are all sent as they are, in order; a failed read names the file and keeps the files', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     const other = 'Date,Description,Amount\n2026-03-14,NETFLIX.COM,-18.90\n';
-    await p.locator('#f-file').setInputFiles([file('a.csv', PERSONAL), file('b.csv', other)]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([file('a.csv', PERSONAL), file('b.csv', other)]);
     await p.locator('.files li').nth(1).waitFor();
     m.auditReply = { status: 400, body: { error: 'File 2: Could not find a table.', file: 2 } };
     await p.getByRole('button', { name: 'Read my statement' }).click();
@@ -648,12 +652,13 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     const rows = Array.from({ length: 2500 }, (_, i) => `${String(1 + (i % 28)).padStart(2, '0')}.01.2026;SHOP NUMBER ${i} ZURICH;-${(i % 90) + 1}.50;1000.00`).join('\n');
     const big = 'Datum;Buchungstext;Betrag;Saldo\n' + rows + '\n';
     expect(big.length).toBeGreaterThan(100_000);
+    await p.locator('#f-anon').uncheck();                                   // the box is ticked by default since Dec 2026
     await chooseAndRead(p, [file('big.csv', big)]);
     await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(m.audits[0]!.csvs![0]).toBe(big);
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([file('huge.csv', 'Datum;Buchungstext;Betrag\n' + 'x'.repeat(1_100_000))]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([file('huge.csv', 'Datum;Buchungstext;Betrag\n' + 'x'.repeat(1_100_000))]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.err').waitFor();
@@ -666,7 +671,7 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     const { p, m } = await openApp({ loggedIn: true });
     const pdf = textPdf([[[50, 'Ada Muster']], [[50, 'IBAN CH93 0076 2011 6238 5295 7']], [[50, 'Date'], [150, 'Description'], [400, 'Amount']],
       [[50, '14.01.2026'], [150, 'NETFLIX.COM'], [400, '-18.90']], [[50, '14.02.2026'], [150, 'Zahlung an Beat Keller'], [400, '-50.00'], [480, '1181.10']], [[50, 'Total'], [400, '-68.90']]]);
-    await p.locator('#f-file').setInputFiles([{ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf }]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([{ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf }]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await passAd(p);
@@ -747,7 +752,7 @@ describe('statement data: the sample statement is marked, every row keeps its cu
     await expect.poll(() => saved(m).map((s) => [s.name, s.sample, s.currency])).toEqual([['Netflix', true, 'CHF'], ['Equinox', true, 'CHF']]);
 
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([csv('mine.csv', nf)]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([csv('mine.csv', nf)]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();   // sent as it is (the default)
     await passAd(p);
@@ -768,7 +773,7 @@ describe('statement data: the sample statement is marked, every row keeps its cu
     await p.getByRole('button', { name: 'Add', exact: true }).click();
     m.auditReply = { status: 200, body: { currency: 'eur', stats: { seconds: 1 }, subs: [{ name: 'Deezer', amount: 11.99, cycle: 'month', lastCharge: '2026-10-02', cancelUrl: null, how: 'online', hint: null }] } };
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await passAd(p);
@@ -799,7 +804,7 @@ describe('statement data: the sample statement is marked, every row keeps its cu
     await p.getByRole('button', { name: 'Add', exact: true }).click();
     m.auditReply = { status: 200, body: { currency: 'EUR', stats: { seconds: 1 }, subs: [{ name: 'Deezer', amount: 11.99, cycle: 'month', lastCharge: '2026-10-02', cancelUrl: null, how: 'online', hint: null }] } };
     await p.getByRole('button', { name: 'Upload statements' }).click();
-    await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
+    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles([csv('berlin.csv', nf)]);
     await p.locator('.files li').first().waitFor();
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await passAd(p);

@@ -12,7 +12,7 @@ import { logOutViaChip } from './helpers/account.js';
 
 /**
  * The opt-in path of the product ("/" and the demo "/preview") with the /pilot redactor: the box "Remove my personal details on my device first" (#f-anon)
- * asks for the holder's name (#f-name, needed for an own file, not for the sample), reads the statement ON THE DEVICE, replaces the holder's details by tags,
+ * asks for the holder's name (#f-name, optional since Dec 2026; the box is ticked by default since then), reads the statement ON THE DEVICE, replaces the holder's details by tags,
  * shows what was removed, and sends only that redacted statement: POST /api/audit { statement } with x-anon-mode: clean. The page talks to the REAL
  * /api/audit handler (src/hosted/audit-handler.ts, with a recording model behind it), so the server's second pass is checked too.
  * The typed name must never leave the page: not in a request body, an event, a header, localStorage or sessionStorage.
@@ -91,10 +91,8 @@ describe('opt-in with the redactor: the name', () => {
   it('the name field shows only while the box is ticked, is labelled, and unticking empties it', async () => {
     const w = await openApp(), { p } = w;
     const field = p.locator('#f-name');
-    expect(await field.isHidden()).toBe(true);                                  // default path: no name asked
-    await p.locator('#f-anon').check();
-    expect(await field.isVisible()).toBe(true);
-    expect(await p.getByLabel('Your name, as on the account').getAttribute('id')).toBe('f-name');
+    expect(await field.isVisible()).toBe(true);                                 // the box is ticked by default (Dec 2026)
+    expect(await p.getByLabel('Your name, as on the account (optional)').getAttribute('id')).toBe('f-name');
     expect(await field.getAttribute('autocomplete')).toBe('name');
     expect(await field.getAttribute('maxlength')).toBe('120');
     await field.fill(NAME);
@@ -105,24 +103,21 @@ describe('opt-in with the redactor: the name', () => {
     await p.context().close();
   });
 
-  it('an own file needs the name: the error is shown, the field is marked, nothing is read or sent', async () => {
+  it('an own file without the name (optional since Dec 2026): the holder found by its label is removed; a statement where it is not found gets a warning', async () => {
     const w = await openApp(), { p } = w;
     await optIn(p);
     await choose(p, [csv('bank.csv', OWN)]);
     await read(p);
-    await p.locator('.err', { hasText: 'Type your name first' }).waitFor();
-    expect(await p.locator('.err').innerText()).toBe('Type your name first (it is removed on this device).');
-    expect(await p.locator('#f-name').getAttribute('aria-invalid')).toBe('true');
-    expect(await p.locator('.pv').count()).toBe(0);
-    expect(await p.locator('.adframe').count()).toBe(0);
-    expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
-    expect(reviews(w)).toEqual([]);
-    expect(await p.locator('.files li').count()).toBe(1);                      // the file is still there
-    await p.locator('#f-name').fill(NAME);                                     // typing clears the mark and the message
-    expect(await p.locator('#f-name').getAttribute('aria-invalid')).toBeNull();
-    await read(p);
     await p.locator('.pv').waitFor();
-    expect(w.audits).toEqual([]);                                              // still nothing sent while the screen is open
+    expect(await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).count()).toBe(0);   // "Kontoinhaber": found by itself
+    expect(w.audits).toEqual([]);                                              // nothing sent while the screen is open
+    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    await p.getByRole('link', { name: 'Remove bank.csv' }).click();
+    await choose(p, [csv('plain.csv', 'Datum;Buchungstext;Betrag\n14.08.2026;NETFLIX.COM;-18.90\n14.09.2026;NETFLIX.COM;-18.90\n14.10.2026;NETFLIX.COM;-18.90')]);
+    await read(p);
+    await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).waitFor();   // no holder found and none typed: it may still be in the text
+    expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
     await p.context().close();
   });
 
@@ -337,7 +332,7 @@ describe('opt-in with the redactor: what is sent', () => {
 });
 
 describe('opt-in with the redactor: the privacy screen', () => {
-  it('stop sends nothing, records only the stop, and the next read needs the name again', async () => {
+  it('stop sends nothing, records only the stop, and the typed name is not kept for the next read', async () => {
     const w = await openApp(), { p } = w;
     await optIn(p, NAME);
     await choose(p, [csv('bank.csv', OWN)]);
@@ -349,8 +344,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
     expect(await p.locator('.adframe').count()).toBe(0);
     expect(await p.locator('.files li').count()).toBe(1);                      // the file is still there to read again
-    await read(p);                                                             // the name was used once and forgotten
-    await p.locator('.err', { hasText: 'Type your name first' }).waitFor();
+    expect(await p.locator('#f-name').inputValue()).toBe('');                  // the name was used once and forgotten
     expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
     await p.context().close();
   });
@@ -397,7 +391,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.context().close();
   });
 
-  it('a failed read keeps the files to try again (the name is still cleared and asked again); they go once a read worked', async () => {
+  it('a failed read keeps the files to try again (the name is still cleared); they go once a read worked', async () => {
     const w = await openApp({ failFirst: 'model' }), { p } = w;
     await optIn(p, NAME);
     await choose(p, [csv('bank.csv', OWN), csv('two.csv', OWN.replace('LOHN', 'BONUS'))]);
@@ -410,9 +404,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(await p.locator('.files li .fname').allInnerTexts()).toEqual(['bank.csv', 'two.csv']);   // still there to read again
     expect(await p.locator('#f-anon').isChecked()).toBe(true);
     expect(await p.locator('#f-name').inputValue()).toBe('');                  // the name was used once and is not kept
-    await read(p);
-    await p.locator('.err', { hasText: 'Type your name first' }).waitFor();
-    await p.locator('#f-name').fill(NAME);
+    await p.locator('#f-name').fill(NAME);                                     // typed again, so the same statement is redacted the same way
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
@@ -434,7 +426,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.context().close();
   });
 
-  it('a session that ended (401) forgets the typed name, the ticked box and the files, like log out', async () => {
+  it('a session that ended (401) forgets the typed name and the files, like log out; the box goes back to its default (ticked)', async () => {
     const w = await openApp({ failFirst: 401 }), { p } = w;
     await optIn(p, NAME);
     await choose(p, [csv('bank.csv', OWN)]);
@@ -448,15 +440,16 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    expect(await p.locator('#f-anon').isChecked()).toBe(false);
+    expect(await p.locator('#f-anon').isChecked()).toBe(true);
     expect(await p.locator('.files li').count()).toBe(0);
     await p.locator('#f-anon').check();
     expect(await p.locator('#f-name').inputValue()).toBe('');
     await p.context().close();
   });
 
-  it('the default path (box not ticked) is unchanged: the raw file as csvs, x-anon-mode raw, no name asked, no review screen', async () => {
+  it('the box unticked: the raw file as csvs, x-anon-mode raw, no name asked, no review screen', async () => {
     const w = await openApp(), { p } = w;
+    await p.locator('#f-anon').uncheck();
     await choose(p, [csv('bank.csv', OWN)]);
     await read(p);
     await passAd(p);
