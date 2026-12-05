@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Subzero – install the app</title>
+<meta name="description" content="How to put Subzero on the Home Screen of your iPhone, iPad or Android phone.">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Subzero">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/dash.css">
+<link rel="stylesheet" href="/pwa.css">
+<link rel="stylesheet" href="/install.css">
+<!--
+  Every step below was checked against the browser maker's own help page (December 2026). Where a step differs between versions, the text says so.
+  iPhone, Safari:  https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios (iOS 26+: More/Page Menu > Share, or the Share button with
+                   the Bottom/Top tabs layout; Add to Home Screen; Edit Actions if missing; Open as Web App; Add)
+                   https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/18.0/ios/18.0 (iOS 18: Share button in the menu bar > Add to Home Screen)
+  iPad, Safari:    https://support.apple.com/guide/ipad/bookmark-a-website-ipadc602b75b/26/ipados/26 (Share > More > Add to Home Screen; Open as Web App)
+                   https://support.apple.com/guide/ipad/bookmark-a-website-ipadc602b75b/18.0/ipados/18.0 (Share in the menu bar > Add to Home Screen)
+  iOS 16.4+, other browsers: https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/ (third-party browsers can offer Add to Home Screen from the Share menu)
+                   Chrome: https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DiOS (Share on the right of the address bar > Add to Home Screen > Add;
+                   delete: touch and hold > Delete Bookmark)
+  Home Screen web apps keep their own cookies and storage, separate from Safari: https://developer.apple.com/videos/play/wwdc2023/10120/
+  Remove on iPhone: https://support.apple.com/guide/iphone/remove-or-delete-apps-iph248b543ca/ios (touch and hold > Remove App)
+  Android, Chrome: https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid (More > Install and create shortcut > Install;
+                   uninstall: Settings > Apps > See all apps > the app > Uninstall). The older "Add to Home screen" item: https://developer.chrome.com/blog/a2hs-updates
+  Computer, Chrome: https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DDesktop (More > Cast, save, and share > Install page as app…, or Install in the address bar)
+  Opera, Android:  https://help.opera.com/en/mobile/android/ (menu at the right-hand end of the address bar > Add to > home screen)
+  Samsung Internet: https://developer.samsung.com/browser/android/web-developer-guide.html (install icon in the URL bar for web apps, "Add to Home" menu);
+                   the current menu path (≡ > Add page to > Home screen) has no Samsung help page, so the text says the names can differ.
+  Firefox, Android: https://support.mozilla.org/kb/add-website-shortcut-your-home-screen-android (menu ⋮ > Add to Home screen); "Install" for web apps per Mozilla support answers.
+  Edge (Android), Xiaomi/Redmi/POCO shortcut permission, Huawei without Google services: no maker help page found, so the text is general and says the names differ.
+  Android in-app browsers (Instagram, Facebook, LinkedIn, Gmail): no maker help page lists their menus, so the text names the usual items and says the name
+                   depends on the app. Android tablets in desktop mode (https://developer.chrome.com/blog/desktop-mode): install.js handles that UA.
+  Remove on Android: Google documents only the Settings path (Chrome Help answer 9658361, Android, above); touch-and-hold / drag to Uninstall is the
+                   launcher's and differs by phone, so it is given as a hedged second way.
+-->
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <a class="logo" href="/"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M12 2l-2.5 2.5M12 2l2.5 2.5M12 22l-2.5-2.5M12 22l2.5-2.5"/></svg></span><span>sub<b>zero</b></span></a>
+    <a class="in-back" href="/">Back to Subzero</a>
+  </header>
+
+  <h1>Install Subzero</h1>
+  <p class="total">Put Subzero on your Home Screen. It then opens full screen, like an app. Nothing to download from an app store.</p>
+
+  <section class="in-now" id="in-now" aria-live="polite">
+    <p class="in-installed" id="in-installed" hidden>You are already using the installed app.</p>
+    <p class="in-offer" data-pwa-install hidden><button type="button" class="btn pwa-go">Install Subzero</button> <span class="note">Your browser can install Subzero directly.</span></p>
+  </section>
+
+  <section class="in-mine" id="in-mine" hidden aria-labelledby="in-mine-h">
+    <h2 id="in-mine-h">Steps for your device</h2>
+    <p class="note" id="in-detected"></p>
+  </section>
+
+  <section class="in-all" aria-labelledby="in-all-h">
+    <h2 id="in-all-h">All phones and tablets</h2>
+
+    <details data-guide="iphone-safari">
+      <summary>iPhone · Safari</summary>
+      <ol>
+        <li>Open this page in <b>Safari</b>.</li>
+        <li>On iOS 26 and later, tap <b>⋯</b> (More), then <b>Share</b>. If your Safari tabs layout is Bottom or Top, tap the <b>Share</b> button instead.<br>On iOS 18 and earlier, tap the <b>Share</b> button (a square with an arrow) in the menu bar.</li>
+        <li>Scroll down the list and tap <b>Add to Home Screen</b>. Not there? Scroll to the bottom, tap <b>Edit Actions</b> and add <b>Add to Home Screen</b>.</li>
+        <li>On iOS 26 and later, make sure <b>Open as Web App</b> is on.</li>
+        <li>Tap <b>Add</b>. The Subzero icon is now on your Home Screen.</li>
+      </ol>
+      <p class="note">Opened this page inside another app (mail, chat, social media) and no <b>Add to Home Screen</b>? Open it in Safari first.</p>
+    </details>
+
+    <details data-guide="ipad-safari">
+      <summary>iPad · Safari</summary>
+      <ol>
+        <li>Open this page in <b>Safari</b>.</li>
+        <li>Tap the <b>Share</b> button (a square with an arrow) at the top, next to the address bar.</li>
+        <li>On iPadOS 26 and later, tap <b>More</b> (⋯, called <b>View More</b> in newer versions) in the share menu, then <b>Add to Home Screen</b>.<br>On iPadOS 18 and earlier, tap <b>Add to Home Screen</b> in the share menu.</li>
+        <li>On iPadOS 26 and later, make sure <b>Open as Web App</b> is on.</li>
+        <li>Tap <b>Add</b>.</li>
+      </ol>
+      <p class="note">Subzero works in portrait, landscape and Split View.</p>
+    </details>
+
+    <details data-guide="ios-other">
+      <summary>iPhone and iPad · Chrome, Edge, Firefox and other browsers</summary>
+      <p>Needs iOS or iPadOS 16.4 or later. Older versions: use Safari.</p>
+      <ol>
+        <li><b>Chrome</b>: tap <b>Share</b> on the right of the address bar, then <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+        <li><b>Edge, Firefox and others</b>: find <b>Share</b> (in the address bar or in the browser's menu), then tap <b>Add to Home Screen</b> and <b>Add</b>. Where the Share button sits depends on the browser and its version.</li>
+      </ol>
+    </details>
+
+    <details data-guide="android-chrome">
+      <summary>Android · Chrome (Google Pixel, Motorola, OnePlus and most phones)</summary>
+      <ol>
+        <li>Open this page in <b>Chrome</b>.</li>
+        <li>Tap <b>⋮</b> (More) on the right of the address bar.</li>
+        <li>Tap <b>Install and create shortcut</b>, then <b>Install</b>. Older Chrome versions call it <b>Install app</b> or <b>Add to Home screen</b>.</li>
+        <li>Follow the instructions on the screen.</li>
+      </ol>
+      <p class="note">If an <b>Install Subzero</b> button shows at the top of this page or in the footer of Subzero, you can tap that instead.</p>
+      <p class="note">Opened this page inside another app (mail, chat, social media) and no <b>Install</b> item in the menu? Open it in Chrome first: in that app's menu, tap <b>Open in Chrome</b> or <b>Open in browser</b>.</p>
+    </details>
+
+    <details data-guide="android-inapp">
+      <summary>Android · opened inside another app (Instagram, Facebook, LinkedIn, Gmail…)</summary>
+      <p>Apps such as Instagram, Facebook, LinkedIn or Gmail show links in their own browser window, which cannot install Subzero.</p>
+      <ol>
+        <li>Open that window's menu (<b>⋮</b> or <b>⋯</b>, usually at the top right).</li>
+        <li>Tap <b>Open in Chrome</b>, <b>Open in browser</b> or <b>Open in external browser</b>: the name depends on the app.</li>
+        <li>Then follow the steps for your browser on this page (Chrome, or Samsung Internet on a Galaxy).</li>
+      </ol>
+    </details>
+
+    <details data-guide="samsung">
+      <summary>Samsung Galaxy · Samsung Internet</summary>
+      <p>Galaxy phones come with <b>Samsung Internet</b> (also called Samsung Browser). If you use Chrome on your Galaxy, follow the Chrome steps.</p>
+      <ol>
+        <li>Open this page in <b>Samsung Internet</b>.</li>
+        <li>If the address bar shows an install icon, tap it and confirm.</li>
+        <li>Otherwise tap the menu <b>≡</b> (three lines, at the bottom right), then <b>Add page to</b>, then <b>Home screen</b>.</li>
+      </ol>
+      <p class="note">The names of these items can differ between versions of Samsung Internet.</p>
+    </details>
+
+    <details data-guide="android-firefox">
+      <summary>Android · Firefox</summary>
+      <ol>
+        <li>Open this page in <b>Firefox</b>.</li>
+        <li>Tap the menu <b>⋮</b>.</li>
+        <li>Tap <b>Add to Home screen</b>. In some versions the item for a web app is called <b>Install</b>.</li>
+        <li>Confirm with <b>Add</b>.</li>
+      </ol>
+    </details>
+
+    <details data-guide="android-edge">
+      <summary>Android · Microsoft Edge</summary>
+      <ol>
+        <li>Open this page in <b>Edge</b>.</li>
+        <li>Open the menu (<b>⋯</b> or <b>≡</b> in the bar at the bottom).</li>
+        <li>Tap <b>Add to phone</b>, then <b>Install</b>, or <b>Add to home screen</b>: the name depends on your version of Edge.</li>
+      </ol>
+    </details>
+
+    <details data-guide="android-opera">
+      <summary>Android · Opera</summary>
+      <ol>
+        <li>Open this page in <b>Opera</b>.</li>
+        <li>Tap the menu <b>⋮</b> at the right-hand end of the address bar.</li>
+        <li>Tap <b>Add to</b>, then <b>Home screen</b>.</li>
+      </ol>
+    </details>
+
+    <details data-guide="xiaomi">
+      <summary>Xiaomi, Redmi and POCO: nothing appears on the Home screen</summary>
+      <p>On some of these phones (MIUI, HyperOS) a browser may not put icons on the Home screen until you allow it:</p>
+      <ol>
+        <li>Open <b>Settings</b>, then <b>Apps</b> (or <b>Manage apps</b>), and choose your browser, for example Chrome.</li>
+        <li>Open its permissions (<b>Other permissions</b> on many versions) and allow <b>Home screen shortcuts</b>.</li>
+        <li>Go back to the browser and add Subzero again.</li>
+      </ol>
+      <p class="note">The names of these settings differ between MIUI and HyperOS versions.</p>
+    </details>
+
+    <details data-guide="huawei">
+      <summary>Huawei phones without Google services</summary>
+      <p>Chrome is often not on these phones. Use the phone's own browser: open its menu and look for an item such as <b>Add to home screen</b>. The name depends on the version.</p>
+    </details>
+
+    <details data-guide="desktop">
+      <summary>Computer · Chrome</summary>
+      <p>This guide is for phones and tablets: open this page on your phone to install Subzero there. On a computer, Chrome can install it too:</p>
+      <ol>
+        <li>Select <b>⋮</b> (More) at the top right, then <b>Cast, save, and share</b>, then <b>Install page as app…</b>. On some sites an <b>Install</b> icon shows at the right of the address bar.</li>
+        <li>Follow the instructions on the screen.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="in-more" aria-labelledby="in-acct-h">
+    <h2 id="in-acct-h">Same account as the website</h2>
+    <p>The app is the Subzero website, so it is the same account: log in with the same e-mail and password and you see the same list.</p>
+    <p>On iPhone and iPad the app keeps its own login, separate from Safari, so you log in once inside the app. Logging out in one does not log you out in the other.</p>
+  </section>
+
+  <section class="in-more" aria-labelledby="in-use-h">
+    <h2 id="in-use-h">Good to know</h2>
+    <ul>
+      <li>The app has no address bar and no browser buttons: use Subzero's own buttons (Back, Close, the account button) to move around. On Android, the phone's back gesture or button works too.</li>
+      <li>The ad-free payment page (Stripe, test mode) opens in a browser window on top of the app. When you pay or cancel there, it should bring you back to Subzero. If it does not, close that window (<b>Done</b> or <b>✕</b>) and you are back in the app.</li>
+      <li>Links to other websites, such as a service's cancel page, open in a browser window.</li>
+      <li>Subzero needs an internet connection. Without one, the app shows a short “You are offline” page instead of an error, once it has been opened online at least once.</li>
+    </ul>
+  </section>
+
+  <section class="in-more" aria-labelledby="in-rm-h">
+    <h2 id="in-rm-h">Remove the app</h2>
+    <ul>
+      <li><b>iPhone and iPad</b>: touch and hold the Subzero icon, tap <b>Remove App</b> (or <b>Delete Bookmark</b>; the words depend on your iOS version and on the browser you added it with), then confirm.</li>
+      <li><b>Android</b>: open <b>Settings</b> &gt; <b>Apps</b> &gt; <b>See all apps</b> &gt; <b>Subzero</b> &gt; <b>Uninstall</b>. On many phones you can also touch and hold the Subzero icon, then tap <b>Uninstall</b> or drag it to <b>Uninstall</b>; the words depend on your phone.</li>
+    </ul>
+    <p>Removing the app does not delete your Subzero account or your list: they stay on the website.</p>
+  </section>
+
+  <p class="foot"><a href="/">Back to Subzero</a></p>
+</main>
+<script src="/pwa.js"></script>
+<script src="/install.js"></script>
+</body>
+</html>

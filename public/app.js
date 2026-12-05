@@ -111,6 +111,7 @@
         h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s list of people who agreed to be e-mailed.' : '')),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,
       me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + DELETION_DONE) : false,
+      window.SZPwa ? SZPwa.acctItems() : false,   // "Install Subzero" (Android/Chromium) and the link to /install; nothing inside the installed app (pwa.js)
       h('p', { class: 'acct-note' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')));
   }
   // "Delete my data" records a request (POST /api/contact { kind: 'deletion' }, one per account); the team deletes by hand. Nothing is deleted automatically.
@@ -159,7 +160,7 @@
     else if (offerPending(false)) leftCheckout('back');   // went to Stripe, came back without its links (browser Back, or the tab closed and opened later)
   }
   /** Left the checkout without paying: through Stripe's back link (?checkout=cancel), or (via 'back') any other way. The price questions, as after a cancel. */
-  function leftCheckout(via) { track('checkout_cancelled', via ? { via } : undefined); return SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); }
+  function leftCheckout(via) { if (window.SZPwa) SZPwa.checkoutMark(false); track('checkout_cancelled', via ? { via } : undefined); return SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); }
   // Set just before going to Stripe; cleared by any way back. Kept per account e-mail, for a day (Stripe's checkout page expires after 24 hours).
   const OFFER_KEY = 'sz-offer-pending', OFFER_MAX_MS = 864e5;
   /** offerPending(true) marks this account as gone to Stripe; offerPending(false) clears the mark and says whether it was there (this account, under a day old). */
@@ -174,6 +175,7 @@
   let offerBack = null;   // where openOffer goes back to (the ad again, or on) if this page comes back from the back/forward cache
   // Back from Stripe with the browser's Back button, the page restored as it was (still "Opening checkout…"): the price questions, then back to where it was.
   addEventListener('pageshow', async (e) => {
+    if (window.SZPwa && SZPwa.standalone() && SZPwa.checkoutOpen()) return;   // the installed app's own sheet (checkoutFromApp) handles the way back
     if (!e.persisted || !me || !offerPending(false)) return;
     const back = offerBack; offerBack = null;
     await leftCheckout('back');
@@ -314,7 +316,37 @@
       return;
     }
     offerPending(true); offerBack = back || null;
+    if (window.SZPwa && SZPwa.standalone()) { SZPwa.checkoutMark(true); checkoutFromApp(back); }
     location.href = r.data.url;
+  }
+  // Inside the installed app (pwa.js) Stripe's page is outside the app: iPhone/iPad show it in a Safari window on top of the app, Android in the app
+  // window with a browser bar (https://developer.apple.com/videos/play/wwdc2023/10120/ ; https://developer.mozilla.org/docs/Web/Progressive_web_apps/Manifest/Reference/scope).
+  // Stripe's return to /?checkout=... normally brings the app back; if the user closes that window first, this sheet is what they find, with a
+  // way to check the payment (the same session call as afterCheckout): once paid, the page loads /?checkout=success, exactly as Stripe's own return does.
+  // Close is "left the checkout" (Done/✕ on that window is the usual way out, and then Stripe's cancel_url never loads): unless a payment has arrived
+  // (then /?checkout=success, as above), it does what the website does on /?checkout=cancel: track checkout_cancelled and the price moment with
+  // decision checkout_cancelled; back to the ad (or closed) only when that moment has nothing to ask. If Stripe's return already ran (SZPwa.checkoutOpen()
+  // false: pwa.js clears it on /?checkout=...), Close only goes back. "Check my payment" without a payment counts nothing: the payment may still be
+  // on its way (the note says so), and Close stays the way out. Same words for every price group.
+  function checkoutFromApp(back, note) {
+    const goBack = () => { if (back) back(); else close(); };
+    const paid = async () => { const r = await api('/api/session', 'POST', {}); if (r.ok && r.data.adFree) { location.replace('/?checkout=success'); return true; } return false; };
+    const check = async () => { dismissed = null; if (!(await paid())) checkoutFromApp(back, 'No payment has arrived yet. If you have just paid, wait a moment and check again.'); };
+    const leave = async () => {
+      dismissed = null;
+      if (!SZPwa.checkoutOpen()) return goBack();
+      if (await paid()) return;
+      SZPwa.checkoutMark(false); offerPending(false);
+      track('checkout_cancelled');
+      const r = await SZMoments.run('price', { decision: 'checkout_cancelled', paid: false });
+      if (r.status === 'done' || r.status === 'unavailable') goBack();
+    };
+    show(h('h2', {}, 'Finish in the payment window'),
+      h('p', {}, 'The payment page opens in a browser window on top of Subzero. When you pay or cancel there, it should bring you back here.'),
+      h('p', {}, 'If you closed it before that, you are back in Subzero: check your payment below, or close this.'),
+      note ? h('p', { class: 'note', role: 'status' }, note) : false,
+      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: check }, 'Check my payment'), h('button', { type: 'button', class: 'ghost', onclick: leave }, 'Close')));
+    dismissed = leave;   // Escape, a tap outside or a drag down: the same as Close
   }
 
   // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout (confirmed or not yet),
