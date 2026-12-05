@@ -44,7 +44,7 @@ Labels are matched in English, German, French, Italian, Dutch, Spanish, plus let
 CSV/TXT/TSV (UTF-8 or Windows-1252), ISO 20022 XML (camt.052/053/054: the `<Ownr>` name and address) and MT940, PDF with text (pdf.js), PDF without text and photos (Tesseract OCR in the browser, English,
 German, French and Italian models, ~7 MB, loaded only when needed). OCR of a 14-page statement took about 50 s in a background tab.
 Scanned PDFs usually store pages as fax (CCITT) or JBIG2 images: pdf.js decodes those with the WebAssembly modules in
-`public/vendor/pdfjs/wasm` (`wasmUrl`). Without them the page is drawn blank and OCR reads nothing (seen with an eCopy scan; fixed).
+`public/vendor/pdfjs-6.5.438/wasm` (`wasmUrl`). Without them the page is drawn blank and OCR reads nothing (seen with an eCopy scan; fixed).
 A 2-page scanned statement took about 12 s.
 Before redacting, `redact-io.js` turns two kinds of file into CSV rows on the device (`public/statement-formats.js`): an Excel workbook (.xlsx, its first
 worksheet) and a camt XML file (one row per booking: date, the other party and remittance text, debit, credit, currency). For camt the owner found by

@@ -382,9 +382,13 @@
   const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
   let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
   let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
+  /** The statement readers (SZPrivacy, SZFormats, SZAnon, SZRedact, SZRedactIO) are loaded on first use, see lazy.js; false when they could not be loaded (auditErr says so). */
+  const readers = () => SZLazy.load().then(() => true, (e) => { auditErr = e.message; return false; });
   async function pick(list) {
     auditErr = '';
-    for (const f of Array.from(list || [])) {
+    const chosen = Array.from(list || []);   // before the await: the input's own FileList is emptied as soon as the caller clears the field
+    if (!(await readers())) return render();
+    for (const f of chosen) {
       const bad = anon ? SZPrivacy.checkAny(f) : SZPrivacy.check(f);   // the same files on both paths; checkAny names the file itself
       if (bad) { auditErr = anon ? bad : f.name + ': ' + bad; continue; }
       if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
@@ -400,6 +404,7 @@
     let csvs;
     if (sample) csvs = [sample];
     else {
+      if (!(await readers())) return render();
       const odd = picked.find((p) => SZPrivacy.check(p.file));
       if (odd) { auditErr = odd.name + ': ' + SZPrivacy.check(odd.file); return render(); }
       const big = picked.find((p) => p.size > MAX_RAW && sentAsIs(p.file));
@@ -449,6 +454,7 @@
   /** Opt-in: reads the statements here, replaces the holder's details by tags, shows what was removed, and sends only that redacted statement. */
   async function readRedacted(sample) {
     auditErr = '';
+    if (!(await readers())) return render();
     const names = sample ? [] : typedNames();   // the sample is made up: no name needed
     if (!sample && !names.length) {   // nothing is read or sent without the name
       auditErr = NAME_FIRST; render();
@@ -527,8 +533,8 @@
       $('total').textContent = 'Find out what you pay for every month.';
       const input = h('input', { type: 'file', accept: ACCEPT, multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
       const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), id: 'f-drop', tabindex: '0', role: 'button', 'aria-label': dropLabel(),
-        onclick: () => askGuess(() => input.click()),
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); askGuess(() => input.click()); } },
+        onclick: () => { readers(); askGuess(() => input.click()); },   // the readers load while the file dialog is open
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); readers(); askGuess(() => input.click()); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
         ondragleave: () => zone.classList.remove('over'),
         ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const dropped = Array.from(e.dataTransfer.files); askGuess(() => pick(dropped)); } },

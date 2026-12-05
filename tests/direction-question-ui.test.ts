@@ -254,6 +254,7 @@ describe('review heading and error messages', () => {
     const blank = textPdf([]);
     const errs = await p.evaluate(async (b64) => {
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      await (window as unknown as { SZLazy: { load(): Promise<void> } }).SZLazy.load();   // the readers load on first use (public/lazy.js)
       const w = window as unknown as { SZPrivacy: { readRaw(f: File[]): Promise<string[]>; read(f: File[]): Promise<unknown>; check(f: File): string | null } };
       const grab = async (fn: () => Promise<unknown>) => { try { await fn(); return null; } catch (e) { return { message: (e as Error).message, file: (e as { file?: number }).file }; } };
       const good = new File(['Date,Description,Amount\n2026-01-01,X,-1.00\n'], 'good-one.csv', { type: 'text/csv' });

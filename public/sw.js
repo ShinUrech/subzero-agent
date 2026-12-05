@@ -1,27 +1,34 @@
-/* Subzero service worker. It exists for two things only: browsers that want one before they offer "Install", and a small "You are offline" page
-   for the installed app. It must never serve old app code while the pricing experiment runs, so:
-   - page loads (navigations) always go to the network; only when the network fails is the cached offline page (/offline) shown instead;
-   - everything else is not touched at all and goes to the network as without a service worker: scripts, styles, images, /api/*, every POST,
-     and every request to another site (Firebase, Stripe, Kernel, YouTube).
-   Nothing but /offline is ever cached. A new VERSION gives a new cache and the old ones are deleted on activate.
-   Chrome's current install criteria (https://web.dev/articles/install-criteria) do not list a service worker; older Chrome versions asked for one
-   with a fetch handler and other browsers may still, so this one stays minimal. */
-const VERSION = 'v1';
-const CACHE = 'subzero-offline-' + VERSION;
+/* Subzero service worker: the app shell and an offline page, nothing else.
+   - Page loads (navigations) are network first; only when the network fails is the cached offline page (/offline) shown instead. HTML is never served from
+     the cache while the network works, so a new deploy is seen at once, and the pricing experiment never runs on old pages.
+   - The app shell is the set of hash-stamped files the front page loads (SHELL below: scripts, styles, font, icons; <= 1 MB; the build, build/stamp.mjs, writes
+     the list). They are kept in the cache `subzero-shell-<VERSION>` and answered from it, because a URL "?v=<hash>" names exactly one file content: an old
+     file can never be served for a new page. A new deploy with a changed file has a new VERSION: the new cache is filled on install, the old one deleted on activate.
+   - Everything else is not touched and goes to the network as without a service worker: /api/*, every POST, every request to another site (Firebase, Stripe,
+     Kernel, YouTube), the text-recognition and pdf.js files under /vendor (the browser's own HTTP cache keeps those, they are immutable), and any file not in SHELL.
+   In the source (and so in tests and `npm run dev`) SHELL is empty and VERSION is 'dev'. Chrome's install criteria do not list a service worker any more
+   (https://web.dev/articles/install-criteria); older Chrome versions asked for one with a fetch handler, so this one has it. */
+const SHELL = [];   /* stamp:shell */
+const VERSION = 'dev';   /* stamp:version */
+const CACHE = 'subzero-shell-' + VERSION;
 const OFFLINE_URL = '/offline';
 
-/** 'network-or-offline' for a same-origin page load (GET navigation, not /api/*); null for every other request (left to the browser). */
+/** 'network-or-offline' for a same-origin page load (GET navigation, not /api/*); 'shell' for a same-origin GET of one of the SHELL files (exact URL, with
+    its ?v=); null for every other request (left to the browser). */
 function route(request, origin) {
-  if (request.method !== 'GET' || request.mode !== 'navigate') return null;
+  if (request.method !== 'GET') return null;
   let url;
   try { url = new URL(request.url); } catch { return null; }
   if (url.origin !== origin) return null;
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return null;
-  return 'network-or-offline';
+  if (request.mode === 'navigate') return 'network-or-offline';
+  return SHELL.includes(url.pathname + url.search) ? 'shell' : null;
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.add(new Request(OFFLINE_URL, { cache: 'reload' }))).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE)
+    .then((c) => Promise.all([c.add(new Request(OFFLINE_URL, { cache: 'reload' })), c.addAll(SHELL)]))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,6 +38,11 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (route(event.request, self.location.origin) !== 'network-or-offline') return;   // not handled: the browser fetches it as usual
+  const kind = route(event.request, self.location.origin);
+  if (!kind) return;   // not handled: the browser fetches it as usual
+  if (kind === 'shell') {
+    event.respondWith(caches.open(CACHE).then((c) => c.match(event.request.url)).then((r) => r || fetch(event.request)));
+    return;
+  }
   event.respondWith(fetch(event.request).catch(() => caches.open(CACHE).then((c) => c.match(OFFLINE_URL)).then((r) => r || Response.error())));
 });

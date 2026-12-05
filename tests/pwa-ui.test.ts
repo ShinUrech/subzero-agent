@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,24 +7,19 @@ import { chromium, devices, type Browser, type BrowserContextOptions, type Page 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { preMarkPreview } from './helpers/moments.js';
 import { openAccount } from './helpers/account.js';
+import { vercelHeaders } from './helpers/vercel.js';
 
 // The installed app (PWA) in a real Chrome: install criteria, the service worker and its offline page, the guide /install, the "Install Subzero"
 // button, the checkout from inside the installed app, and the layout at iPad sizes. Static files only, with the headers of vercel.json, as on Vercel.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
-const RULES = (JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] }).headers;
-const vercelHeaders = (path: string) => {
-  const out: Record<string, string[]> = {};
-  for (const r of RULES) if (new RegExp('^' + r.source + '$').test(path)) for (const x of r.headers) (out[x.key] ??= []).push(x.value);
-  return out;
-};
 beforeAll(async () => {
   server = createServer((rq, rs) => {
     const raw = (rq.url ?? '/').split('?')[0]!;
     let path = raw;
     if (path === '/') path = '/index.html'; else if (!extname(path)) path += '.html';   // Vercel "cleanUrls"
     const file = join(process.cwd(), 'public', path);
-    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { ...vercelHeaders(raw), 'content-type': TYPES[extname(file)] ?? 'text/plain' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
+    if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { ...vercelHeaders(rq.url ?? '/'), 'content-type': TYPES[extname(file)] ?? 'text/plain' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -95,8 +90,8 @@ describe('service worker', () => {
     await p.context().setOffline(false);
     await p.goto(base + '/install');
     expect(await p.locator('h1').innerText()).toBe('Install Subzero');
-    expect(await p.evaluate(() => caches.keys())).toEqual(['subzero-offline-v1']);
-    expect(await p.evaluate(() => caches.open('subzero-offline-v1').then((c) => c.keys()).then((k) => k.map((r) => new URL(r.url).pathname)))).toEqual(['/offline']);
+    expect(await p.evaluate(() => caches.keys())).toEqual(['subzero-shell-dev']);
+    expect(await p.evaluate(() => caches.open('subzero-shell-dev').then((c) => c.keys()).then((k) => k.map((r) => new URL(r.url).pathname)))).toEqual(['/offline']);
     expect(errors).toEqual([]);
   });
 });

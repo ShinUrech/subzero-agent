@@ -280,8 +280,8 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(sent).toContain('[NAME]'); expect(sent).toContain('[IBAN]');
     expect(sent).not.toMatch(/Ada|Muster|CH93/);
     expect(reviews(w)[0]).toMatchObject({ kind: 'pdf', ocr: false });
-    expect(w.requests.some((r) => r.url.includes('/vendor/pdfjs/'))).toBe(true);
-    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract/'))).toBe(false);
+    expect(w.requests.some((r) => r.url.includes('/vendor/pdfjs-'))).toBe(true);
+    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);
     await p.context().close();
   });
 
@@ -317,14 +317,14 @@ describe('opt-in with the redactor: what is sent', () => {
       const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), 'image/png'));
       return Array.from(new Uint8Array(await b.arrayBuffer()));
     });
-    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract/'))).toBe(false);   // not loaded before a picture is read
+    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);   // not loaded before a picture is read
     await optIn(p, NAME);
     await choose(p, [{ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png) }]);
     expect(await p.locator('.err').count()).toBe(0);                           // a photo is accepted while the box is ticked
     await read(p);
     await p.locator('.pv').waitFor({ timeout: 85_000 });
     expect(await p.locator('.pv').innerText()).toContain('read with text recognition');
-    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract/'))).toBe(true);
+    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(true);
     await findSubs(p);
     await passAd(p);
     await p.locator('.row').first().waitFor();
@@ -465,7 +465,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(w.auditHeaders[0]!['x-anon-mode']).toBe('raw');
     expect(await p.locator('.pv').count()).toBe(0);
     expect(reviews(w)).toEqual([]);
-    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract/'))).toBe(false);
+    expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);
     await p.context().close();
   });
 });

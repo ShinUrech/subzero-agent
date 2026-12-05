@@ -41,8 +41,8 @@
   /** The text items of a PDF ({str, x, y, w, h, page}) and its page count, read with pdf.js in this browser. */
   async function pdfItems(file) {
     if (!pdfjs) {
-      pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');
-      pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
+      pdfjs = await import('/vendor/pdfjs-6.5.438/pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs-6.5.438/pdf.worker.min.mjs';
     }
     // pdf.js 6: the loading task (not the document) is what gets destroyed to free memory and the worker's copy.
     const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, verbosity: 0 });

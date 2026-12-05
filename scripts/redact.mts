@@ -5,7 +5,7 @@
  *   npm run redact -- scan.pdf --ocr           force OCR (for scans; also used automatically when a PDF has no text)
  *   npm run redact -- photo.png                images are always read with OCR
  *   add --name "Laura Meier" (the holder, when the export does not print it), --out file.txt to write the result, --quiet for the summary only.
- * Nothing is sent anywhere: OCR runs locally with the language files in public/vendor/tesseract/lang.
+ * Nothing is sent anywhere: OCR runs locally with the language files in public/vendor/tesseract-7.0.0/lang.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
@@ -23,7 +23,7 @@ type Item = { str: string; x: number; y: number; w: number; h?: number; page: nu
 
 async function ocr(images: { data: Buffer | Uint8Array; page: number }[]): Promise<Item[]> {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker(['eng', 'deu', 'fra', 'ita'], 1, { langPath: resolve('public/vendor/tesseract/lang'), gzip: true, cacheMethod: 'none' });
+  const worker = await createWorker(['eng', 'deu', 'fra', 'ita'], 1, { langPath: resolve('public/vendor/tesseract-7.0.0/lang'), gzip: true, cacheMethod: 'none' });
   const items: Item[] = [];
   for (const img of images) {
     const { data } = await worker.recognize(img.data as Buffer, {}, { blocks: true });
