@@ -24,7 +24,7 @@ export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
   const app = getApps()[0] ?? initializeApp({ credential: cert(JSON.parse(raw)) });
   const verify: Verifier = async (token) => {
     const d = await getAuth(app).verifyIdToken(token);
-    return { uid: d.uid, email: d.email ?? '' };
+    return { uid: d.uid, email: d.email ?? '', emailVerified: d.email_verified === true };
   };
   // The pilot's Google Sheet, when set up: every answer in the product is copied there too (one row per account, source = mvp).
   const sheet = env.SHEETS_WEBHOOK_URL && env.SHEETS_SECRET ? sheetStore(env.SHEETS_WEBHOOK_URL, env.SHEETS_SECRET) : null;

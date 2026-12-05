@@ -50,7 +50,8 @@
   SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
   const ctxOf = () => ({ stage, subs, me, currency, money, monthly });
 
-  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, "Final feedback" (while it is open to this account) and "Log out".
+  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, whether the e-mail address is confirmed
+  // (with a button that sends Firebase's confirmation link again), "Final feedback" (while it is open to this account), "Delete my data" (a request to the team) and "Log out".
   // The chip is kept (only its letter changes) so that a sheet opened from it can give the keyboard back to it.
   function updateAcct() {
     const a = $('acct');
@@ -64,11 +65,38 @@
     const chip = $('acct').querySelector('.acct-chip');
     if (chip) chip.focus({ preventScroll: true });   // the sheet gives the focus back to the element that was active when it opened
     const final = SZMoments.ready('final') && !SZMoments.isDone('final');
+    const sent = h('p', { class: 'acct-note', id: 'acct-sent', role: 'status' });
+    const resend = async (ev) => {
+      const b = ev.currentTarget; b.disabled = true;
+      try { await SZAuth.verifyEmail(); sent.textContent = 'Sent to ' + me.email + '. Open the link in that e-mail.'; } catch (x) { b.disabled = false; sent.textContent = x.message; }
+    };
     show(h('h2', {}, 'Account'),
       h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.email), me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : false),
       h('div', { class: 'btns' },
         final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
-        h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')));
+        me.deletionRequestedAt ? false : h('button', { type: 'button', class: 'ghost', onclick: openDelete }, 'Delete my data'),
+        h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')),
+      me.emailVerified === false ? h('div', { class: 'acct-verify' },
+        h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s list of people who agreed to be e-mailed.' : '')),
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,
+      me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + DELETION_DONE) : false,
+      h('p', { class: 'acct-note' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')));
+  }
+  // "Delete my data" records a request (POST /api/contact { kind: 'deletion' }, one per account); the team deletes by hand. Nothing is deleted automatically.
+  const DELETION_DONE = 'The team has your request and will delete your account and data by hand.';
+  function openDelete() {
+    const err = h('p', { class: 'err', role: 'alert' });
+    const send = async (ev) => {
+      const b = ev.currentTarget; b.disabled = true; err.textContent = '';
+      const r = await api('/api/contact', 'POST', { kind: 'deletion' });
+      if (!r.ok) { b.disabled = false; err.textContent = r.status === 401 ? 'Your session ended. Log in again, then try once more.' : 'Could not send the request. Try again in a moment.'; return; }
+      me.deletionRequestedAt = r.data.requestedAt || Date.now();
+      show(h('h2', {}, 'Request received'), h('p', {}, DELETION_DONE), h('div', { class: 'btns' }, h('button', { type: 'button', onclick: close }, 'OK')));
+    };
+    show(h('h2', {}, 'Delete my data'),
+      h('p', {}, 'This sends a request to the Subzero team. The team then deletes your account and your data by hand, so it does not happen at once. Until then you can keep using Subzero.'),
+      err,
+      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: send }, 'Send the request'), h('button', { type: 'button', class: 'ghost', onclick: openAcct }, 'Back')));
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
   function signOut() { SZAuth.signOut(); me = null; subs = []; picked = []; holderName = ''; anon = false; }
@@ -148,7 +176,8 @@
       h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
       mkField('a-email', 'Email', email, 'e-email'),
       mkField('a-pw', 'Password', pw, 'e-pw'),
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my subscription names and prices.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my e-mail address, my subscription list, what I do in the app and my answers, including what I type. My answers and a summary of my use, without my e-mail address, are copied to the team\'s Google Sheet. Nothing is deleted automatically: I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('p', { class: 'auth-more' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')) : false,
       up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
       err,
       h('div', { class: 'auth-actions' }, submitBtn),

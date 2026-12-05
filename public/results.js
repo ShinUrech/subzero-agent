@@ -74,13 +74,29 @@
         ['How they want to share data', counts('data_pref', f.dataPref)], ['Fine to be contacted / would use at launch', f.followUp + ' / ' + f.launch + ' (of ' + f.answered + ')']])),
       f.oneThing.length || f.worry.length ? h('div', {}, h('h3', {}, 'In their own words'), h('ul', {}, [...f.oneThing.map((t) => h('li', {}, 'Change one thing: ' + t)), ...f.worry.map((t) => h('li', {}, 'Worry: ' + t))])) : h('span'));
   };
+  // ---- the team's lists (item: accounts and privacy): who may be e-mailed, deletion requests (done by hand), /contact messages. Team only, like the rest of this page. ----
+  const when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const teamLists = (d) => {
+    const c = d.contact, dels = d.deletionRequests || [], msgs = d.contactMessages || [];
+    if (!c) return h('span');
+    return h('div', { id: 'team-lists' },
+      h('h2', { class: 'rs-sub' }, 'Contact list, deletion requests and messages'),
+      h('h3', {}, 'May be e-mailed about Subzero (' + c.list.length + ')'),
+      h('p', { class: 'note' }, c.optedIn + ' people ticked "You may e-mail me about Subzero later". Listed here only once they confirmed their address with Firebase\'s link and did not ask for deletion: ' + c.unverified + ' have not confirmed yet, ' + c.deletionRequested + ' asked for deletion.'),
+      c.list.length ? table(['E-mail', 'Opted in'], c.list.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody yet.'),
+      h('h3', {}, 'Deletion requests (' + dels.length + ')'),
+      h('p', { class: 'note' }, 'From "Delete my data" in the account menu. Nothing is deleted automatically: delete the account and its data by hand (the Firebase Authentication user; in Firestore users/{uid}, subs/{uid}, the events and agentRuns with that uid, agentDays/{uid}_*; the Sheet row), then tell the person.'),
+      dels.length ? table(['E-mail', 'Account id', 'Asked on'], dels.map((x) => [x.email, x.uid, when(x.at)])) : h('p', { class: 'note' }, 'None.'),
+      h('h3', {}, 'Messages from the contact form (' + msgs.length + (msgs.length >= 200 ? ', newest 200' : '') + ')'),
+      msgs.length ? h('ul', { class: 'rs-msgs' }, msgs.map((m) => h('li', {}, h('b', {}, when(m.at)), ' · ', m.accountEmail ? 'account ' + m.accountEmail : 'not logged in', m.replyTo ? ' · reply to ' + m.replyTo : ' · no reply address', h('br'), m.message))) : h('p', { class: 'note' }, 'None.'));
+  };
   $('f').addEventListener('submit', async (e) => {
     e.preventDefault(); $('err').textContent = ''; $('code').removeAttribute('aria-invalid');
     const r = await fetch('/api/results', { headers: { 'x-admin-code': $('code').value } }).catch(() => null);
     if (!r || !r.ok) { $('err').textContent = r && r.status === 401 ? 'Wrong code.' : 'Not available right now.'; $('code').setAttribute('aria-invalid', 'true'); return; }
     const d = await r.json();
     await loadLabels();
-    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' agreed to be contacted · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
+    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' may be e-mailed (opted in, address confirmed) · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
     $('out').replaceChildren(
       h('h3', {}, 'Who clicked "Remove ads", by price (share of people who saw the offer)'),
       table(['Price (CHF / month)', 'Accounts', 'Saw offer', 'Clicked the offer', 'Reached checkout', 'Paid (test)'], d.arms.map((a) => [a.priceChf.toFixed(2), a.accounts, a.sawOffer, pc(a.clickedOffer), pc(a.reachedCheckout), pc(a.paidTest)])),
@@ -90,6 +106,7 @@
       h('h3', {}, 'What people say the price should be (optional questions, after paying or after leaving the checkout)'),
       table(['Price group', 'Answers (of which did not pay)', 'A bargain at (median, CHF)', 'Too expensive at (median, CHF)', 'What made them pay'], d.arms.map((a) => [a.priceChf.toFixed(2), a.survey.answers + ' (' + a.survey.declined + ')', chf(a.survey.bargain), chf(a.survey.tooExpensive), tally(a.survey.reason)])),
       h('p', { class: 'note' }, 'Each answer gives two prices: below the first it is a bargain, above the second it is too expensive. The price people can accept lies between the medians.'),
+      teamLists(d),
       momentsView(d.moments),
       guessTable(d.guess),
       habitsTable(d.habits),

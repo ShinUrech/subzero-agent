@@ -52,3 +52,5 @@
 
 @media (max-width:559px) { .rs-scroll th, .rs-scroll td { padding:var(--s3) var(--s2); } .rs-scroll .rs-kv td:first-child { width:40%; } }
 @media (prefers-reduced-motion:reduce) { .rs-gate input { transition:none; } }
+.rs-msgs { padding-left:1.2em; }
+.rs-msgs li { margin:0 0 var(--s3); white-space:pre-wrap; overflow-wrap:anywhere; }

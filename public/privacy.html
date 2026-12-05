@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Subzero – privacy</title>
+<meta name="description" content="What Subzero stores, where it goes, and how to ask for deletion.">
+<link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/dash.css">
+<link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<main class="wrap legal-page">
+  <header class="top">
+    <a class="logo" href="/"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M12 2l-2.5 2.5M12 2l2.5 2.5M12 22l-2.5-2.5M12 22l2.5-2.5"/></svg></span><span>sub<b>zero</b></span></a>
+  </header>
+  <h1>Privacy</h1>
+  <p class="total">What Subzero stores, where it goes, and how to ask for deletion.</p>
+
+  <article class="legal-text">
+    <h2>Who runs Subzero</h2>
+    <p>Subzero is a student project (Group 11, course CS-500 AI Product Management at EPFL). It is an experiment: the ads are simulated and payments run in Stripe's test mode, so nothing is charged. To reach the team, use the <a href="/contact">contact form</a>.</p>
+
+    <h2>What is stored with your account</h2>
+    <ul>
+      <li><b>Your e-mail address and password</b> are handled by Firebase Authentication (Google). Your password goes straight from your browser to Firebase; Subzero's own server never receives it. After you sign up, Firebase sends you an e-mail to confirm your address.</li>
+      <li><b>Your account record</b> in Google Cloud Firestore: your e-mail address, when you agreed to the terms of the experiment, whether you ticked "You may e-mail me about Subzero later" and when, whether your address is confirmed, the experiment group your account was put in, whether ads are off for you, a daily count of statements read, and whether you asked for deletion.</li>
+      <li><b>Your subscription list</b>: names, prices, monthly or yearly, the date of the last charge, the cancel link and hints, and whether you added a row by hand or marked it cancelled.</li>
+      <li><b>What you do in the app</b>: events such as an ad started or finished, the offer clicked, a statement read (how many subscriptions were found, how long it took), a checklist opened, the cancel agent started. Each event has the time and a few small details.</li>
+      <li><b>Your answers to the questions</b> in the app, including anything you type. In typed answers, anything that looks like an e-mail address, an IBAN or a long number is replaced automatically before it is stored. This can miss things, so please do not type personal details.</li>
+    </ul>
+
+    <h2>Your bank statement</h2>
+    <p>A statement you upload is sent to Subzero's server over HTTPS and is not stored. By default the server keeps only the date, a cleaned-up description and the amount of payments that repeat, and sends that list to an AI model from Anthropic, which names the subscriptions. If you tick "Remove my personal details on my device first", your browser replaces your name and other identifiers before anything is sent, you see what was removed, and the rest of the statement goes to that model.</p>
+
+    <h2>Where your data goes</h2>
+    <ul>
+      <li><b>Google (Firebase Authentication and Cloud Firestore)</b>: your login and everything listed above.</li>
+      <li><b>The team's Google Sheet</b>: your answers and a summary of your use (for example how many statements you read and how a cancellation ended) are copied there, one row per account. The row is labelled with a one-way code made from your account id, never with your e-mail address.</li>
+      <li><b>Anthropic</b>: the reduced or redacted statement, to name your subscriptions; and, if you use "Cancel it for me", the service's name, the address of the page the agent is on and the names of its buttons and links, so the model can choose the next click.</li>
+      <li><b>The cancel agent's browser</b>: "Cancel it for me" opens a browser in the cloud (<span id="agent-by">from Kernel or Browserbase, depending on how the site is set up</span>). You log in to the service yourself in that browser; Subzero does not save that login. The run keeps the service's name, the link it opened and short lines such as 'Clicked "Account"'. While a run is going, its conversation with the model is kept with it; it is emptied when the run ends. No video of the run is recorded.</li>
+      <li><b>Stripe (test mode)</b>: "Remove ads" opens Stripe's checkout page with your e-mail address, account id and experiment group. Only Stripe's test card works there, so no real payment is taken.</li>
+      <li><b>YouTube</b>: the simulated ads are YouTube videos (youtube-nocookie.com), so YouTube receives your IP address and browser details while an ad plays.</li>
+      <li><b>Vercel</b> hosts the site and runs its server code.</li>
+    </ul>
+
+    <h2>In your browser</h2>
+    <p>Your browser keeps your login (a Firebase refresh token) in its local storage until you log out, and a note of which questions you already answered. Subzero sets no cookies of its own.</p>
+
+    <h2>The 10-minute test and the survey</h2>
+    <p>These pages need no account. Your answers are saved in the team's Google Sheet under a random code, with your e-mail address only if you give it at the end.</p>
+
+    <h2>Messages through the contact form</h2>
+    <p>The <a href="/contact">contact form</a> stores your message, the reply address if you give one, and your account if you are logged in on this browser. To limit how many messages one sender can send, it keeps a daily count under a one-way code made from your IP address, not the address itself.</p>
+
+    <h2>How long data is kept</h2>
+    <p>Nothing is deleted automatically. Your data is kept until the team deletes it, for example when you ask for it.</p>
+
+    <h2>Asking for deletion</h2>
+    <p>Logged in: open the account menu (the letter at the top right) and choose "Delete my data". The team gets your request and deletes your account and data by hand. Cannot log in, or took part in the 10-minute test or the survey? Write through the <a href="/contact">contact form</a> with the e-mail address of your account or the code you were shown.</p>
+  </article>
+  <nav class="legal" aria-label="About this site"><a href="/">Subzero</a><a href="/contact">Contact</a></nav>
+</main>
+<script src="/privacy-page.js"></script>
+</body>
+</html>

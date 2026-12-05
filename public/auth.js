@@ -22,7 +22,10 @@
   const take = (j) => { idToken = j.idToken; exp = Date.now() + Number(j.expiresIn || 3600) * 1000; ls.set(j.refreshToken || ls.get()); };
   const auth = {
     init(key) { apiKey = key; },
-    async signUp(email, password) { take(await call('signUp', { email, password, returnSecureToken: true })); },
+    // After sign-up Firebase sends its "confirm your e-mail address" message. Nothing waits for it and nothing is blocked: a confirmed address only
+    // decides who the team may e-mail (the "You may e-mail me" box). A failure here is not shown at sign-up; the account menu can send it again.
+    async signUp(email, password) { take(await call('signUp', { email, password, returnSecureToken: true })); auth.verifyEmail().catch(() => {}); },
+    async verifyEmail() { const t = await auth.token(); if (!t) throw new Error('Please log in again.'); await call('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken: t }); },
     async signIn(email, password) { take(await call('signInWithPassword', { email, password, returnSecureToken: true })); },
     async reset(email) { await call('sendOobCode', { requestType: 'PASSWORD_RESET', email }); },
     async restore() {

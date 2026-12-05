@@ -48,6 +48,12 @@
 @media (hover:hover) { .acct-chip:hover { background:var(--ghost-hover); border-color:var(--brand); } }
 .acct-id { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s2) var(--s3); margin:0 0 var(--s2); }
 .acct-id .acct-mail { margin:0; min-width:0; overflow-wrap:anywhere; color:var(--ink); }
+.acct-note { margin:0 0 var(--s3); color:var(--ink2); font-size:var(--fs-s); }
+.acct-note:empty { display:none; }
+.acct-note a { display:inline-flex; align-items:center; min-height:var(--tap); color:var(--brand); }
+.acct-verify { margin:0 0 var(--s3); }
+.acct-verify .acct-note { margin:0 0 var(--s2); }
+.acct-verify .btns { margin:0 0 var(--s2); }
 .badge { background:var(--tint); border:1px solid var(--line-strong); color:var(--brand); border-radius:var(--r-s); padding:2px 10px; font-size:var(--fs-2xs); letter-spacing:.05em; text-transform:uppercase; }   /* --brand on --tint 5.4:1 */
 @media (max-width:560px) {
   .pill { display:none; }

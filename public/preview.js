@@ -36,6 +36,7 @@
       d.current = a.email; put(d);
     },
     async reset() {},
+    async verifyEmail() { throw new Error('Preview: no e-mail is sent from here.'); },   // the real one asks Firebase to send its confirmation link
     async restore() { return !!cur(); },
     async token() { return cur() ? 'preview' : ''; },
     signOut() { const d = open(); d.current = null; put(d); },
@@ -184,7 +185,11 @@
   };
 
   const results = () => ({
-    accounts: 120, contactable: 74, balanced: true,
+    accounts: 120, contactable: 3, balanced: true,
+    // made-up team lists (same shape as GET /api/results): who may be e-mailed, deletion requests, /contact messages
+    contact: { optedIn: 9, unverified: 5, deletionRequested: 1, list: [{ email: 'ada@example.org', at: Date.now() - 864e5 }, { email: 'ben@example.org', at: Date.now() - 2 * 864e5 }, { email: 'chloe@example.org', at: Date.now() - 3 * 864e5 }] },
+    deletionRequests: [{ uid: 'preview-u7', email: 'dan@example.org', at: Date.now() - 4 * 36e5 }],
+    contactMessages: [{ at: Date.now() - 2 * 36e5, uid: null, accountEmail: null, replyTo: 'eve@example.org', message: 'Made-up message: does Subzero work with PostFinance PDFs?' }],
     guess: { guesses: 52, compared: 48, guessCount: { n: 48, median: 4, mean: 4.3 }, foundCount: { n: 48, median: 6, mean: 6.4 }, gapCount: { n: 48, median: 2, mean: 2.1 }, foundMore: wilson(36, 48), guessChf: { n: 40, median: 45, mean: 52.1 }, foundChf: { n: 40, median: 74, mean: 81.5 }, gapChf: { n: 40, median: 24.5, mean: 29.4 } },
     habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
     moments: previewMoments(),   // made-up summaries of the feedback moments, same shape as `moments` from GET /api/results
@@ -272,7 +277,12 @@
     if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview' });   // agentBy: the page says the agent is simulated
     if (path === '/api/results') return json(results());
     if (!a) return json({ error: 'Please log in.' }, 401);
-    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a) }); }
+    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a), emailVerified: !!a.emailVerified, contactOk: !!a.contactOk, deletionRequestedAt: a.deletionRequestedAt || null }); }
+    // "Delete my data" (one request per account, kept here) and the /contact form's shape; nothing is sent or deleted
+    if (path === '/api/contact') {
+      if (body && body.kind === 'deletion') { const already = !!a.deletionRequestedAt; if (!already) { a.deletionRequestedAt = Date.now(); saveCur(a); } return json({ ok: true, requestedAt: a.deletionRequestedAt, already }); }
+      return body && body.kind === 'message' && typeof body.message === 'string' && body.message.trim() ? json({ ok: true }) : json({ error: 'Write a message first.' }, 400);
+    }
     if (path === '/api/subs') { if (method === 'PUT') { a.subs = (body && body.subs) || []; saveCur(a); return json({ ok: true }); } return json({ subs: a.subs }); }
     if (path === '/api/event') {
       a.events = [...a.events, { type: body && body.type, props: body && body.props }].slice(-200);

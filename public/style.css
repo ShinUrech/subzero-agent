@@ -165,3 +165,7 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:12px; padding:
 .chk .radio small { color:var(--ink3); white-space:nowrap; }
 .chk input { width:18px; height:18px; flex:none; }
 .note#h-sum { margin:8px 0 0; }
+
+/* Links to /privacy and /contact under the footer text. */
+.legal { display:flex; justify-content:center; flex-wrap:wrap; gap:0 16px; margin:4px 0 0; font-size:13px; }
+.legal a { display:inline-flex; align-items:center; min-height:44px; color:#8ea5c0; }
