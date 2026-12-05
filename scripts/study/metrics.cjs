@@ -35,6 +35,12 @@ function studyMetrics(rows) {
     return Object.keys(c).sort(function (a, b) { return c[b] - c[a]; }).map(function (k) { return k + ' ' + c[k]; }).join(', ') || '\u2013';
   };
   var verdict = function (n, ok, bad) { return n < T.minN ? 'INCONCLUSIVE (only ' + n + ', need ' + T.minN + ')' : ok ? 'SUCCESS' : bad ? 'FAILURE' : 'INCONCLUSIVE'; };
+  // t1_redacted is "name 2, iban 1" (counts per kind): how many statements had each kind removed, e.g. "name 3, iban 2"
+  var removedKinds = function (list) {
+    var c = {};
+    list.forEach(function (r) { String(r.t1_redacted || '').split(', ').forEach(function (part) { var k = part.replace(/\s+\d+$/, '').trim(); if (k) c[k] = (c[k] || 0) + 1; }); });
+    return Object.keys(c).sort(function (a, b) { return c[b] - c[a] || (a < b ? -1 : 1); }).map(function (k) { return k + ' ' + c[k]; }).join(', ') || '\u2013';
+  };
   var STEPS = ['intro', 'warmup', 't1', 't1q', 't2', 't3'];
   var reached = function (r, step) { var s = String(r.last_step || ''); return s.indexOf('q:') === 0 || s === 'done' || STEPS.indexOf(s) >= STEPS.indexOf(step); };
 
@@ -81,14 +87,15 @@ function studyMetrics(rows) {
   var byVariant = ['review', 'summary'].map(function (v) {
     var g = pilot.filter(function (r) { return r.variant === v && r.t1_choice === 'own' && yes(r.t1_read_ok); });
     var cont = g.filter(function (r) { return r.t1_privacy === 'continued'; });
-    return [v === 'review' ? 'A: list + exact rows' : 'B: summary only', share(cont.length, g.length) + ' continued', 'trust (1-5, own statements) ' + f1(mean(g.map(function (r) { return num(r.trust_device); }))) + ' \u00b7 opened exact rows ' + g.filter(function (r) { return yes(r.t1_opened_rows); }).length + ' \u00b7 unticked something ' + g.filter(function (r) { return num(r.t1_unticked) > 0; }).length];
+    return [v === 'review' ? 'A: list + exact rows' : 'B: summary only', share(cont.length, g.length) + ' continued', 'trust (1-5, own statements) ' + f1(mean(g.map(function (r) { return num(r.trust_device); }))) + ' \u00b7 opened exact rows ' + g.filter(function (r) { return yes(r.t1_opened_rows); }).length + ' \u00b7 had details removed ' + g.filter(function (r) { return String(r.t1_redacted || '') !== ''; }).length];
   });
   var paired = pilot.filter(function (r) { return num(r.comfort_pre) != null && num(r.comfort_post) != null; });
   sections.push({ title: 'Privacy screen (A/B, directional only with small groups)', rows: byVariant.concat([
     ['Comfort before \u2192 after the privacy screen (1-5)', f1(mean(paired.map(function (r) { return num(r.comfort_pre); }))) + ' \u2192 ' + f1(mean(paired.map(function (r) { return num(r.comfort_post); }))), paired.length + ' people answered both'],
     ['Why the sample statement', tally(pilot.filter(function (r) { return r.t1_sample_reason; }), 't1_sample_reason'), ''],
     ['Banks of the statements tried', tally(tried, 't1_bank'), 'file types: ' + tally(tried, 't1_kind')],
-    ['Rows read \u2192 rows that would leave (median)', f1(median(own.map(function (r) { return num(r.t1_rows_read); }))) + ' \u2192 ' + f1(median(own.map(function (r) { return num(r.t1_rows_sent); }))), 'own statements'],
+    ['Rows read (median), own statements', f1(median(own.map(function (r) { return num(r.t1_rows_read); }))), own.length + ' statements \u00b7 the whole redacted statement leaves, so rows sent = rows read'],
+    ['What the redactor removed (own statements)', removedKinds(own), 'statements with each kind removed \u00b7 nothing removed: ' + own.filter(function (r) { return String(r.t1_redacted || '') === ''; }).length + ' \u00b7 typed name found in the text: ' + own.filter(function (r) { return yes(r.t1_name_in_text); }).length + ' \u00b7 holder found by the rules alone: ' + own.filter(function (r) { return yes(r.t1_holder_auto); }).length],
     ['Reading errors', tally(tried.filter(function (r) { return !yes(r.t1_read_ok); }), 't1_error'), ''],
   ]) });
   var Q = [['l_easy', 'Easy to use'], ['l_understand', 'Understood each step'], ['l_accurate', 'Found the right subscriptions'], ['l_needs', 'Does what I need'], ['l_again', 'Would use it again'],
