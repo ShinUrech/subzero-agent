@@ -184,14 +184,19 @@
     };
   };
 
-  const results = () => ({
-    accounts: 120, contactable: 3, balanced: true,
-    // made-up team lists (same shape as GET /api/results): who may be e-mailed, deletion requests, /contact messages
-    contact: { optedIn: 6, unverified: 2, deletionRequested: 1, list: [{ email: 'ada@example.org', at: Date.now() - 864e5, confirmed: true }, { email: 'ben@example.org', at: Date.now() - 2 * 864e5, confirmed: true }, { email: 'chloe@example.org', at: Date.now() - 3 * 864e5, confirmed: true }],
+  // made-up team lists (same shape as GET /api/results?lists=1): who may be e-mailed, deletion requests, /contact messages
+  const lists = () => ({
+    contact: { list: [{ email: 'ada@example.org', at: Date.now() - 864e5, confirmed: true }, { email: 'ben@example.org', at: Date.now() - 2 * 864e5, confirmed: true }, { email: 'chloe@example.org', at: Date.now() - 3 * 864e5, confirmed: true }],
       unconfirmed: [{ email: 'finn@example.org', at: Date.now() - 5 * 864e5, confirmed: false }, { email: 'gia@example.org', at: Date.now() - 6 * 864e5, confirmed: false }] },
     deletionRequests: [{ uid: 'preview-u7', email: 'dan@example.org', at: Date.now() - 4 * 36e5 }],
     contactMessages: [{ at: Date.now() - 2 * 36e5, uid: null, accountEmail: null, replyTo: 'eve@example.org', message: 'Made-up message: does Subzero work with PostFinance PDFs?' },
-      { at: Date.now() - 5 * 36e5, uid: 'preview-u7', accountEmail: 'dan@example.org', replyTo: null, message: 'Made-up message: please delete my answers too.' }],
+      { at: Date.now() - 5 * 36e5, uid: 'preview-u7', accountEmail: 'dan@example.org', replyTo: null, message: 'Made-up message: please delete my answers too.' }]
+  });
+
+  const results = () => ({
+    accounts: 120, contactable: 3, balanced: true,
+    // made-up counts only, like GET /api/results (the lists with addresses are in `lists()`, answered for /api/results?lists=1)
+    contact: { optedIn: 6, unverified: 2, deletionRequested: 1, unconfirmed: 2 },
     guess: { guesses: 52, compared: 48, guessCount: { n: 48, median: 4, mean: 4.3 }, foundCount: { n: 48, median: 6, mean: 6.4 }, gapCount: { n: 48, median: 2, mean: 2.1 }, foundMore: wilson(36, 48), guessChf: { n: 40, median: 45, mean: 52.1 }, foundChf: { n: 40, median: 74, mean: 81.5 }, gapChf: { n: 40, median: 24.5, mean: 29.4 } },
     habits: { answers: 46, unused: { n: 46, median: 1, mean: 1.6, any: 31 }, unusedChf: { n: 46, median: 14.9, mean: 21.3 }, surpriseWhen: { never: 12, month: 6, quarter: 11, year: 10, older: 5 }, surpriseAmount: { n: 28, median: 19.9, mean: 31.2 }, cancelTime: { never: 5, lt5m: 12, lt30m: 14, lt2h: 6, gt2h: 3, days: 4 } },
     moments: previewMoments(),   // made-up summaries of the feedback moments, same shape as `moments` from GET /api/results
@@ -280,7 +285,7 @@
     const path = url.split('?')[0], method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(init.body) : null, a = cur();
     if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview' });   // agentBy: the page says the agent is simulated
-    if (path === '/api/results') return json(results());
+    if (path === '/api/results') return json(url.includes('lists=1') ? lists() : results());
     if (!a) return json({ error: 'Please log in.' }, 401);
     if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a), emailVerified: !!a.emailVerified, contactOk: !!a.contactOk, deletionRequestedAt: a.deletionRequestedAt || null }); }
     // "Delete my data" (one request per account, kept here) and the /contact form's shape; nothing is sent or deleted

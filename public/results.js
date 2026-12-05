@@ -76,14 +76,31 @@
   };
   // ---- the team's lists (item: accounts and privacy): who may be e-mailed, deletion requests (done by hand), /contact messages. Team only, like the rest of this page. ----
   const when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  // The summaries above hold no e-mail address. The lists do, so they come from their own request, only when the team presses the button; shown as text.
+  let adminCode = '';
   const teamLists = (d) => {
-    const c = d.contact, dels = d.deletionRequests || [], msgs = d.contactMessages || [], unconf = (c && c.unconfirmed) || [];
+    const c = d.contact;
     if (!c) return h('span');
+    const holder = h('div', { id: 'team-lists-body' }), msg = h('p', { class: 'note', role: 'status' });
+    const btn = h('button', { class: 'btn', type: 'button' }, 'Show contact list');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; msg.textContent = 'Loading…';
+      const r = await fetch('/api/results?lists=1', { headers: { 'x-admin-code': adminCode } }).catch(() => null);
+      if (!r || !r.ok) { msg.textContent = r && r.status === 401 ? 'Wrong code.' : r && r.status === 429 ? 'Too many tries from this network today. Try again tomorrow.' : 'Not available right now.'; btn.disabled = false; return; }
+      holder.replaceChildren(listsView(c, await r.json()));
+      msg.textContent = ''; btn.remove();
+    });
     return h('div', { id: 'team-lists' },
       h('h2', { class: 'rs-sub' }, 'Contact list, deletion requests and messages'),
-      h('h3', {}, 'May be e-mailed about Subzero (' + c.list.length + ')'),
-      h('p', { class: 'note' }, c.optedIn + ' people ticked "You may e-mail me about Subzero later". Listed here once they confirmed their address with Firebase\'s link and did not ask for deletion: ' + c.unverified + ' have not confirmed yet, ' + c.deletionRequested + ' asked for deletion.'),
-      c.list.length ? table(['E-mail', 'Opted in'], c.list.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody yet.'),
+      h('p', { class: 'note' }, c.optedIn + ' people ticked "You may e-mail me about Subzero later": ' + c.unverified + ' have not confirmed their address yet, ' + c.deletionRequested + ' asked for deletion. The lists hold e-mail addresses and messages, so they are loaded only when you ask.'),
+      btn, msg, holder);
+  };
+  const listsView = (c, l) => {
+    const list = (l.contact && l.contact.list) || [], unconf = (l.contact && l.contact.unconfirmed) || [], dels = l.deletionRequests || [], msgs = l.contactMessages || [];
+    return h('div', {},
+      h('h3', {}, 'May be e-mailed about Subzero (' + list.length + ')'),
+      h('p', { class: 'note' }, 'Listed here once they confirmed their address with Firebase\'s link and did not ask for deletion: ' + c.unverified + ' have not confirmed yet, ' + c.deletionRequested + ' asked for deletion.'),
+      list.length ? table(['E-mail', 'Opted in'], list.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody yet.'),
       h('h3', {}, 'Opted in, address not confirmed (' + unconf.length + ')'),
       h('p', { class: 'note' }, 'Ticked the box but never clicked Firebase\'s confirmation link (accounts made before that e-mail existed never got one), and did not ask for deletion. The address may be mistyped or not theirs: decide for yourselves, or ask them to confirm it first.'),
       unconf.length ? table(['E-mail', 'Opted in'], unconf.map((x) => [x.email, when(x.at)])) : h('p', { class: 'note' }, 'Nobody.'),
@@ -98,8 +115,9 @@
     const r = await fetch('/api/results', { headers: { 'x-admin-code': $('code').value } }).catch(() => null);
     if (!r || !r.ok) { $('err').textContent = r && r.status === 401 ? 'Wrong code.' : r && r.status === 429 ? 'Too many tries from this network today. Try again tomorrow.' : 'Not available right now.'; $('code').setAttribute('aria-invalid', 'true'); return; }
     const d = await r.json();
+    adminCode = $('code').value;
     await loadLabels();
-    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' may be e-mailed (opted in, address confirmed), ' + ((d.contact && d.contact.unconfirmed) || []).length + ' opted in without confirming · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
+    $('sub').textContent = d.accounts + ' accounts · ' + d.contactable + ' may be e-mailed (opted in, address confirmed), ' + (d.contact ? d.contact.unconfirmed : 0) + ' opted in without confirming · groups ' + (d.balanced ? 'balanced' : 'NOT balanced');
     $('out').replaceChildren(
       h('h3', {}, 'Who clicked "Remove ads", by price (share of people who saw the offer)'),
       table(['Price (CHF / month)', 'Accounts', 'Saw offer', 'Clicked the offer', 'Reached checkout', 'Paid (test)', 'Plan ended later'], d.arms.map((a) => [a.priceChf.toFixed(2), a.accounts, a.sawOffer, pc(a.clickedOffer), pc(a.reachedCheckout), pc(a.paidTest), a.planEnded ?? 0])),

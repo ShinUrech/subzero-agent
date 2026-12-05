@@ -439,10 +439,10 @@ const contactRows = (users: readonly UserDoc[], confirmed: boolean) => users.fil
   .map((u) => ({ email: u.email, at: u.contactAt ?? u.consentAt, confirmed })).sort((a, b) => b.at - a.at);
 const contactList = (users: readonly UserDoc[]) => contactRows(users, true);
 /** `unconfirmed`: opted in but never confirmed the address (all accounts from before the confirmation e-mail existed), without a deletion request; the team decides. */
-function contactSummary(users: readonly UserDoc[]) {
-  const optedIn = users.filter((u) => u.contactOk), list = contactList(users);
-  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, list, unconfirmed: contactRows(users, false) };
-}
+const contactCounts = (users: readonly UserDoc[]) => {
+  const optedIn = users.filter((u) => u.contactOk);
+  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, unconfirmed: contactRows(users, false).length };
+};
 /** How many tries (right or wrong code) one IP gets at GET /api/results per UTC day. Counted before the code is compared, so parallel tries cannot get past it. */
 export const ADMIN_TRIES_PER_DAY = 50;
 const ipOf = (r: Request) => (r.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || r.headers.get('x-real-ip') || 'local';
@@ -456,15 +456,24 @@ const ipKey = (env: Env, use: 'contact' | 'admin', ip: string) => {
   return `${use}-ip-` + h.digest('hex').slice(0, 32);
 };
 
-/**
- * GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. Also the team's lists: who may be e-mailed, deletion requests,
- * every /contact message. These hold e-mail addresses, so ADMIN_CODE must be a long random secret (docs/HOSTED.md); each IP gets ADMIN_TRIES_PER_DAY tries a day.
- */
-export async function handleResults(request: Request, d: Deps): Promise<Response> {
+/** The team's admin code: null when it is right, else the answer to send. Every try (right or wrong, with or without ?lists=1) counts against the same daily limit per IP. */
+async function adminGate(request: Request, d: Deps): Promise<Response | null> {
   const code = d.env.ADMIN_CODE;
   if (!code) return json({ error: 'Not set up.' }, 503);
   if (!(await d.store.bumpLimit(ipKey(d.env, 'admin', ipOf(request)), new Date(d.now()).toISOString().slice(0, 10), ADMIN_TRIES_PER_DAY))) return json({ error: 'Too many tries from this network today. Try again tomorrow.' }, 429);
   if (!same(request.headers.get('x-admin-code') ?? '', code)) return json({ error: 'Wrong code.' }, 401);
+  return null;
+}
+
+/**
+ * GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. Only numbers and summaries: no e-mail address, uid or free text
+ * of a contact message (the contact counts are plain numbers). The lists with addresses are GET /api/results?lists=1 (handleResultsLists), which the page loads only when
+ * the team asks for them. Same function file on purpose: the Vercel Hobby plan allows 12 functions and api/ is full (tests/api-functions.test.ts). Each IP gets ADMIN_TRIES_PER_DAY tries a day.
+ */
+export async function handleResults(request: Request, d: Deps): Promise<Response> {
+  if (new URL(request.url).searchParams.get('lists') === '1') return handleResultsLists(request, d);
+  const denied = await adminGate(request, d);
+  if (denied) return denied;
   const [users, events] = await Promise.all([d.store.allUsers(), d.store.allEvents()]);
   const arms = ARMS.map((arm: Arm) => {
     const us = users.filter((u) => u.arm === arm), ids = new Set(us.map((u) => u.uid));
@@ -488,8 +497,19 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
     };
   });
   const sizes = arms.map((a) => a.accounts);
-  const [deletions, messages] = await Promise.all([d.store.allDeletionRequests(), d.store.allContactMessages()]);
-  return json({ accounts: users.length, contactable: contactList(users).length, contact: contactSummary(users), deletionRequests: [...deletions].sort((a, b) => b.at - a.at), contactMessages: [...messages].sort((a, b) => b.at - a.at), balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
+  return json({ accounts: users.length, contactable: contactList(users).length, contact: contactCounts(users), balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
+}
+
+/**
+ * GET /api/results?lists=1 (team only, same `x-admin-code` and the same tries limit as the summaries, never cached): the lists that hold personal data. Who may be e-mailed
+ * (opted in, address confirmed, no deletion request), the opted-in addresses not yet confirmed, deletion requests and every /contact message. The /results page asks for
+ * it only when the team presses "Show contact list". ADMIN_CODE must be a long random secret (docs/HOSTED.md).
+ */
+export async function handleResultsLists(request: Request, d: Deps): Promise<Response> {
+  const denied = await adminGate(request, d);
+  if (denied) return denied;
+  const [users, deletions, messages] = await Promise.all([d.store.allUsers(), d.store.allDeletionRequests(), d.store.allContactMessages()]);
+  return json({ contact: { list: contactList(users), unconfirmed: contactRows(users, false) }, deletionRequests: [...deletions].sort((a, b) => b.at - a.at), contactMessages: [...messages].sort((a, b) => b.at - a.at) });
 }
 
 export const CONTACT_PER_DAY = 5, CONTACT_ALL_PER_DAY = 200, CONTACT_MAX_CHARS = 2000;

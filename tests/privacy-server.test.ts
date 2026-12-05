@@ -15,6 +15,8 @@ function mk(env: Deps['env'] = { ADMIN_CODE: 'team' }) {
 }
 const req = (body: unknown, token: string | null = 'tok-u1', headers: Record<string, string> = {}) => new Request('http://x/api', { method: 'POST', body: JSON.stringify(body), headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers } });
 const results = async (deps: Deps) => (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'team' } }), deps)).json() as Promise<Record<string, any>>;
+/** The lists with e-mail addresses, deletion requests and messages: their own endpoint, not part of /api/results. */
+const lists = async (deps: Deps) => (await handleResults(new Request('http://x/api/results?lists=1', { headers: { 'x-admin-code': 'team' } }), deps)).json() as Promise<Record<string, any>>;
 
 describe('e-mail confirmation and the contact opt-in', () => {
   it('records emailVerified from the login token, also when it changes after sign-up, and stores when the opt-in was ticked', async () => {
@@ -36,11 +38,11 @@ describe('e-mail confirmation and the contact opt-in', () => {
     const { deps } = mk();
     for (const [uid, contactOk] of [['ok1', true], ['ok2', true], ['unconfirmed', true], ['gone', true], ['noopt', false]] as const) await handleSession(req({ contactOk }, 'tok-' + uid), deps);
     await handleContact(req({ kind: 'deletion' }, 'tok-gone'), deps);
-    const r = await results(deps);
+    const r = await results(deps), l = await lists(deps);
     expect(r.contactable).toBe(2);
-    expect(r.contact).toMatchObject({ optedIn: 4, unverified: 1, deletionRequested: 1 });
-    expect(r.contact.list.map((x: { email: string }) => x.email).sort()).toEqual(['ok1@example.org', 'ok2@example.org']);
-    expect(r.contact.list[0].at).toBe(NOW);
+    expect(r.contact).toEqual({ optedIn: 4, unverified: 1, deletionRequested: 1, unconfirmed: 1 });   // numbers only
+    expect(l.contact.list.map((x: { email: string }) => x.email).sort()).toEqual(['ok1@example.org', 'ok2@example.org']);
+    expect(l.contact.list[0].at).toBe(NOW);
   });
 
   it('/results also lists the opt-ins whose address was never confirmed (older accounts never got the e-mail), without the ones who asked for deletion', async () => {
@@ -50,10 +52,11 @@ describe('e-mail confirmation and the contact opt-in', () => {
     delete store.users.get('old1')!.emailVerified;                           // an account from before the confirmation e-mail: the field is missing
     delete store.users.get('old2')!.contactAt; store.users.get('old2')!.consentAt = NOW - 5000;   // no contactAt: the consent time
     await handleContact(req({ kind: 'deletion' }, 'tok-oldgone'), deps);
-    const r = await results(deps);
-    expect(r.contact.list).toEqual([{ email: 'ok1@example.org', at: NOW, confirmed: true }]);
-    expect(r.contact.unconfirmed).toEqual([{ email: 'old1@example.org', at: NOW, confirmed: false }, { email: 'old2@example.org', at: NOW - 5000, confirmed: false }]);
+    const r = await results(deps), l = await lists(deps);
+    expect(l.contact.list).toEqual([{ email: 'ok1@example.org', at: NOW, confirmed: true }]);
+    expect(l.contact.unconfirmed).toEqual([{ email: 'old1@example.org', at: NOW, confirmed: false }, { email: 'old2@example.org', at: NOW - 5000, confirmed: false }]);
     expect(r.contactable).toBe(1);
+    expect(r.contact.unconfirmed).toBe(2);
   });
 });
 
@@ -78,6 +81,46 @@ describe('GET /api/results: the admin code', () => {
   });
 });
 
+describe('GET /api/results never carries the personal lists; GET /api/results?lists=1 does, behind the same code and limit', () => {
+  const ask = (deps: Deps, path: 'results' | 'results-lists', code: string, ip = '7.7.7.7') => handleResults(new Request('http://x/api/results' + (path === 'results' ? '' : '?lists=1'), { headers: { 'x-admin-code': code, 'x-forwarded-for': ip } }), deps);
+  async function seeded() {
+    verified = new Set(['ok1']);
+    const m = mk();
+    for (const [uid, contactOk] of [['ok1', true], ['old1', true]] as const) await handleSession(req({ contactOk }, 'tok-' + uid), m.deps);
+    await handleContact(req({ kind: 'deletion' }, 'tok-ok1'), m.deps);
+    await handleContact(req({ kind: 'message', message: 'Please call me about the offer', replyTo: 'reply@elsewhere.example' }, 'tok-old1'), m.deps);
+    return m;
+  }
+  it('the summary payload has no e-mail address, uid or message text, in any field', async () => {
+    const { deps } = await seeded();
+    const text = await (await ask(deps, 'results', 'team')).text();
+    for (const secret of ['@', 'example.org', 'elsewhere', 'Please call me', 'ok1', 'old1']) expect(text).not.toContain(secret);
+  });
+  it('the lists are team only, with the same wrong-code answer, not cached, and 503 when no code is set up', async () => {
+    const { deps } = await seeded();
+    const no = await ask(deps, 'results-lists', 'wrong');
+    expect(no.status).toBe(401);
+    expect(await no.json()).toEqual({ error: 'Wrong code.' });
+    expect((await handleResults(new Request('http://x/api/results?lists=1'), deps)).status).toBe(401);
+    const yes = await ask(deps, 'results-lists', 'team');
+    expect(yes.status).toBe(200);
+    expect(yes.headers.get('cache-control')).toBe('no-store');
+    const l = await yes.json() as Record<string, any>;
+    expect(l.deletionRequests.map((x: { email: string }) => x.email)).toEqual(['ok1@example.org']);
+    expect(l.contactMessages.map((x: { message: string }) => x.message)).toEqual(['Please call me about the offer']);
+    expect(l.contact.unconfirmed.map((x: { email: string }) => x.email)).toEqual(['old1@example.org']);
+    expect((await handleResults(new Request('http://x/api/results?lists=1', { headers: { 'x-admin-code': 'x' } }), mk({}).deps)).status).toBe(503);
+  });
+  it('both endpoints draw on one daily limit per IP, and the lists are refused once it is used up', async () => {
+    const { deps } = await seeded();
+    for (let i = 0; i < ADMIN_TRIES_PER_DAY - 1; i++) expect((await ask(deps, i % 2 ? 'results' : 'results-lists', 'guess' + i)).status).toBe(401);
+    expect((await ask(deps, 'results-lists', 'team')).status).toBe(200);
+    expect((await ask(deps, 'results-lists', 'team')).status).toBe(429);
+    expect((await ask(deps, 'results', 'team')).status).toBe(429);
+    expect((await ask(deps, 'results-lists', 'team', '8.8.8.8')).status).toBe(200);
+  });
+});
+
 describe('"Delete my data": a request to the team, never an automatic deletion', () => {
   it('needs a login, is recorded once per account, marks the account, and deletes nothing', async () => {
     verified = new Set();
@@ -95,8 +138,7 @@ describe('"Delete my data": a request to the team, never an automatic deletion',
     expect(await store.getSubs('u1')).toHaveLength(1);                     // nothing was deleted
     const s = await (await handleSession(req({}), deps)).json() as Record<string, unknown>;
     expect(s.deletionRequestedAt).toBe(NOW);                                 // the account menu shows it
-    const r = await results(deps);
-    expect(r.deletionRequests).toEqual([{ uid: 'u1', email: 'u1@example.org', at: NOW }]);
+    expect((await lists(deps)).deletionRequests).toEqual([{ uid: 'u1', email: 'u1@example.org', at: NOW }]);
   });
 });
 
@@ -109,7 +151,7 @@ describe('POST /api/contact (the /contact form)', () => {
     expect(store.messages).toHaveLength(0);
   });
 
-  it('stores a message without a login, links it to the account when logged in, and shows the newest first on /results', async () => {
+  it('stores a message without a login, links it to the account when logged in, and shows the newest first on /results (in the lists)', async () => {
     const { deps, store, setNow } = mk();
     expect((await handleContact(req({ kind: 'message', message: ' Hello team ', replyTo: 'me@example.com' }, null, { 'x-forwarded-for': '1.2.3.4' }), deps)).status).toBe(200);
     setNow(NOW + 1000);
@@ -119,7 +161,7 @@ describe('POST /api/contact (the /contact form)', () => {
       { at: NOW + 1000, uid: 'u9', accountEmail: 'u9@example.org', replyTo: null, message: 'From my account' },
     ]);
     expect([...store.limits.keys()].join(' ')).not.toContain('1.2.3.4');   // the limit key is a hash, never the IP itself
-    const r = await results(deps);
+    const r = await lists(deps);
     expect(r.contactMessages.map((m: { message: string }) => m.message)).toEqual(['From my account', 'Hello team']);
     expect((await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'wrong' } }), deps)).status).toBe(401);
   });
@@ -144,7 +186,7 @@ describe('POST /api/contact (the /contact form)', () => {
     expect((await send('10.2.0.1')).status).toBe(429);                      // a fresh IP without a login: the shared pool is used up
     expect((await send('10.2.0.2', 'tok-u5')).status).toBe(200);            // logged in: its own limits only
     expect(store.limits.has('contact-all_2026-12-05')).toBe(false);
-    const r = await results(deps);
+    const r = await lists(deps);
     expect(r.contactMessages).toHaveLength(CONTACT_ALL_PER_DAY + 1);        // nothing cut: the oldest message is still shown
     expect(r.contactMessages.filter((m: { uid: string | null }) => m.uid === 'u5')).toHaveLength(1);
   });

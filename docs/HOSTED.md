@@ -25,7 +25,7 @@ Rules of the pricing experiment: `docs/EXPERIMENT.md`.
 | FIREBASE_WEB_API_KEY, FIREBASE_SERVICE_ACCOUNT | login and the database |
 | STRIPE_SECRET_KEY, STRIPE_PRICE_P290/P390/P590, STRIPE_WEBHOOK_SECRET | test checkout and "ads off" |
 | ANTHROPIC_API_KEY or AI_BASE_URL + AI_MODEL + AI_API_KEY | reading the statement |
-| ADMIN_CODE | the team results page. Use a long random secret (for example `openssl rand -hex 24`): `/api/results` returns e-mail addresses, deletion requests and contact messages. Each IP gets 50 tries a day (right or wrong code; `ADMIN_TRIES_PER_DAY`) |
+| ADMIN_CODE | the team results page. Use a long random secret (for example `openssl rand -hex 24`): `/api/results?lists=1` returns e-mail addresses, deletion requests and contact messages (`/api/results` holds numbers only). Both endpoints share one limit: each IP gets 50 tries a day (right or wrong code, either endpoint; `ADMIN_TRIES_PER_DAY`) |
 | IP_KEY_SECRET (optional) | a long random secret for the daily counts per IP (contact form, admin code): the IP is stored as an HMAC with it. Without it the key is a plain SHA-256 of the IP, which can be reversed by hashing every IPv4 address |
 | KERNEL_API_KEY or BROWSERBASE_API_KEY, + ANTHROPIC_API_KEY (optional BROWSERBASE_PROJECT_ID, AGENT_API_MODEL, AGENT_RUNS_PER_DAY) | the hosted cancel agent |
 

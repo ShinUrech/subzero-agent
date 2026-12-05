@@ -33,8 +33,8 @@ beforeAll(async () => {
   ev('u1', 'm_final', { nps: 9, pmf: 'very', l_easy: 5, open_one_thing: 'Cancel for me.', forced: false });
   ev('u3', 'm_final', { nps: 4, pmf: 'not', l_easy: 3, forced: true });
   server = createServer(async (rq, rs) => {
-    const raw = (rq.url ?? '/').split('?')[0]!;
-    if (raw === '/api/results') { const r = await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': String(rq.headers['x-admin-code'] ?? '') } }), deps); rs.writeHead(r.status, { 'content-type': 'application/json' }); rs.end(await r.text()); return; }
+    const raw = (rq.url ?? '/').split('?')[0]!, query = (rq.url ?? '').includes('?') ? '?' + (rq.url ?? '').split('?')[1] : '';
+    if (raw === '/api/results') { const r = await handleResults(new Request('http://x/api/results' + query, { headers: { 'x-admin-code': String(rq.headers['x-admin-code'] ?? '') } }), deps); rs.writeHead(r.status, { 'content-type': 'application/json' }); rs.end(await r.text()); return; }
     const path = raw === '/results' ? '/results.html' : raw === '/preview-results' ? '/preview-results.html' : raw;
     const file = join(process.cwd(), 'public', path);
     if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
@@ -80,6 +80,22 @@ describe('team page: feedback summaries', () => {
     expect(t).toContain('Final feedback: 2 answered (1 early, 1 when it became mandatory)');
     expect(t).toContain('Cancel for me.');
     expect(await p.locator('body').innerText()).not.toContain('secret.example');
+    expect(errors).toEqual([]);
+  });
+
+  it('the e-mail addresses come only when "Show contact list" is pressed, from their own request, and are shown as plain text', async () => {
+    const { p, errors } = await open('/results');
+    const asked: string[] = [];
+    p.on('request', (r) => { if (r.url().includes('/api/')) asked.push(new URL(r.url()).pathname + new URL(r.url()).search); });
+    await p.locator('#code').fill('sesame'); await p.locator('#code').press('Enter');
+    await p.getByText('Feedback from the test users').waitFor();
+    expect(asked).toEqual(['/api/results']);                                        // the page load asked for the summaries only
+    expect(await p.locator('body').innerText()).not.toContain('secret.example');
+    await p.getByRole('button', { name: 'Show contact list' }).click();
+    await p.locator('#team-lists-body table').first().waitFor();
+    expect(asked).toEqual(['/api/results', '/api/results?lists=1']);
+    expect(await p.locator('#team-lists-body').innerText()).toContain('u1@secret.example');   // opted in, address not confirmed
+    expect(await p.getByRole('button', { name: 'Show contact list' }).count()).toBe(0);
     expect(errors).toEqual([]);
   });
 

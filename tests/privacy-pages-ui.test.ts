@@ -223,6 +223,9 @@ describe('/preview simulates the same', () => {
     const { p, errors } = await page();
     await p.goto(base + '/preview-results');
     await p.locator('#team-lists').waitFor();
+    expect(await p.locator('#team-lists').innerText()).not.toContain('example.org');   // the summaries come without addresses: the lists load when asked
+    await p.getByRole('button', { name: 'Show contact list' }).click();
+    await p.locator('#team-lists-body h3').first().waitFor();
     const t = await p.locator('#team-lists').innerText();
     expect(t).toContain('May be e-mailed about Subzero (3)');
     expect(t).toContain('ada@example.org');
