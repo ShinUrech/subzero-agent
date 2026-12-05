@@ -65,7 +65,8 @@ An event is `{ type, props }`; the request body is at most 4000 characters. The 
 - `m_final` (without `skipped: true`) also calls `store.setFinal(uid, now)` once for the signed-in account (not again if `finalAt` is already set).
 
 ## The session answer (`POST /api/session`)
-`{ email, arm, priceChf, adFree, variant, done, finalAt, finalRequired, finalForceFrom }`
+`{ email, arm, priceChf, adFree, variant, done, finalAt, finalRequired, finalForceFrom, emailVerified, contactOk, deletionRequestedAt }`
+- `emailVerified` (the login token's claim, recorded on the account), `contactOk` (the sign-up opt-in), `deletionRequestedAt` (ms or `null`): for the account menu, see `docs/EXPERIMENT.md` (Privacy and ethics).
 - `variant`: `'review'` or `'summary'`, assigned once per account at sign-up (balanced, independent of the price group). Accounts from before it existed get a stable one from their id (not stored).
 - `done`: moment ids, see above. `finalAt`: ms since 1970 or `null`.
 - `finalRequired`: the final feedback is mandatory now: the env var `FINAL_SURVEY_FORCE_FROM` is a valid date that has passed, and the account has not answered. Date-only means the start of that day in Europe/Zurich; a date-time without offset is Zurich time too; with `Z` or `+hh:mm` it is exact; unset, empty or invalid means never. `finalForceFrom`: the instant in ms, or `null`. (`src/experiment/final-survey.ts`: `parseForceFrom`, `isFinalRequired`, default export `finalSurveyConfig(env)`.)

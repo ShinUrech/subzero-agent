@@ -2,7 +2,7 @@
  * Endpoint logic for the hosted experiment. Each handler takes a Web `Request` and returns a `Response`, with its dependencies
  * (store, token check, fetch, clock, env) passed in, so it runs the same on Vercel and in tests. Request bodies are never logged.
  */
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { handleAudit, type ModelCall } from '../hosted/audit-handler.js';
 import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
 import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
@@ -16,7 +16,8 @@ import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_L
 import { AgentLimit, type AgentKit } from '../hosted/agent-types.js';
 import { BrowserBusy } from '../hosted/browserbase.js';
 
-export type Verifier = (idToken: string) => Promise<{ uid: string; email: string } | null>;
+/** emailVerified: the token's `email_verified` claim (absent in tests that do not care). */
+export type Verifier = (idToken: string) => Promise<{ uid: string; email: string; emailVerified?: boolean } | null>;
 export interface Env { [k: string]: string | undefined }
 /** sheet: the pilot's Google Sheet (SHEETS_WEBHOOK_URL + SHEETS_SECRET); each answer is also copied there, one row per account (src/experiment/sheet-row.ts). */
 /** defer: keeps work going after the response is sent (Vercel's waitUntil); without it the work is awaited before answering (tests, local). */
@@ -44,16 +45,20 @@ const readJson = async (request: Request, max = 20_000): Promise<Record<string, 
  * Also what the feedback moments need (docs/MOMENTS.md): `variant` (privacy screen, review|summary), `done` (moments already answered or skipped, derived
  * from this account's events so it survives devices), `finalAt` (when the final feedback was answered, or null), `finalRequired` (mandatory now) and
  * `finalForceFrom` (ms since 1970 from FINAL_SURVEY_FORCE_FROM, or null).
+ * Account menu: `emailVerified` (from the login token, recorded on the account), `contactOk` (the sign-up opt-in), `deletionRequestedAt` (ms, or null).
  */
 export async function handleSession(request: Request, d: Deps): Promise<Response> {
   const who = await authenticate(request, d.verify);
   if (!who) return json({ error: 'Please log in.' }, 401);
   const body = await readJson(request, 2000);
-  const user = await d.store.getOrCreateUser({ uid: who.uid, email: who.email, contactOk: body?.contactOk === true, now: d.now() });
+  const user = await d.store.getOrCreateUser({ uid: who.uid, email: who.email, contactOk: body?.contactOk === true, emailVerified: who.emailVerified === true, now: d.now() });
+  // The verification link was clicked since the last visit (the claim changes with the next login token): kept on the account, it decides who is contactable.
+  if (typeof who.emailVerified === 'boolean' && who.emailVerified !== (user.emailVerified === true)) { await d.store.setEmailVerified(who.uid, who.emailVerified); user.emailVerified = who.emailVerified; }
   const done = doneMoments(await d.store.userEvents(who.uid), user), { forceFromMs } = finalSurveyConfig(d.env);
   // Accounts from before the privacy screens were tested have no variant yet: a stable one from the account id (not stored, not counted in the balance).
   const variant = user.variant ?? pickVariant(Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Record<(typeof VARIANTS)[number], number>, who.uid);
-  return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs });
+  return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs,
+    emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null });
 }
 
 const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
@@ -369,7 +374,20 @@ export function momentsSummary(users: readonly UserDoc[], events: Ev[], forceFro
   return { signup: signupSummary(events), privacy: privacySummary(users, events), results: resultsSummary(events), cancel: cancelSummary(events), price: priceSummary(users, events), final: finalSummary(events, forceFromMs) };
 }
 
-/** GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. */
+/**
+ * Who may be e-mailed about Subzero: ticked "You may e-mail me about Subzero later" at sign-up, confirmed the address (Firebase's verification link),
+ * and has not asked for deletion. Newest first.
+ */
+const contactList = (users: readonly UserDoc[]) => users.filter((u) => u.contactOk && u.emailVerified === true && u.deletionRequestedAt == null)
+  .map((u) => ({ email: u.email, at: u.contactAt ?? u.consentAt })).sort((a, b) => b.at - a.at);
+function contactSummary(users: readonly UserDoc[]) {
+  const optedIn = users.filter((u) => u.contactOk), list = contactList(users);
+  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, list };
+}
+/** How many /contact messages GET /api/results returns (newest first). */
+export const CONTACT_SHOWN = 200;
+
+/** GET /api/results (team only, `x-admin-code`): the numbers the experiment is about, per price group. Also the team's lists: who may be e-mailed, deletion requests, /contact messages. */
 export async function handleResults(request: Request, d: Deps): Promise<Response> {
   const code = d.env.ADMIN_CODE;
   if (!code) return json({ error: 'Not set up.' }, 503);
@@ -395,7 +413,46 @@ export async function handleResults(request: Request, d: Deps): Promise<Response
     };
   });
   const sizes = arms.map((a) => a.accounts);
-  return json({ accounts: users.length, contactable: users.filter((u) => u.contactOk).length, balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
+  const [deletions, messages] = await Promise.all([d.store.allDeletionRequests(), d.store.allContactMessages()]);
+  return json({ accounts: users.length, contactable: contactList(users).length, contact: contactSummary(users), deletionRequests: [...deletions].sort((a, b) => b.at - a.at), contactMessages: [...messages].sort((a, b) => b.at - a.at).slice(0, CONTACT_SHOWN), balanced: Math.max(...sizes) - Math.min(...sizes) <= 1, arms, guess: guessSummary(events), habits: habitsSummary(events), moments: momentsSummary(users, events, finalSurveyConfig(d.env).forceFromMs) });
+}
+
+export const CONTACT_PER_DAY = 5, CONTACT_ALL_PER_DAY = 200, CONTACT_MAX_CHARS = 2000;
+const ipOf = (r: Request) => (r.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || r.headers.get('x-real-ip') || 'local';
+/** The key of the contact form's limit per IP: a one-way hash, so the address itself is never stored. */
+const ipKey = (ip: string) => 'contact-ip-' + createHash('sha256').update('subzero-contact:' + ip).digest('hex').slice(0, 32);
+const EMAIL = /^[^\s@<>()]{1,64}@[^\s@<>()]{1,180}\.[^\s@<>()]{2,}$/;
+
+/**
+ * POST /api/contact: writing to the team. Nothing here deletes anything.
+ *  - { kind: 'deletion' } (logged in): "Delete my data" records one request per account (deletionRequests/{uid}); the team deletes the account and its data by hand.
+ *    A second call answers with the first request (`already: true`).
+ *  - { kind: 'message', message, replyTo? } (login optional): a message from /contact (contactMessages). At most CONTACT_PER_DAY a day per IP, and per account when
+ *    logged in, and CONTACT_ALL_PER_DAY for the whole site. The message is linked to the account when the sender is logged in.
+ */
+export async function handleContact(request: Request, d: Deps): Promise<Response> {
+  const b = await readJson(request, 8000);
+  if (!b) return json({ error: 'Bad request.' }, 400);
+  const who = request.headers.get('authorization') ? await authenticate(request, d.verify) : null;
+  const now = d.now(), day = new Date(now).toISOString().slice(0, 10);
+  if (b.kind === 'deletion') {
+    if (!who) return json({ error: 'Please log in.' }, 401);
+    const user = await d.store.getUser(who.uid);
+    const r = await d.store.requestDeletion({ uid: who.uid, email: user?.email || who.email, at: now });
+    return json({ ok: true, requestedAt: r.at, already: !r.created });
+  }
+  if (b.kind !== 'message') return json({ error: 'Bad request.' }, 400);
+  const message = typeof b.message === 'string' ? b.message.trim() : '';
+  if (!message) return json({ error: 'Write a message first.' }, 400);
+  if (message.length > CONTACT_MAX_CHARS) return json({ error: `That message is too long (${CONTACT_MAX_CHARS} characters at most).` }, 400);
+  const replyTo = typeof b.replyTo === 'string' ? b.replyTo.trim() : '';
+  if (replyTo && (replyTo.length > 254 || !EMAIL.test(replyTo))) return json({ error: 'Enter a valid e-mail address, or leave it empty.' }, 400);
+  const tooMany = () => json({ error: 'Too many messages today. Try again tomorrow.' }, 429);
+  if (!(await d.store.bumpLimit(ipKey(ipOf(request)), day, CONTACT_PER_DAY))) return tooMany();
+  if (who && !(await d.store.bumpLimit('contact-uid-' + who.uid, day, CONTACT_PER_DAY))) return tooMany();
+  if (!(await d.store.bumpLimit('contact-all', day, CONTACT_ALL_PER_DAY))) return tooMany();
+  await d.store.addContactMessage({ at: now, uid: who?.uid ?? null, accountEmail: who?.email || null, replyTo: replyTo || null, message });
+  return json({ ok: true });
 }
 
 /**

@@ -51,6 +51,10 @@ body .total b { color:var(--ink); font:var(--fw-strong) var(--fs-lead) var(--fon
 body .foot { position:relative; margin:var(--s6) 0 0; padding:var(--s5) 0; text-align:left; color:var(--ink2); font-size:var(--fs-s); letter-spacing:0; }
 body .foot::before { top:0; border-top:1px solid var(--line-strong); }
 body .foot:empty { display:none; }
+/* Links to /privacy and /contact under the footer text (every product page). 44px tall targets. */
+body .legal { display:flex; flex-wrap:wrap; gap:0 var(--s4); margin:0 0 var(--s5); font-size:var(--fs-s); }
+body .legal a { display:inline-flex; align-items:center; min-height:var(--tap); color:var(--ink2); text-decoration:underline; text-underline-offset:.2em; }
+@media (hover:hover) { body .legal a:hover { color:var(--brand); } }
 
 /* ---- buttons: solid brand primary (white text 6.2:1), outlined secondary, ghost (text only). Small radius, 44px tall (48px for a main action). Class names are for new markup; the existing
    .btns button / .act / .btnlink keep their own files and get the same look from the tokens. ---- */

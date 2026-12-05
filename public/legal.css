@@ -1,0 +1,17 @@
+/* /privacy and /contact: plain reading pages on the shared tokens (base.css, dash.css). */
+.legal-page .logo { text-decoration:none; }
+.legal-text { max-width:68ch; color:var(--ink); font-size:var(--fs-m); line-height:1.6; }
+.legal-text h2 { margin:var(--s6) 0 var(--s2); font-size:var(--fs-l); font-weight:var(--fw-strong); letter-spacing:-.01em; }
+.legal-text h2:first-child { margin-top:0; }
+.legal-text p, .legal-text ul { margin:0 0 var(--s3); }
+.legal-text ul { padding-left:1.2em; }
+.legal-text li { margin:0 0 var(--s2); }
+.legal-text a, .ct-form a { color:var(--brand); }
+.ct-form { display:grid; gap:var(--s3); max-width:40rem; }
+.ct-form label { font-weight:var(--fw-ui); color:var(--ink); }
+.ct-form textarea, .ct-form input { width:100%; box-sizing:border-box; min-height:var(--tap); padding:var(--s2) var(--s3); border:1px solid var(--line-strong); border-radius:var(--r-s); font:inherit; color:var(--ink); background:#fff; }
+.ct-form textarea { min-height:10rem; resize:vertical; }
+.ct-form .hint { margin:0; color:var(--ink2); font-size:var(--fs-s); }
+.ct-form .err { min-height:1.4em; margin:0; color:var(--ink); font-size:var(--fs-s); }
+.ct-form .err.is-ok { color:var(--brand); }
+.ct-form button { justify-self:start; }

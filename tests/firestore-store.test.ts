@@ -53,4 +53,25 @@ describe('FirestoreStore (against a stand-in for Firestore)', () => {
     expect(data.get('users/u1')).toMatchObject({ uid: 'u1', email: 'a@x.org', finalAt: 99, adFree: true });
     expect((await s.allEvents()).length).toBe(USER_EVENTS_MAX + 7);
   });
+
+  it('privacy: the opt-in time and emailVerified at sign-up, one deletion request per account that marks it (and never a half-empty account), daily limits, contact messages', async () => {
+    const { db, data } = fakeDb(), s = new FirestoreStore(db);
+    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: true, emailVerified: false, now: 5 });
+    expect(data.get('users/u1')).toMatchObject({ contactOk: true, contactAt: 5, emailVerified: false });
+    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: false, now: 6 });
+    expect('contactAt' in data.get('users/u2')!).toBe(false);   // Firestore refuses undefined values: the field is left out
+    await s.setEmailVerified('u1', true);
+    expect(data.get('users/u1')!.emailVerified).toBe(true);
+    expect(await s.requestDeletion({ uid: 'u1', email: 'a@x.org', at: 10 })).toEqual({ at: 10, created: true });
+    expect(await s.requestDeletion({ uid: 'u1', email: 'a@x.org', at: 20 })).toEqual({ at: 10, created: false });
+    expect(data.get('users/u1')).toMatchObject({ email: 'a@x.org', deletionRequestedAt: 10 });
+    await s.requestDeletion({ uid: 'ghost', email: 'g@x.org', at: 30 });
+    expect(data.has('users/ghost')).toBe(false);
+    expect((await s.allDeletionRequests()).map((r) => r.uid).sort()).toEqual(['ghost', 'u1']);
+    expect(data.get('users/u1')).toBeDefined();                  // a request deletes nothing
+    expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(true); expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(true);
+    expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(false); expect(await s.bumpLimit('k', '2026-12-06', 2)).toBe(true);
+    await s.addContactMessage({ at: 1, uid: null, accountEmail: null, replyTo: null, message: 'hi' });
+    expect(await s.allContactMessages()).toEqual([{ at: 1, uid: null, accountEmail: null, replyTo: null, message: 'hi' }]);
+  });
 });

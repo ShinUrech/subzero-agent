@@ -1,6 +1,21 @@
 import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
 
-export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number }
+/**
+ * contactOk / contactAt: the optional "You may e-mail me about Subzero later" box at sign-up, and when it was ticked.
+ * emailVerified: the `email_verified` claim of the latest login token seen (Firebase's verification e-mail is sent at sign-up; nothing is blocked without it).
+ * deletionRequestedAt: when the account asked the team to delete its data ("Delete my data"); the team deletes by hand, nothing is deleted automatically.
+ */
+export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number }
+/** One per account (collection deletionRequests/{uid}): the team deletes the account and its data by hand. */
+export interface DeletionRequest { uid: string; email: string; at: number }
+/** A message from the /contact form (collection contactMessages). uid/accountEmail only when the sender was logged in; replyTo only when typed. */
+export interface ContactMessage { at: number; uid: string | null; accountEmail: string | null; replyTo: string | null; message: string }
+export interface NewUser { uid: string; email: string; contactOk: boolean; emailVerified?: boolean; now: number }
+/** The account fields set at sign-up (contactAt only when the box was ticked: Firestore refuses undefined values). */
+export const newUserDoc = (i: NewUser, arm: Arm, variant: Variant): UserDoc => ({
+  uid: i.uid, email: i.email, arm, adFree: false, contactOk: i.contactOk, ...(i.contactOk ? { contactAt: i.now } : {}), emailVerified: i.emailVerified === true,
+  consentAt: i.now, createdAt: i.now, variant,
+});
 export type EventProps = Record<string, string | number | boolean | null>;
 export interface EventDoc { uid: string; arm: Arm; type: string; ts: number; props: EventProps }
 /** What we keep of a user's subscriptions: names, prices, cycle. Never the bank statement. */
@@ -8,9 +23,18 @@ export interface SubRow { name: string; amount: number; cycle: 'month' | 'year';
 
 export interface Store {
   /** Creates the account on first call and puts it in the smallest price group (random among ties). Later calls return it unchanged. */
-  getOrCreateUser(init: { uid: string; email: string; contactOk: boolean; now: number }): Promise<UserDoc>;
+  getOrCreateUser(init: NewUser): Promise<UserDoc>;
   getUser(uid: string): Promise<UserDoc | null>;
   setAdFree(uid: string, value: boolean): Promise<void>;
+  /** The login token says the e-mail address was confirmed (or no longer is). */
+  setEmailVerified(uid: string, value: boolean): Promise<void>;
+  /** Records the account's deletion request once (later calls return the first one, created: false) and marks the account. Never deletes anything. */
+  requestDeletion(r: DeletionRequest): Promise<{ at: number; created: boolean }>;
+  allDeletionRequests(): Promise<DeletionRequest[]>;
+  /** Counts one use of `key` for the day; false when `max` is used up (the contact form's limit per account and per IP). */
+  bumpLimit(key: string, day: string, max: number): Promise<boolean>;
+  addContactMessage(m: ContactMessage): Promise<void>;
+  allContactMessages(): Promise<ContactMessage[]>;
   /** The final feedback was answered (at this time). */
   setFinal(uid: string, at: number): Promise<void>;
   /** Counts one statement read for the day; false when the daily cap is used up. */
@@ -43,21 +67,39 @@ export const pickVariant = (counts: Record<Variant, number>, uid: string): Varia
 /** In-memory store: used by the tests, and handy for running the site locally without Firebase. */
 export class MemoryStore implements Store {
   users = new Map<string, UserDoc>(); events: EventDoc[] = []; subs = new Map<string, SubRow[]>();
+  deletions = new Map<string, DeletionRequest>(); limits = new Map<string, number>(); messages: ContactMessage[] = [];
   constructor(private rand: () => number = Math.random) {}
-  async getOrCreateUser(i: { uid: string; email: string; contactOk: boolean; now: number }) {
+  async getOrCreateUser(i: NewUser) {
     const have = this.users.get(i.uid);
     if (have) return have;
     const counts = Object.fromEntries(ARMS.map((a) => [a, 0])) as Record<Arm, number>;
     for (const u of this.users.values()) counts[u.arm]++;
     const vc = Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Record<Variant, number>;
     for (const u of this.users.values()) if (u.variant) vc[u.variant]++;
-    const u: UserDoc = { uid: i.uid, email: i.email, arm: pickArm(counts, this.rand), adFree: false, contactOk: i.contactOk, consentAt: i.now, createdAt: i.now, variant: pickVariant(vc, i.uid) };
+    const u = newUserDoc(i, pickArm(counts, this.rand), pickVariant(vc, i.uid));
     this.users.set(i.uid, u);
     return u;
   }
   async getUser(uid: string) { return this.users.get(uid) ?? null; }
   async setAdFree(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.adFree = v; }
   async setFinal(uid: string, at: number) { const u = this.users.get(uid); if (u) u.finalAt = at; }
+  async setEmailVerified(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.emailVerified = v; }
+  async requestDeletion(r: DeletionRequest) {
+    const have = this.deletions.get(r.uid);
+    if (have) return { at: have.at, created: false };
+    this.deletions.set(r.uid, { ...r });
+    const u = this.users.get(r.uid); if (u) u.deletionRequestedAt = r.at;
+    return { at: r.at, created: true };
+  }
+  async allDeletionRequests() { return [...this.deletions.values()]; }
+  async bumpLimit(key: string, day: string, max: number) {
+    const k = `${key}_${day}`, n = this.limits.get(k) ?? 0;
+    if (n >= max) return false;
+    this.limits.set(k, n + 1);
+    return true;
+  }
+  async addContactMessage(m: ContactMessage) { this.messages.push({ ...m }); }
+  async allContactMessages() { return [...this.messages]; }
   async bumpAudit(uid: string, day: string, max: number) {
     const u = this.users.get(uid); if (!u) return false;
     const n = u.auditDay === day ? (u.auditCount ?? 0) : 0;

@@ -1,16 +1,18 @@
 /**
  * Firestore implementation of the store, through the Admin SDK (server only: the browser never talks to Firestore).
- * Collections: users/{uid}, subs/{uid}, events/{auto}, meta/arms (counters for balanced assignment: one per price group, pv_review and pv_summary for the privacy screens).
+ * Collections: users/{uid}, subs/{uid}, events/{auto}, meta/arms (counters for balanced assignment: one per price group, pv_review and pv_summary for the privacy screens),
+ * deletionRequests/{uid} (one per account, "Delete my data"), contactMessages/{auto} (the /contact form), limits/{key}_{day} (the contact form's daily counters).
+ * Nothing here deletes data: deletion requests are handled by the team, by hand.
  * Security rules should deny all client access: `allow read, write: if false;`
  * Tested against the Firestore emulator (npm run test:emulator, tests/firestore-store.emulator.test.ts) and a stand-in (tests/firestore-store.test.ts); never against a real project.
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
-import { pickArm, pickVariant, USER_EVENTS_MAX, type EventDoc, type Store, type SubRow, type UserDoc } from './store.js';
+import { newUserDoc, pickArm, pickVariant, USER_EVENTS_MAX, type ContactMessage, type DeletionRequest, type EventDoc, type NewUser, type Store, type SubRow, type UserDoc } from './store.js';
 
 export class FirestoreStore implements Store {
   constructor(private db: Firestore) {}
-  async getOrCreateUser(i: { uid: string; email: string; contactOk: boolean; now: number }): Promise<UserDoc> {
+  async getOrCreateUser(i: NewUser): Promise<UserDoc> {
     const uref = this.db.collection('users').doc(i.uid), mref = this.db.collection('meta').doc('arms');
     return this.db.runTransaction(async (t) => {
       const have = await t.get(uref);
@@ -20,7 +22,7 @@ export class FirestoreStore implements Store {
       const arm = pickArm(counts);
       const vc = Object.fromEntries(VARIANTS.map((v) => [v, Number(m[`pv_${v}`] ?? 0)])) as Record<Variant, number>;
       const variant = pickVariant(vc, i.uid);
-      const doc: UserDoc = { uid: i.uid, email: i.email, arm, adFree: false, contactOk: i.contactOk, consentAt: i.now, createdAt: i.now, variant };
+      const doc = newUserDoc(i, arm, variant);
       t.set(mref, { ...counts, [arm]: counts[arm] + 1, [`pv_${variant}`]: vc[variant] + 1 }, { merge: true });   // merge: the other privacy-screen counter must survive
       t.set(uref, doc);
       return doc;
@@ -33,6 +35,30 @@ export class FirestoreStore implements Store {
   }
   async setAdFree(uid: string, value: boolean) { await this.patchUser(uid, { adFree: value }); }
   async setFinal(uid: string, at: number) { await this.patchUser(uid, { finalAt: at }); }
+  async setEmailVerified(uid: string, value: boolean) { await this.patchUser(uid, { emailVerified: value }); }
+  /** In a transaction, so two clicks at once still make one request. The account is marked only if it exists (no half-empty account document). */
+  async requestDeletion(r: DeletionRequest) {
+    const ref = this.db.collection('deletionRequests').doc(r.uid), uref = this.db.collection('users').doc(r.uid);
+    return this.db.runTransaction(async (t) => {
+      const have = await t.get(ref), user = await t.get(uref);
+      if (have.exists) return { at: Number((have.data() as DeletionRequest).at), created: false };
+      t.set(ref, { uid: r.uid, email: r.email, at: r.at });
+      if (user.exists) t.set(uref, { deletionRequestedAt: r.at }, { merge: true });
+      return { at: r.at, created: true };
+    });
+  }
+  async allDeletionRequests() { return (await this.db.collection('deletionRequests').get()).docs.map((d) => d.data() as DeletionRequest); }
+  async bumpLimit(key: string, day: string, max: number) {
+    const ref = this.db.collection('limits').doc(`${key}_${day}`);
+    return this.db.runTransaction(async (t) => {
+      const n = Number((await t.get(ref)).data()?.n ?? 0);
+      if (n >= max) return false;
+      t.set(ref, { day, n: n + 1 });
+      return true;
+    });
+  }
+  async addContactMessage(m: ContactMessage) { await this.db.collection('contactMessages').add(m); }
+  async allContactMessages() { return (await this.db.collection('contactMessages').get()).docs.map((d) => d.data() as ContactMessage); }
   async bumpAudit(uid: string, day: string, max: number) {
     const ref = this.db.collection('users').doc(uid);
     return this.db.runTransaction(async (t) => {

@@ -82,3 +82,5 @@ html.is-auth .auth .alt a { color:var(--brand); font-weight:500; text-decoration
 html.is-auth #test-acct { max-width:none !important; margin:0 !important; border-radius:var(--r-s) !important; }
 
 @media (prefers-reduced-motion:reduce) { html.is-auth .authform input { transition:none; } }
+html.is-auth .auth-more { margin:calc(-1 * var(--s2)) 0 0; font-size:var(--fs-s); }
+html.is-auth .auth-more a { display:inline-flex; align-items:center; min-height:var(--tap); color:var(--brand); }
