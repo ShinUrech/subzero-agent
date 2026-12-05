@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { cleanRecord } from '../study/fields.js';
 import type { StudyStore } from '../study/handler.js';
 import { PRICE_CHF, VARIANTS } from './plans.js';
-import { pickVariant, type EventDoc, type EventProps, type Store, type UserDoc } from './store.js';
+import { pickVariant, type EventDoc, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 
 /** Row id in the sheet: "mvp-" and 24 hex characters of sha256(uid). The sheet script accepts [a-z0-9-]{8,40}. */
 export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('subzero-mvp:' + uid).digest('hex').slice(0, 24);
@@ -66,7 +66,7 @@ const MANAGED = [...new Set([
   'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
   'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
   'mvp_agent_runs', 'mvp_agent_finished', 'mvp_agent_last', 'mvp_agent_minutes', 'mvp_agent_cost_usd',
-  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total', 'email', 'mvp_contact_ok',
+  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total', 'email', 'mvp_contact_ok', 'mvp_subs', 'mvp_subs_count', 'mvp_subs_manual',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -76,7 +76,8 @@ const money = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n.t
 const MARK: Record<string, string> = { right: '✓', wrong: '✗ not a subscription', wrong_price: '~ wrong price' };
 
 /** The sheet record for one account (column -> value), cleaned by the same rules as the pilot's records. */
-export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<string, string | number | boolean> {
+/** `subs`: the account's saved list as it is now (subs/{uid}), for mvp_subs*. */
+export function mvpRow(user: UserDoc, events: readonly EventDoc[], subs: readonly SubRow[] = []): Record<string, string | number | boolean> {
   const ev = [...events].filter((e) => e.uid === user.uid).sort((a, b) => a.ts - b.ts);
   /** The latest answer of a type (a skip is not an answer). */
   const last = (type: string): EventProps | null => { let p: EventProps | null = null; for (const e of ev) if (e.type === type && e.props.skipped !== true) p = e.props; return p; };
@@ -120,6 +121,13 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   const verdicts = new Map<string, EventProps>();
   for (const e of ev) if (e.type === 'sub_verdict' && typeof e.props.service === 'string') verdicts.set(e.props.service, e.props);
   if (verdicts.size) rec.subs_found = [...verdicts.entries()].map(([name, p]) => [name, money(p.amount_chf), MARK[String(p.verdict)] ?? String(p.verdict)].filter(Boolean).join(' ')).join('; ');
+
+  // the saved list as it is now (Dec 2026): every statement read, the sample and the rows added by hand, which the results questions (asked once, after
+  // the first read: subs_found) do not cover. Where each row came from, and whether it was marked cancelled (and charged again after that).
+  const where = (s: SubRow) => (s.manual ? 'added by hand' : s.sample ? 'sample' : 'statement') + (s.cancelled ? (s.stillCharged ? ', cancelled, still charged' : ', cancelled') : '');
+  rec.mvp_subs = subs.map((s) => `${s.name} ${money(s.amount)} ${s.currency || 'CHF'}/${s.cycle} (${where(s)})`).join('; ');
+  rec.mvp_subs_count = subs.length;
+  rec.mvp_subs_manual = subs.filter((s) => s.manual).length;
 
   const cancel = latest('m_cancel');   // a skipped cancel moment still says which one and how
   if (cancel) {
@@ -205,7 +213,7 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
 }
 
 /** The full write: the row plus the server time (the pilot's rows carry it too). */
-export const sheetRecord = (user: UserDoc, events: readonly EventDoc[], now: Date) => ({ ...mvpRow(user, events), updated_at: now.toISOString() });
+export const sheetRecord = (user: UserDoc, events: readonly EventDoc[], now: Date, subs: readonly SubRow[] = []) => ({ ...mvpRow(user, events, subs), updated_at: now.toISOString() });
 
 /** At most this many sheet writes per account a minute (one per answer is a few a minute); more are left to the next write or the sync script. */
 const PER_MINUTE = 20;
@@ -220,7 +228,7 @@ async function writeOnce(sheet: StudyStore, store: Store, uid: string, now: () =
   try {
     const user = await store.getUser(uid);
     if (!user) return false;
-    await sheet.upsert(sheetId(uid), sheetRecord(user, await store.userEvents(uid), new Date(t)));
+    await sheet.upsert(sheetId(uid), sheetRecord(user, await store.userEvents(uid), new Date(t), await store.getSubs(uid)));
     return true;
   } catch (e) {
     log('sheet copy failed: ' + String((e as Error)?.message ?? e).slice(0, 200));   // no answers or ids in the log

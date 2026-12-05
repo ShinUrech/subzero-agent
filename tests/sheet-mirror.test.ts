@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { handleEvent, handleSession, type Deps } from '../src/experiment/handlers.js';
+import { handleEvent, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
 import { mirrorToSheet, mvpRow, resetSheetCopy, sheetId } from '../src/experiment/sheet-row.js';
 import { MemoryStore } from '../src/experiment/store.js';
 import { COLUMNS } from '../src/study/fields.js';
@@ -27,6 +27,20 @@ const send = (deps: Deps, type: string, props: unknown, uid = 'u1') => handleEve
 
 describe('product answers in the pilot sheet', () => {
   beforeEach(() => resetSheetCopy());
+  it('saving the list rewrites the row with the whole list: a later read, the sample and rows added by hand, not only the first read', async () => {
+    const { sheet, rows } = fakeSheet(), { deps } = mk(sheet);
+    await handleSession(post({}), deps);
+    const put = (subs: unknown[]) => handleSubs(new Request('http://x/api/subs', { method: 'PUT', body: JSON.stringify({ subs }), headers: { authorization: 'Bearer tok-u1' } }), deps);
+    const row = (name: string, amount: number, extra: Record<string, unknown> = {}) => ({ name, amount, cycle: 'month', currency: 'CHF', lastCharge: '2026-10-14', manual: false, cancelled: false, sample: false, ...extra });
+    expect((await put([row('Netflix', 18.9)])).status).toBe(200);
+    expect(rows.get(sheetId('u1'))).toMatchObject({ mvp_subs: 'Netflix 18.90 CHF/month (statement)', mvp_subs_count: 1, mvp_subs_manual: 0 });
+    await put([row('Netflix', 18.9, { cancelled: true, cancelledAt: '2026-11-01', stillCharged: true }), row('Spotify', 12.95, { sample: true }), row('Gym', 59, { manual: true })]);
+    expect(rows.get(sheetId('u1'))).toMatchObject({
+      mvp_subs: 'Netflix 18.90 CHF/month (statement, cancelled, still charged); Spotify 12.95 CHF/month (sample); Gym 59.00 CHF/month (added by hand)', mvp_subs_count: 3, mvp_subs_manual: 1 });
+    await put([]);
+    expect(rows.get(sheetId('u1'))).toMatchObject({ mvp_subs: '', mvp_subs_count: 0, mvp_subs_manual: 0 });   // an emptied list empties the cells
+  });
+
   it('every answer rewrites one row per account, in the pilot\'s own columns wherever the question is the same', async () => {
     const { sheet, rows, calls } = fakeSheet(), { deps } = mk(sheet);
     await handleSession(post({ emailInSheet: true }), deps);   // signed up with the text that says the sheet has the e-mail

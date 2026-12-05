@@ -118,6 +118,9 @@ const MVP: Field[] = [
   f('mvp_agent_last', 'str', 'product: how the last agent run ended: finished, declined (said no to a click), stopped or failed', 12),
   f('mvp_agent_minutes', 'num', 'product: minutes of all agent runs together'),
   f('mvp_agent_cost_usd', 'num', 'product: what the AI model cost for all agent runs, US$'),
+  f('mvp_subs', 'str', 'product: the saved subscription list as it is now (from Dec 2026): name price currency/cycle (statement | sample | added by hand, cancelled, still charged); every read and every row added by hand, not only the first read (subs_found)', 2000),
+  f('mvp_subs_count', 'num', 'product: rows on the saved list now'),
+  f('mvp_subs_manual', 'num', 'product: rows on the saved list that were added by hand'),
 ];
 
 export const FIELDS: Field[] = [...PILOT, ...QUESTIONS, ...MVP];

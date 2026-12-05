@@ -157,6 +157,7 @@ export async function handleSubs(request: Request, d: Deps): Promise<Response> {
   const rows = b ? cleanSubs(b.subs) : null;
   if (!rows) return json({ error: 'Bad list.' }, 400);
   await d.store.putSubs(who.uid, rows);
+  await copyToSheet(d, who.uid);   // the saved list is in the sheet row too (mvp_subs: later reads, the sample, rows added by hand)
   return json({ ok: true });
 }
 
