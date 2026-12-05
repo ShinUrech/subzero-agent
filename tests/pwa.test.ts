@@ -37,7 +37,21 @@ describe('manifest.webmanifest', () => {
 });
 
 describe('the <head> of every user-facing page', () => {
-  for (const page of ['index.html', 'pilot.html', 'survey.html', 'install.html']) {
+  for (const page of ['pilot.html', 'survey.html']) {
+    it(page + ' (the study) has the icons and theme colour but no manifest and no Home Screen app tags: the installed app opens "/", not the study', () => {
+      const h = read(page);
+      expect(h).not.toContain('rel="manifest"');
+      expect(h).not.toContain('mobile-web-app-capable');
+      expect(h).not.toContain('apple-mobile-web-app-status-bar-style');
+      expect(h).toContain('<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">');
+      expect(h).toMatch(/<meta name="theme-color" content="#[0-9a-f]{6}">/);
+      expect(h).toContain('viewport-fit=cover');
+      expect(h).toContain('<link rel="stylesheet" href="/pwa.css">');
+      for (const [, src] of h.matchAll(/(?:href|src)="(\/icons\/[^"]+)"/g)) expect(existsSync(pub(src!)), src).toBe(true);
+      expect(h).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+    });
+  }
+  for (const page of ['index.html', 'install.html']) {
     it(page + ' links the manifest, the icons and the Home Screen tags, and loads pwa.js', () => {
       const h = read(page);
       expect(h).toContain('<link rel="manifest" href="/manifest.webmanifest">');

@@ -218,25 +218,37 @@
       return;
     }
     await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
-    if (window.SZPwa && SZPwa.standalone()) checkoutFromApp(back);
+    if (window.SZPwa && SZPwa.standalone()) { SZPwa.checkoutMark(true); checkoutFromApp(back); }
     location.href = r.data.url;
   }
   // Inside the installed app (pwa.js) Stripe's page is outside the app: iPhone/iPad show it in a Safari window on top of the app, Android in the app
   // window with a browser bar (https://developer.apple.com/videos/play/wwdc2023/10120/ ; https://developer.mozilla.org/docs/Web/Progressive_web_apps/Manifest/Reference/scope).
   // Stripe's return to /?checkout=... normally brings the app back; if the user closes that window first, this sheet is what they find, with a
   // way to check the payment (the same session call as afterCheckout): once paid, the page loads /?checkout=success, exactly as Stripe's own return does.
-  // Close goes back like the "Checkout is not available" OK (to the ad that offered it, if any). Same words for every price group; nothing is tracked here.
+  // Close is "left the checkout" (Done/✕ on that window is the usual way out, and then Stripe's cancel_url never loads): unless a payment has arrived
+  // (then /?checkout=success, as above), it does what the website does on /?checkout=cancel: track checkout_cancelled and the price moment with
+  // decision checkout_cancelled; back to the ad (or closed) only when that moment has nothing to ask. If Stripe's return already ran (SZPwa.checkoutOpen()
+  // false: pwa.js clears it on /?checkout=...), Close only goes back. "Check my payment" without a payment counts nothing: the payment may still be
+  // on its way (the note says so), and Close stays the way out. Same words for every price group.
   function checkoutFromApp(back, note) {
-    const check = async () => {
-      const r = await api('/api/session', 'POST', {});
-      if (r.ok && r.data.adFree) { location.replace('/?checkout=success'); return; }
-      checkoutFromApp(back, 'No payment has arrived yet. If you have just paid, wait a moment and check again.');
+    const goBack = () => { if (back) back(); else close(); };
+    const paid = async () => { const r = await api('/api/session', 'POST', {}); if (r.ok && r.data.adFree) { location.replace('/?checkout=success'); return true; } return false; };
+    const check = async () => { dismissed = null; if (!(await paid())) checkoutFromApp(back, 'No payment has arrived yet. If you have just paid, wait a moment and check again.'); };
+    const leave = async () => {
+      dismissed = null;
+      if (!SZPwa.checkoutOpen()) return goBack();
+      if (await paid()) return;
+      SZPwa.checkoutMark(false);
+      track('checkout_cancelled');
+      const r = await SZMoments.run('price', { decision: 'checkout_cancelled', paid: false });
+      if (r.status === 'done' || r.status === 'unavailable') goBack();
     };
     show(h('h2', {}, 'Finish in the payment window'),
       h('p', {}, 'The payment page opens in a browser window on top of Subzero. When you pay or cancel there, it should bring you back here.'),
       h('p', {}, 'If you closed it before that, you are back in Subzero: check your payment below, or close this.'),
       note ? h('p', { class: 'note', role: 'status' }, note) : false,
-      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: check }, 'Check my payment'), h('button', { type: 'button', class: 'ghost', onclick: () => { if (back) back(); else close(); } }, 'Close')));
+      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: check }, 'Check my payment'), h('button', { type: 'button', class: 'ghost', onclick: leave }, 'Close')));
+    dismissed = leave;   // Escape, a tap outside or a drag down: the same as Close
   }
 
   // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout, back from a cancelled one,

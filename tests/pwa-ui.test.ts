@@ -33,7 +33,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser.close(); server.close(); });
 
 /** A page with its errors (uncaught errors and console errors, which include CSP violations). `standalone`: as inside the installed app on iPhone. */
-async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean; standalone?: boolean } = {}): Promise<{ p: Page; errors: string[] }> {
+async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean; standalone?: boolean; live?: string[] } = {}): Promise<{ p: Page; errors: string[] }> {
   const ctx = await browser.newContext(o.ctx);
   if (o.sw) await ctx.addInitScript('window.__SZ_SW = true');
   if (o.standalone) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true }));
@@ -41,7 +41,7 @@ async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/404 \(Not Found\)/.test(m.text())) errors.push(m.text()); });
-  await preMarkPreview(p);
+  await preMarkPreview(p, o.live);
   await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
   await p.goto(base + path);
@@ -112,6 +112,13 @@ describe('/install: the visitor sees their own steps first', () => {
     edge: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0',
     opera: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 OPR/83.0.0.0',
     xiaomi: 'Mozilla/5.0 (Linux; U; Android 12; en-us; 22101316G Build/SP1A.210812.016) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/112.0.5615.136 Mobile Safari/537.36 XiaoMi/MiuiBrowser/14.4.0-g',
+    // Android tablets in desktop mode (https://developer.chrome.com/blog/desktop-mode ; https://developer.samsung.com/internet/user-agent-string-format.html)
+    tabChrome: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
+    tabSamsung: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/30.0 Chrome/143.0.0.0 Safari/537.36',
+    // in-app browsers: an Android WebView ("; wv)") with the app's own token
+    instagram: 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A.240305.019; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.105 Mobile Safari/537.36 Instagram 321.0.0.39.106 Android (34/14; 420dpi; 1080x2400; Google; Pixel 8; shiba; shiba; en_US; 573230181)',
+    facebook: 'Mozilla/5.0 (Linux; Android 13; SM-S911B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/121.0.6167.178 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/450.0.0.43.109;]',
+    webview: 'Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36',
   };
   const cases: [string, string, string[]][] = [
     ['iPhone Safari', UA.iphone, ['iphone-safari']],
@@ -123,6 +130,11 @@ describe('/install: the visitor sees their own steps first', () => {
     ['Edge for Android', UA.edge, ['android-edge']],
     ['Opera for Android', UA.opera, ['android-opera']],
     ['Xiaomi browser', UA.xiaomi, ['xiaomi']],
+    ['Chrome on an Android tablet in desktop mode', UA.tabChrome, ['android-chrome']],
+    ['Samsung Internet on a Galaxy Tab in desktop mode', UA.tabSamsung, ['samsung']],
+    ['Instagram\'s in-app browser', UA.instagram, ['android-inapp', 'android-chrome']],
+    ['Facebook\'s in-app browser', UA.facebook, ['android-inapp', 'android-chrome']],
+    ['an app\'s WebView', UA.webview, ['android-inapp', 'android-chrome']],
   ];
   for (const [name, ua, keys] of cases) {
     it(name + ': ' + keys.join(' + ') + ' shown first, the first one open', async () => {
@@ -130,7 +142,7 @@ describe('/install: the visitor sees their own steps first', () => {
       await p.locator('#in-mine').waitFor();
       expect(await p.locator('#in-mine details').evaluateAll((d) => d.map((x) => x.getAttribute('data-guide')))).toEqual(keys);
       expect(await p.locator('#in-mine details').first().evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
-      expect(await p.locator('.in-all details').count()).toBe(11 - keys.length);   // the others stay below, folded
+      expect(await p.locator('.in-all details').count()).toBe(12 - keys.length);   // the others stay below, folded
       expect(await p.locator('.in-all details[open]').count()).toBe(0);
       expect(errors).toEqual([]);
     });
@@ -141,6 +153,17 @@ describe('/install: the visitor sees their own steps first', () => {
     expect(await p.evaluate((ua) => (window as unknown as { SZInstall: { detect: (u: string, t: number) => string[] } }).SZInstall.detect(ua, 5), mac)).toEqual(['ipad-safari']);
     expect(await p.evaluate((ua) => (window as unknown as { SZInstall: { detect: (u: string, t: number) => string[] } }).SZInstall.detect(ua, 0), mac)).toEqual(['desktop']);
     expect(await p.locator('#in-mine details').first().getAttribute('data-guide')).toBe('desktop');
+  });
+  it('a Linux computer without a touch screen stays a computer; userAgentData platform "Android" counts as Android', async () => {
+    const { p } = await open('/install');
+    const det = (ua: string, t: number, pf?: string) => p.evaluate(([u, n, f]) => (window as unknown as { SZInstall: { detect: (u: string, t: number, f?: string) => string[] } }).SZInstall.detect(u as string, n as number, f as string | undefined), [ua, t, pf] as const);
+    const linux = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    expect(await det(linux, 0)).toEqual(['desktop']);
+    expect(await det(linux, 0, 'Linux')).toEqual(['desktop']);
+    expect(await det(linux, 10)).toEqual(['android-chrome']);
+    expect(await det(linux, 0, 'Android')).toEqual(['android-chrome']);
+    const t = (await p.locator('details[data-guide="android-chrome"]').textContent())!.replace(/\s+/g, ' ');
+    expect(t).toContain('Open in Chrome');   // Custom Tabs (Gmail and others) look like Chrome: the Chrome guide says to open it in Chrome first
   });
   it('has the menu names, removal, same account, and a way back; inside the installed app it says so', async () => {
     const { p } = await open('/install');
@@ -186,30 +209,72 @@ describe('the product: install entry points, and the checkout from inside the in
     expect(errors).toEqual([]);
   });
 
-  it('inside the installed app: no install links; the offer explains the payment window and can check the payment or go back to the ad', async () => {
-    const { p, errors } = await open('/preview', { standalone: true });
-    let left = 0;
-    await p.route('**/preview-checkout', (r) => { left++; return r.abort('aborted'); });   // the fake Stripe page: an aborted load keeps this page, as the window on top of the app does
+  /** /preview inside the installed app, logged in, a fake statement read: the ad's offer link is on screen. `left` counts loads of the fake Stripe page. */
+  async function inAppOffer(live: string[] = []) {
+    const { p, errors } = await open('/preview', { standalone: true, live });
+    const seen = { left: 0 };
+    await p.route('**/preview-checkout', (r) => { seen.left++; return r.abort('aborted'); });   // the fake Stripe page: an aborted load keeps this page, as the window on top of the app does
     await login(p);
-    expect(await p.locator('#pwa-foot').isVisible()).toBe(false);
+    expect(await p.locator('#pwa-foot').isVisible()).toBe(false);   // no install links inside the installed app
     await openAccount(p);
     expect(await p.locator('#modal .acct-app').count()).toBe(0);
     await p.keyboard.press('Escape');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
-    const file = join(tmpdir(), `fake-pwa-${Date.now()}.csv`);
+    const file = join(tmpdir(), `fake-pwa-${Date.now()}-${Math.random()}.csv`);
     await dl.saveAs(file);
     await p.locator('#f-file').setInputFiles(file);
     await p.getByRole('button', { name: 'Read my statement' }).click();
+    return { p, errors, seen };
+  }
+  /** The event types /preview recorded for the logged-in account (its stand-in for /api/event). */
+  const events = (p: Page) => p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2') || '{}'); return ((d.accounts?.[d.current]?.events ?? []) as { type: string; props: Record<string, unknown> }[]); });
+  const types = async (p: Page) => (await events(p)).map((e) => e.type);
+
+  it('inside the installed app: no install links; the offer explains the payment window; Close (the window closed with Done) counts as a cancelled checkout and asks the price questions', async () => {
+    const { p, errors, seen } = await inAppOffer(['price']);
     await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
     await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
-    await expect.poll(() => left).toBe(1);
+    await expect.poll(() => seen.left).toBe(1);
     const sheet = await p.locator('#modal').innerText();
     expect(sheet).toContain('should bring you back here');
     expect(sheet).not.toMatch(/CHF|\d\.\d\d/);   // the same words for every price group
     await p.getByRole('button', { name: 'Check my payment' }).click();
     await p.getByText('No payment has arrived yet.').waitFor();
+    expect(await types(p)).not.toContain('checkout_cancelled');   // the payment may still be on its way: nothing counted yet
+    await p.getByRole('button', { name: 'Close' }).click();
+    await p.getByRole('heading', { name: 'No problem' }).waitFor();   // the price moment, decision checkout_cancelled, as on /?checkout=cancel
+    expect(await p.locator('#modal').innerText()).toContain('Nothing was charged.');
+    expect((await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);
+    await p.keyboard.press('Escape');   // skip the questions
+    await expect.poll(async () => (await events(p)).filter((e) => e.type === 'm_price').map((e) => e.props)).toEqual([{ skipped: true, decision: 'checkout_cancelled', paid: false }]);
+    expect((await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('inside the installed app: price questions answered before, Close counts the cancelled checkout and goes back to the ad', async () => {
+    const { p, errors } = await inAppOffer();
+    await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
+    await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
     await p.getByRole('button', { name: 'Close' }).click();
     await p.getByRole('link', { name: /^Remove ads for CHF/ }).waitFor();   // back to the ad that offered it
+    await expect.poll(async () => (await types(p)).filter((t) => t === 'checkout_cancelled').length).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('inside the installed app: when Stripe\'s own return already ran (/?checkout=... cleared the mark), Close only goes back and counts nothing', async () => {
+    const { p, errors } = await inAppOffer(['price']);
+    await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
+    await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
+    expect(await p.evaluate(() => (window as unknown as { SZPwa: { checkoutOpen: () => boolean } }).SZPwa.checkoutOpen())).toBe(true);
+    await p.evaluate(() => localStorage.removeItem('sz-checkout-open'));   // what pwa.js does on /?checkout=cancel in the payment window
+    await p.getByRole('button', { name: 'Close' }).click();
+    await p.getByRole('link', { name: /^Remove ads for CHF/ }).waitFor();
+    expect(await types(p)).not.toContain('checkout_cancelled');
+    expect(await p.getByRole('heading', { name: 'No problem' }).count()).toBe(0);
+    const back = await open('/preview?checkout=cancel', { standalone: true });
+    await back.p.evaluate(() => localStorage.setItem('sz-checkout-open', '1'));
+    await back.p.reload();
+    expect(await back.p.evaluate(() => localStorage.getItem('sz-checkout-open'))).toBeNull();
     expect(errors).toEqual([]);
   });
 });

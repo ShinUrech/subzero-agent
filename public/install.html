@@ -40,6 +40,10 @@
                    the current menu path (≡ > Add page to > Home screen) has no Samsung help page, so the text says the names can differ.
   Firefox, Android: https://support.mozilla.org/kb/add-website-shortcut-your-home-screen-android (menu ⋮ > Add to Home screen); "Install" for web apps per Mozilla support answers.
   Edge (Android), Xiaomi/Redmi/POCO shortcut permission, Huawei without Google services: no maker help page found, so the text is general and says the names differ.
+  Android in-app browsers (Instagram, Facebook, LinkedIn, Gmail): no maker help page lists their menus, so the text names the usual items and says the name
+                   depends on the app. Android tablets in desktop mode (https://developer.chrome.com/blog/desktop-mode): install.js handles that UA.
+  Remove on Android: Google documents only the Settings path (Chrome Help answer 9658361, Android, above); touch-and-hold / drag to Uninstall is the
+                   launcher's and differs by phone, so it is given as a hedged second way.
 -->
 </head>
 <body>
@@ -107,6 +111,17 @@
         <li>Follow the instructions on the screen.</li>
       </ol>
       <p class="note">If an <b>Install Subzero</b> button shows at the top of this page or in the footer of Subzero, you can tap that instead.</p>
+      <p class="note">Opened this page inside another app (mail, chat, social media) and no <b>Install</b> item in the menu? Open it in Chrome first: in that app's menu, tap <b>Open in Chrome</b> or <b>Open in browser</b>.</p>
+    </details>
+
+    <details data-guide="android-inapp">
+      <summary>Android · opened inside another app (Instagram, Facebook, LinkedIn, Gmail…)</summary>
+      <p>Apps such as Instagram, Facebook, LinkedIn or Gmail show links in their own browser window, which cannot install Subzero.</p>
+      <ol>
+        <li>Open that window's menu (<b>⋮</b> or <b>⋯</b>, usually at the top right).</li>
+        <li>Tap <b>Open in Chrome</b>, <b>Open in browser</b> or <b>Open in external browser</b>: the name depends on the app.</li>
+        <li>Then follow the steps for your browser on this page (Chrome, or Samsung Internet on a Galaxy).</li>
+      </ol>
     </details>
 
     <details data-guide="samsung">
@@ -194,7 +209,7 @@
     <h2 id="in-rm-h">Remove the app</h2>
     <ul>
       <li><b>iPhone and iPad</b>: touch and hold the Subzero icon, tap <b>Remove App</b> (or <b>Delete Bookmark</b>; the words depend on your iOS version and on the browser you added it with), then confirm.</li>
-      <li><b>Android</b>: touch and hold the Subzero icon and tap <b>Uninstall</b> (on some phones <b>Remove</b>). Or open <b>Settings</b> &gt; <b>Apps</b> &gt; <b>See all apps</b> &gt; <b>Subzero</b> &gt; <b>Uninstall</b>.</li>
+      <li><b>Android</b>: open <b>Settings</b> &gt; <b>Apps</b> &gt; <b>See all apps</b> &gt; <b>Subzero</b> &gt; <b>Uninstall</b>. On many phones you can also touch and hold the Subzero icon, then tap <b>Uninstall</b> or drag it to <b>Uninstall</b>; the words depend on your phone.</li>
     </ul>
     <p>Removing the app does not delete your Subzero account or your list: they stay on the website.</p>
   </section>
