@@ -5,7 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { minimizeCsv } from '../src/audit.js';
-import { camt053, ntry, sixEntries, workbook } from './helpers/statement-files.js';
+import { camt053, ntry, sixEntries, workbook, zip } from './helpers/statement-files.js';
 
 type Item = { str: string; x: number; y: number; w: number; h?: number; page: number };
 interface Formats {
@@ -161,4 +161,37 @@ describe('camt on the opt-in path: the owner found by the redactor (isoOwner) is
     expect(out.text).toContain('Netflix International B.V.');
     expect(out.counts.name).toBe(1);
   });
+});
+
+describe('hostile files stay small and fast', () => {
+  const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+  const book = (sheetXml: string, extra: [string, string][] = []) => zip([
+    ['xl/workbook.xml', `<workbook ${NS}><sheets><sheet name="A" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', sheetXml], ...extra,
+  ]);
+  const TOO_BIG = /too large to read here/;
+  it('a zip bomb (a few KB that inflate to far more than 30 MB) is refused while inflating', async () => {
+    const t0 = Date.now();
+    await expect(F.xlsxRows(book(' '.repeat(80 * 1024 * 1024)))).rejects.toThrow(TOO_BIG);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  it('a row number in the billions, a column far to the right and too many cells are refused (no giant arrays)', async () => {
+    await expect(F.xlsxRows(book(`<worksheet ${NS}><sheetData><row r="4000000000"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`))).rejects.toThrow(TOO_BIG);
+    await expect(F.xlsxRows(book(`<worksheet ${NS}><sheetData><row r="1"><c r="ZZZ1"><v>1</v></c></row></sheetData></worksheet>`))).rejects.toThrow(TOO_BIG);
+    const wide = '<row r="1">' + Array.from({ length: 150 }, (_, i) => `<c r="${colName(i)}1"><v>1</v></c>`).join('') + '</row>';
+    expect((await F.xlsxRows(book(`<worksheet ${NS}><sheetData>${wide}</sheetData></worksheet>`)))[0]).toHaveLength(150);   // a normal wide sheet still works
+  });
+  it('thousands of unclosed tags do not make the XML readers quadratic', async () => {
+    const t0 = Date.now();
+    await expect(F.xlsxRows(book(`<worksheet ${NS}><sheetData>` + '<row r="1"><c r="A1">'.repeat(60000)))).resolves.toBeDefined();
+    expect(() => F.camtRows('<Document><BkToCstmrStmt>' + '<Ntry><Amt Ccy="CHF">1'.repeat(60000))).toThrow(/no booked transactions/);
+    expect(() => F.camtRows('<Document><BkToCstmrStmt>' + '<Ntry><Sts><!--'.repeat(60000))).toThrow(/no booked transactions/);
+    expect(() => F.camtRows('<Document><BkToCstmrStmt>' + '<<<<<<<<'.repeat(60000) + '<Ntry>'.repeat(30000))).toThrow(/no booked transactions/);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  it('a camt file with more than 100000 entries is refused', () => {
+    expect(() => F.camtRows('<Document><BkToCstmrStmt>' + '<Ntry></Ntry>'.repeat(100001) + '</BkToCstmrStmt></Document>')).toThrow(TOO_BIG);
+  });
+  function colName(i: number) { return (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + (i % 26)); }
 });

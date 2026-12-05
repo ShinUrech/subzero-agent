@@ -34,23 +34,84 @@
     }
     return out;
   }
-  async function inflateRaw(bytes) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+  // Limits against a hostile or broken file (a "zip bomb", a sheet with a row number in the billions): what is read stays small.
+  const MAX_UNZIPPED = 30 * 1024 * 1024, MAX_ROW = 100000, MAX_COL = 200, MAX_CELLS = 1000000, MAX_XML_CHARS = 30 * 1024 * 1024;
+  const TOO_BIG = 'That file is too large to read here. Save the statement as CSV (or with fewer months) and try again.';
+  /** Inflates a raw deflate stream and stops, with an error, as soon as more than budget.left bytes have come out (the budget is shared by all parts of one workbook). */
+  async function inflateRaw(bytes, budget) {
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const parts = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > budget.left) { await reader.cancel().catch(() => {}); throw new Error(TOO_BIG); }
+      parts.push(value);
+    }
+    budget.left -= total;
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const part of parts) { out.set(part, at); at += part.length; }
+    return out;
   }
-  async function zipText(b, entries, name) {
+  async function zipText(b, entries, name, budget) {
     const e = entries.get(name);
     if (!e) return null;
     if (u32(b, e.local) !== 0x04034b50) throw new Error('That Excel file is damaged.');
     const start = e.local + 30 + u16(b, e.local + 26) + u16(b, e.local + 28), data = b.subarray(start, start + e.size);
-    if (e.method === 0) return new TextDecoder().decode(data);
-    if (e.method === 8) return new TextDecoder().decode(await inflateRaw(data));
+    if (e.method === 0) { if (data.length > budget.left) throw new Error(TOO_BIG); budget.left -= data.length; return new TextDecoder().decode(data); }
+    if (e.method === 8) return new TextDecoder().decode(await inflateRaw(data, budget));
     throw new Error('That Excel file uses a compression this page cannot read. Save it again as .xlsx or CSV.');
   }
   const unescapeXml = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(lt|gt|amp|quot|apos));/gi, (m, d, x, n) => (d ? String.fromCodePoint(+d) : x ? String.fromCodePoint(parseInt(x, 16)) : { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[n.toLowerCase()]));
   const attr = (attrs, name) => { const m = new RegExp('(?:^|\\s)' + name + '="([^"]*)"').exec(attrs); return m ? unescapeXml(m[1]) : null; };
+  /**
+   * The elements called `name` (any namespace prefix) in xml, in order, found in ONE pass with indexOf: no regex backtracking, so a hostile file with thousands of
+   * unclosed tags cannot make it quadratic. Returns [{ attrs, inner, raw }]; inner is '' for <x/>. An element without a closing tag ends the search.
+   * Elements of the same name inside each other are not nested (the first closing tag ends it), like the lazy regexes this replaces.
+   */
+  function tags(xml, name) {
+    const out = [];
+    let i = 0;
+    for (;;) {
+      i = xml.indexOf('<', i);
+      if (i < 0) break;
+      let j = i + 1;
+      while (j < xml.length && !' \t\r\n/>'.includes(xml[j])) j++;
+      const tag = xml.slice(i + 1, j), local = tag.slice(tag.lastIndexOf(':') + 1);
+      if (!tag || tag[0] === '/' || tag[0] === '!' || tag[0] === '?' || local !== name) { i = j; continue; }
+      const gt = xml.indexOf('>', j);
+      if (gt < 0) break;
+      const attrs = xml.slice(j, xml[gt - 1] === '/' ? gt - 1 : gt);
+      if (xml[gt - 1] === '/') { out.push({ at: i, attrs, inner: '', raw: xml.slice(i, gt + 1) }); i = gt + 1; continue; }
+      const close = '</' + tag + '>', end = xml.indexOf(close, gt + 1);
+      if (end < 0) break;
+      out.push({ at: i, attrs, inner: xml.slice(gt + 1, end), raw: xml.slice(i, end + close.length) });
+      i = end + close.length;
+    }
+    return out;
+  }
+  /** xml without the elements called `name` (see tags). */
+  function without(xml, name) {
+    let out = '', at = 0;
+    for (const t of tags(xml, name)) { out += xml.slice(at, t.at); at = t.at + t.raw.length; }
+    return out + xml.slice(at);
+  }
+  /** Only the text of xml: every tag cut out, in one pass. */
+  function textOf(xml) {
+    let out = '', i = 0;
+    for (;;) {
+      const lt = xml.indexOf('<', i);
+      if (lt < 0) return out + xml.slice(i);
+      out += xml.slice(i, lt);
+      const gt = xml.indexOf('>', lt);
+      if (gt < 0) return out;
+      i = gt + 1;
+    }
+  }
   /** The text of a string item (<si> or <is>): every <t> run, without the phonetic guides (<rPh>). */
-  const runText = (xml) => { let s = ''; xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').replace(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g, (m, t) => { s += unescapeXml(t); return m; }); return s; };
+  const runText = (xml) => tags(without(xml, 'rPh'), 't').map((t) => unescapeXml(t.inner)).join('');
   /** Built-in number formats that show a date (14-17, 22, and the East Asian ones 27-36, 50-58). Times alone (18-21, 45-47) are not dates. */
   const BUILTIN_DATE = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
   const isDateFormat = (code) => { const c = code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''); return /[dy]/i.test(c) || (/m/i.test(c) && !/[hs]/i.test(c) && !/0|#/.test(c)); };
@@ -69,42 +130,47 @@
     if (b[0] === 0xd0 && b[1] === 0xcf) throw new Error('Old Excel files (.xls) cannot be read here. Open it in Excel and save it as .xlsx or CSV.');
     if (u32(b, 0) !== 0x04034b50) throw new Error('That Excel file could not be opened (it is not an .xlsx file, or it is damaged). Save it again as .xlsx or CSV.');
     const z = zipEntries(b);
-    const [book, rels, shared, styles] = await Promise.all(['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml'].map((n) => zipText(b, z, n)));
+    const budget = { left: MAX_UNZIPPED };
+    const book = await zipText(b, z, 'xl/workbook.xml', budget), rels = await zipText(b, z, 'xl/_rels/workbook.xml.rels', budget);
+    const shared = await zipText(b, z, 'xl/sharedStrings.xml', budget), styles = await zipText(b, z, 'xl/styles.xml', budget);
     // the first sheet of the workbook (its tab order), found through the relationships; else the lowest-numbered sheet file
     let sheetPath = null;
-    const first = book && /<(?:\w+:)?sheet\b([^>]*)\/?>/.exec(book);
-    const rid = first && (attr(first[1], 'r:id') || attr(first[1], '[\\w]+:id'));
+    const first = book && tags(book, 'sheet')[0];
+    const rid = first && (attr(first.attrs, 'r:id') || attr(first.attrs, '[\\w]+:id'));
     if (rid && rels) {
-      for (const m of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
-        if (attr(m[1], 'Id') !== rid) continue;
-        const t = attr(m[1], 'Target') || '';
+      for (const m of tags(rels, 'Relationship')) {
+        if (attr(m.attrs, 'Id') !== rid) continue;
+        const t = attr(m.attrs, 'Target') || '';
         sheetPath = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
       }
     }
     if (!sheetPath || !z.has(sheetPath)) sheetPath = [...z.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((p, q) => parseInt(p.slice(19), 10) - parseInt(q.slice(19), 10))[0];
-    const sheet = sheetPath && await zipText(b, z, sheetPath);
+    const sheet = sheetPath && await zipText(b, z, sheetPath, budget);
     if (!sheet) throw new Error('That Excel file has no worksheet.');
-    const strings = shared ? [...shared.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g)].map((m) => runText(m[1] || '')) : [];
-    const date1904 = !!book && /<(?:\w+:)?workbookPr\b[^>]*date1904="(?:1|true)"/.test(book);
+    const strings = shared ? tags(shared, 'si').map((t) => runText(t.inner)) : [];
+    const date1904 = !!book && /date1904="(?:1|true)"/.test((tags(book, 'workbookPr')[0] || { attrs: '' }).attrs);
     // style index -> is it a date format?
     const custom = new Map();
-    if (styles) for (const m of styles.matchAll(/<(?:\w+:)?numFmt\b([^>]*)\/?>/g)) custom.set(+attr(m[1], 'numFmtId'), attr(m[1], 'formatCode') || '');
-    const xfs = styles ? ((/<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(styles) || [])[1] || '') : '';
-    const dateStyle = [...xfs.matchAll(/<(?:\w+:)?xf\b([^>]*)/g)].map((m) => { const id = +(attr(m[1], 'numFmtId') || 0); return custom.has(id) ? isDateFormat(custom.get(id)) : BUILTIN_DATE.has(id); });
+    if (styles) for (const m of tags(styles, 'numFmt')) custom.set(+attr(m.attrs, 'numFmtId'), attr(m.attrs, 'formatCode') || '');
+    const xfs = styles ? (tags(styles, 'cellXfs')[0] || { inner: '' }).inner : '';
+    const dateStyle = tags(xfs, 'xf').map((m) => { const id = +(attr(m.attrs, 'numFmtId') || 0); return custom.has(id) ? isDateFormat(custom.get(id)) : BUILTIN_DATE.has(id); });
 
-    const data = (/<(?:\w+:)?sheetData\b[^>]*>([\s\S]*?)<\/(?:\w+:)?sheetData>/.exec(sheet) || [])[1] || '';
+    const data = (tags(sheet, 'sheetData')[0] || { inner: '' }).inner;
     const rows = [];
-    for (const rm of data.matchAll(/<(?:\w+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
-      const r = +(attr(rm[1], 'r') || rows.length + 1) - 1;
+    let cellCount = 0;
+    for (const rm of tags(data, 'row')) {
+      const r = +(attr(rm.attrs, 'r') || rows.length + 1) - 1;
+      if (!(r >= 0) || r >= MAX_ROW) throw new Error(TOO_BIG);
       const cells = [];
       let next = 0;
-      for (const cm of (rm[2] || '').matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
-        const a = cm[1], body = cm[2] || '';
+      for (const cm of tags(rm.inner, 'c')) {
+        const a = cm.attrs, body = cm.inner;
         let i = colIndex(attr(a, 'r')); if (i < 0) i = next; next = i + 1;
-        const t = attr(a, 't') || 'n', v = (/<(?:\w+:)?v>([\s\S]*?)<\/(?:\w+:)?v>/.exec(body) || [])[1];
+        if (i >= MAX_COL || ++cellCount > MAX_CELLS) throw new Error(TOO_BIG);
+        const t = attr(a, 't') || 'n', v = ((tags(body, 'v')[0]) || {}).inner;
         let s = '';
         if (t === 's') s = strings[+v] ?? '';
-        else if (t === 'inlineStr') s = runText((/<(?:\w+:)?is>([\s\S]*?)<\/(?:\w+:)?is>/.exec(body) || [])[1] || '');
+        else if (t === 'inlineStr') s = runText(((tags(body, 'is')[0]) || {}).inner || '');
         else if (t === 'str' || t === 'e') s = v != null ? unescapeXml(v) : '';
         else if (t === 'b') s = v === '1' ? 'TRUE' : v === '0' ? 'FALSE' : '';
         else if (t === 'd') s = v != null ? unescapeXml(v).slice(0, 10) : '';
@@ -133,15 +199,21 @@
   const isCamt = (text) => CAMT.test(text || '');
   function camtRows(xml) {
     if (!isCamt(xml)) throw new Error('That XML file is not a bank statement in the ISO 20022 format (camt.052, camt.053 or camt.054).');
-    const x = xml.replace(/<(\/?)[\w.-]+:/g, '<$1').replace(/<!--[\s\S]*?-->/g, '');
-    const one = (s, path) => { let cur = s; for (const tag of path) { const m = new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>').exec(cur); if (!m) return ''; cur = m[1]; } return unescapeXml(cur.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim(); };
-    const all = (s, tag) => [...s.matchAll(new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'g'))].map((m) => m[1]);
-    const amount = (s) => { const m = /<Amt\b([^>]*)>([^<]+)<\/Amt>/.exec(s); return m ? { v: m[2].trim(), ccy: attr(m[1], 'Ccy') || '' } : null; };
+    if (xml.length > MAX_XML_CHARS) throw new Error(TOO_BIG);
+    // Every search below goes through tags()/textOf()/without(): one pass each, so a hostile file cannot make this slow.
+    let x = '', at = 0;   // the XML without its comments
+    for (;;) { const c = xml.indexOf('<!--', at); if (c < 0) { x += xml.slice(at); break; } const e = xml.indexOf('-->', c + 4); x += xml.slice(at, c); if (e < 0) break; at = e + 3; }
+    const one = (s, path) => { let cur = s; for (const tag of path) { const t = tags(cur, tag)[0]; if (!t) return ''; cur = t.inner; } return unescapeXml(textOf(cur)).replace(/\s+/g, ' ').trim(); };
+    const all = (s, tag) => tags(s, tag).map((t) => t.inner);
     const date = (s, tag) => one(s, [tag, 'Dt']) || one(s, [tag, 'DtTm']).slice(0, 10);
     const party = (tx, role) => one(tx, ['RltdPties', role, 'Pty', 'Nm']) || one(tx, ['RltdPties', role, 'Nm']) || one(tx, ['RltdPties', 'Ultmt' + role, 'Pty', 'Nm']) || one(tx, ['RltdPties', 'Ultmt' + role, 'Nm']);
+    const amount = (s) => { const t = tags(s, 'Amt').find((e) => e.inner.trim() && !e.inner.includes('<')); return t ? { v: t.inner.trim(), ccy: attr(t.attrs, 'Ccy') || '' } : null; };
     const rows = [];
-    for (const ntry of all(x, 'Ntry')) {
-      const head = ntry.replace(/<NtryDtls\b[\s\S]*<\/NtryDtls>/, '');
+    const entries = all(x, 'Ntry');
+    if (entries.length > MAX_ROW) throw new Error(TOO_BIG);
+    for (const ntry of entries) {
+      const dt = tags(ntry, 'NtryDtls'), last = dt[dt.length - 1];
+      const head = last ? ntry.slice(0, dt[0].at) + ntry.slice(last.at + last.raw.length) : ntry;   // the text after the details (AddtlNtryInf) stays
       const sts = one(head, ['Sts', 'Cd']) || one(head, ['Sts']);
       if (/^(?:PDNG|INFO|FUTR)$/.test(sts)) continue;   // not booked (pending, for information, future)
       const ind = one(head, ['CdtDbtInd']), amt = amount(head);
@@ -158,7 +230,7 @@
         rows.push([day, text || one(head, ['BkTxCd', 'Prtry', 'Cd']) || 'Booking', dir === 'DBIT' ? a.v : '', dir === 'CRDT' ? a.v : '', a.ccy]);
       };
       // own amounts per transaction (a collective booking): one row each; otherwise one row for the entry
-      const own = txs.map((tx) => amount(((/<AmtDtls\b[\s\S]*?<\/AmtDtls>/.exec(tx) || [])[0] || '').replace(/<InstdAmt\b[\s\S]*?<\/InstdAmt>/, '') || tx.replace(/<RltdPties\b[\s\S]*?<\/RltdPties>|<RmtInf\b[\s\S]*?<\/RmtInf>/g, '')));
+      const own = txs.map((tx) => { const d = tags(tx, 'AmtDtls')[0]; return amount(d ? without(d.raw, 'InstdAmt') : without(without(tx, 'RltdPties'), 'RmtInf')); });
       if (txs.length > 1 && own.every(Boolean)) txs.forEach((tx, i) => { const dir = one(tx, ['CdtDbtInd']) || ind; push(dir, own[i], describe(tx, dir)); });
       else push(ind, amt, [...(txs[0] ? describe(txs[0], ind) : []), extra]);
     }
