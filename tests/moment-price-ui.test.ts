@@ -24,9 +24,9 @@ afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 interface Ev { type: string; props: Record<string, unknown> }
-interface Opts { arm?: string; priceChf?: number; adFree?: boolean; done?: string[]; width?: number }
+interface Opts { arm?: string; priceChf?: number; adFree?: boolean; done?: string[]; width?: number; list?: boolean }
 const PRICE = { p290: 2.9, p390: 3.9, p590: 5.9 } as Record<string, number>;
-/** The app with every network call answered by us; only the price moment is live (all others are marked done). */
+/** The app with every network call answered by us; only the price moment is live (all others are marked done). list (default): one saved subscription, to cancel. */
 async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
   const arm = o.arm ?? 'p390', events: Ev[] = [];
   const ctx = await browser.newContext(o.width ? { viewport: { width: o.width, height: 760 } } : {});
@@ -38,14 +38,28 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
   await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: !!o.adFree, arm, priceChf: o.priceChf ?? PRICE[arm], ...momentsSession(['price'], o.done ? { done: [...momentsSession(['price']).done, ...o.done] } : {}) })));
   await p.route('**/api/event', (r) => { events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
-  await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
+  const saved = o.list === false ? [] : [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }];
+  await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: saved })));
   await p.route('**/api/audit', (r) => r.fulfill(ok({ currency: 'CHF', stats: { seconds: 1 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }] })));
   await p.goto(base);
   await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1'));
   return { p, events };
 }
-/** Leaves the checkout without paying: the offer is decided, the price moment opens. */
-async function leaveCheckout(p: Page) { await p.goto(base + '/?checkout=cancel'); await p.locator('#modal h2', { hasText: 'No problem' }).waitFor(); }
+/** Cancels the first subscription with the checklist ("I cancelled it"); an account with ads first sees the ad before the checklist. */
+async function cancelOne(p: Page, adFree = false) {
+  await p.locator('.row').first().getByRole('button', { name: 'Cancel subscription' }).click();
+  await p.getByRole('button', { name: 'Yes, show me how' }).click();
+  if (!adFree) { await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); }
+  await p.getByRole('button', { name: 'I cancelled it' }).click();
+}
+/** Leaves the checkout without paying (the offer is decided), then tries a cancellation: since Dec 2026 the price moment opens after that. */
+async function leaveCheckout(p: Page) {
+  await p.goto(base + '/?checkout=cancel');
+  await p.locator('.row').first().waitFor();
+  expect(await p.locator('#veil').isHidden()).toBe(true);                // not right after the checkout any more
+  await cancelOne(p);
+  await p.locator('#modal h2', { hasText: 'No problem' }).waitFor();
+}
 const prices = (events: Ev[]) => events.filter((e) => e.type === 'm_price').map((e) => e.props);
 const qOrder = (p: Page) => p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')));
 const sample = async (p: Page) => { await p.getByRole('link', { name: 'Use a sample statement' }).click(); };   // sent as it is (the default): no review screen
@@ -70,7 +84,8 @@ describe('moment price: questions after the offer', () => {
     await expect.poll(() => prices(events)).toEqual([{ plan_choice: 'premium_290', ads_ok: '2', ad_format: 'video, banner', premium_features: 'no_ads, reminders, price_alerts', price_bargain: 2.5, price_too_much: 5.5, decision: 'checkout_cancelled', paid: false }]);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.goto(base + '/?checkout=cancel');                              // the same account never sees it again (here: the local mirror, the session still says "not done")
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('.row').first().waitFor();
+    await cancelOne(p);
     expect(await p.locator('#veil').isHidden()).toBe(true);
     expect(prices(events)).toHaveLength(1);
     await p.context().close();
@@ -93,21 +108,28 @@ describe('moment price: questions after the offer', () => {
     expect(texts.p290).toBe(texts.p390); expect(texts.p390).toBe(texts.p590);
   });
 
-  it('after a paid test checkout it thanks and records decision paid; ad_continue after the ad offer is passed by', async () => {
+  it('after a paid test checkout it thanks and records decision paid; ad_continue after the ad offer is passed by (both asked after a cancellation)', async () => {
     const paid = await openApp({ adFree: true });
     await paid.p.goto(base + '/?checkout=success');
+    await paid.p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();
+    expect(await paid.p.locator('#modal [data-q]').count()).toBe(0);      // only the thanks: the questions come after the cancellation
+    await paid.p.getByRole('button', { name: 'Continue' }).click(); await paid.p.locator('#veil').waitFor({ state: 'hidden' });
+    await cancelOne(paid.p, true);
     await paid.p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();
     await paid.p.getByRole('button', { name: 'Skip' }).click();
     await expect.poll(() => prices(paid.events)).toEqual([{ skipped: true, decision: 'paid', paid: true }]);
     await paid.p.context().close();
 
-    const { p, events } = await openApp({ done: ['results'] });
+    const { p, events } = await openApp({ done: ['results'], list: false });
     await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     await sample(p);
     await p.locator('.adframe').waitFor();
     expect(await p.locator('#modal [data-q]').count()).toBe(0);            // the offer is still open: no price question yet
     expect(prices(events)).toEqual([]);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    expect(prices(events)).toEqual([]);                                    // not right after the results any more (Dec 2026)
+    await cancelOne(p);
     await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();
     await p.locator('[data-q=ads_ok]').getByLabel('None, I\'d rather pay').check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
@@ -128,7 +150,8 @@ describe('moment price: questions after the offer', () => {
     }
     const { p, events } = await openApp({ done: ['price'] });
     await p.goto(base + '/?checkout=cancel');
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('.row').first().waitFor();
+    await cancelOne(p);
     expect(await p.locator('#veil').isHidden()).toBe(true);
     expect(prices(events)).toEqual([]);
     await p.context().close();

@@ -41,7 +41,7 @@ async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
   await p.route('**/api/session', (r) => { m.sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...m.session })); });
   await p.route('**/api/event', (r) => { m.events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
-  await p.route('**/api/subs', (r) => { if (r.request().method() === 'PUT') { m.puts.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); } return r.fulfill(ok({ subs: [] })); });
+  await p.route('**/api/subs', (r) => { if (r.request().method() === 'PUT') { m.puts.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); } return r.fulfill(ok({ subs: m.puts.length ? m.puts[m.puts.length - 1]!.subs : [] })); });
   await p.route('**/api/audit', (r) => { m.audits.push(JSON.parse(r.request().postData() ?? '{}')); m.auditHeaders.push(r.request().headers()); return m.auditReply ? r.fulfill(ok(m.auditReply.body, m.auditReply.status)) : m.auditStatus !== 200
     ? r.fulfill(ok({ error: 'Please log in.' }, m.auditStatus))
     : r.fulfill(ok({ currency: 'CHF', stats: { seconds: 12 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }, { name: 'Equinox', amount: 250, cycle: 'month', lastCharge: '2026-10-12', cancelUrl: null, how: 'in-person', hint: 'Cancel in person or by certified mail.' }] })); });
@@ -60,6 +60,13 @@ const types = (m: Mock) => m.events.map((e) => e.type);
 /** Opt in for an own file: tick "Remove my personal details on my device first" and type the holder's name (needed for an own file, removed on the device, never sent). */
 const optIn = async (p: Page, name = 'Ada Muster') => { await p.locator('#f-anon').check(); await p.locator('#f-name').fill(name); };
 /** The sample statement is sent as it is (the default). With `clean` the box "Remove my personal details on my device first" is ticked: the on-device removal and its review screen come first (the sample needs no name). */
+/** Cancels the first subscription with the checklist; an account with ads sees the ad before the checklist. Since Dec 2026 the price questions come after this. */
+const cancelFirst = async (p: Page, adFree = false) => {
+  await p.locator('.row').first().getByRole('button', { name: 'Cancel subscription' }).click();
+  await p.getByRole('button', { name: 'Yes, show me how' }).click();
+  if (!adFree) { await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); }
+  await p.getByRole('button', { name: 'I cancelled it' }).click();
+};
 const sample = async (p: Page, clean = false) => {
   if (clean) await p.locator('#f-anon').check();
   await p.getByRole('link', { name: 'Use a sample statement' }).click();
@@ -123,6 +130,11 @@ describe('experiment page: account, ads, offer, cancel', () => {
     expect(types(m)).not.toContain('m_price');
     expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_video' });
     await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
+    expect(await p.locator('#modal [data-q]').count()).toBe(0);           // only the thanks now: the questions come after the cancellation (Dec 2026)
+    await p.getByRole('button', { name: 'Continue' }).click(); await p.locator('#veil').waitFor({ state: 'hidden' });
+    if (!(await p.locator('.row').count())) { await sample(p); await p.locator('.row').first().waitFor(); }   // the offer was taken while the sample was still being read
+    await cancelFirst(p, true);
+    await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();
     expect(await p.locator('input[name=too_expensive]').count()).toBe(0);   // the old pre-payment questions are gone
     expect(await p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')))).toEqual(['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much']);   // the price questions come last
     await p.locator('[data-q=ads_ok]').getByLabel('1', { exact: true }).check();
@@ -137,8 +149,15 @@ describe('experiment page: account, ads, offer, cancel', () => {
 
   it('someone who leaves the checkout without paying gets the price questions too', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // let the first load finish logging in before leaving the page
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // let the first load finish logging in
+    await sample(p);                                                     // a list to cancel from
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    await p.clock.runFor(1000); await expect.poll(() => m.puts.length).toBeGreaterThan(0);   // the list is saved (on a short timer) before the page is left
     await p.goto(base + '/?checkout=cancel');
+    await p.locator('.row').first().waitFor();
+    expect(await p.locator('#veil').isHidden()).toBe(true);              // not right after the checkout any more (Dec 2026)
+    await cancelFirst(p);
     await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
     await lastStep(p);
     await p.locator('#mm-n-price_bargain').fill('2'); await p.locator('#mm-n-price_too_much').fill('4');
@@ -148,7 +167,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('back from Stripe without its links (browser Back that reloads, or the tab closed and opened later): the price questions, once', async () => {
+  it('back from Stripe without its links (browser Back that reloads, or the tab closed and opened later): checkout_cancelled once, kept through a reload for the price questions after the cancellation', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: `${base}/fake-stripe` })));
     await p.route('**/fake-stripe', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Stripe Checkout (fake)</h1>' }));
@@ -156,19 +175,24 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('a.offer').click();
     await p.waitForURL(/fake-stripe/);
     await p.goto(base + '/');                                             // no ?checkout=: neither Stripe's back link nor its success page
+    await expect.poll(() => m.events.find((e) => e.type === 'checkout_cancelled')?.props).toEqual({ via: 'back' });
+    expect(await p.locator('#modal h2', { hasText: 'No problem' }).count()).toBe(0);   // not right after the checkout any more (Dec 2026)
+    expect(await p.evaluate(() => localStorage.getItem('sz-offer-pending'))).toBeNull();
+    await p.reload();                                                     // the mark is gone: a later visit does not count another cancel
+    await p.getByRole('link', { name: 'Use a sample statement' }).waitFor();
+    await p.clock.runFor(1000);
+    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
+    await sample(p);                                                      // the decision stays with the tab (sessionStorage)
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    await cancelFirst(p);                                                 // the price questions: after the cancellation (Dec 2026), with the kept decision
     await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
     await p.getByRole('button', { name: 'Skip' }).click();
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_cancelled', paid: false });
-    expect(m.events.find((e) => e.type === 'checkout_cancelled')!.props).toEqual({ via: 'back' });
-    expect(await p.evaluate(() => localStorage.getItem('sz-offer-pending'))).toBeNull();
-    await p.reload();                                                     // the mark is gone: a later visit does not count another cancel
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await p.clock.runFor(1000);
-    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
     await p.context().close();
   });
 
-  it('back from Stripe into the back/forward cache: the stale "Opening checkout…" makes way for the price questions, then the ad again', async () => {
+  it('back from Stripe into the back/forward cache: the stale "Opening checkout…" makes way for the ad again; the price questions come after the cancellation', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: '#fake-stripe' })));   // a jump within the page: the document stays as it was, like one restored from the cache
     await sample(p);
@@ -176,15 +200,18 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('#modal h2', { hasText: 'Opening checkout' }).waitFor();
     await expect.poll(() => p.evaluate(() => localStorage.getItem('sz-offer-pending'))).not.toBeNull();
     await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-    await p.locator('#modal h2', { hasText: 'No problem' }).waitFor();
+    await p.locator('.adframe').waitFor();                                // back to the ad, as after a checkout that could not open
     expect(await p.locator('#modal h2', { hasText: 'Opening checkout' }).count()).toBe(0);
+    expect(m.events.find((e) => e.type === 'checkout_cancelled')!.props).toEqual({ via: 'back' });
+    expect(await p.locator('#modal h2', { hasText: 'No problem' }).count()).toBe(0);
+    await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));   // no mark left: nothing more
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
+    await p.locator('.row').first().waitFor();
+    await cancelFirst(p);                                                 // the price questions: after the cancellation (Dec 2026), with the kept decision
+    await p.locator('#modal h2', { hasText: 'No problem' }).waitFor({ timeout: 15_000 });
     await p.getByRole('button', { name: 'Skip' }).click();
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_cancelled', paid: false });
-    expect(m.events.find((e) => e.type === 'checkout_cancelled')!.props).toEqual({ via: 'back' });
-    await p.locator('.adframe').waitFor();                                // back to the ad, as after a checkout that could not open
-    await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));   // no mark left: nothing more
-    await p.clock.runFor(1000);
-    expect(m.events.filter((e) => e.type === 'checkout_cancelled')).toHaveLength(1);
     await p.context().close();
   });
 
@@ -226,30 +253,31 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('when the checkout cannot open, the offer-clicker gets the price questions after OK, then the ad again, and is not asked twice', async () => {
+  it('when the checkout cannot open, OK goes back to the ad; the offer-clicker gets the price questions after the cancellation, once', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ error: 'Payments are not set up yet.' }, 503)));
     await sample(p);
     await p.locator('a.offer').click();
     await p.locator('#modal h2', { hasText: 'Checkout is not available' }).waitFor();
-    expect(types(m)).not.toContain('m_price');                           // nothing is asked before OK
     await p.getByRole('button', { name: 'OK' }).click();
-    await p.locator('#modal h2', { hasText: 'About the ad-free plan' }).waitFor();
+    await p.locator('.adframe').waitFor();                                // back to the ad, which plays again
+    expect(types(m)).not.toContain('m_price');                           // nothing is asked yet (Dec 2026)
+    await p.clock.runFor(16_000);
+    await p.getByRole('button', { name: 'Continue' }).click();           // then carries on without the offer: the decision stays checkout_unavailable
+    await p.locator('.row').first().waitFor();
+    await cancelFirst(p);                                                 // the price questions: after the cancellation (Dec 2026), with the kept decision
+    await p.locator('#modal h2', { hasText: 'About the ad-free plan' }).waitFor({ timeout: 15_000 });
     expect(await p.locator('#modal .mm-intro').innerText()).toContain('nothing was charged');
     await lastStep(p);
     await p.locator('#mm-n-price_bargain').fill('3'); await p.locator('#mm-n-price_too_much').fill('8');
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ price_bargain: 3, price_too_much: 8, decision: 'checkout_unavailable', paid: false });
-    await p.locator('.adframe').waitFor();                                // back to the ad, which plays again
-    await p.clock.runFor(16_000);
-    await p.getByRole('button', { name: 'Continue' }).click();           // then carries on without the offer
-    await p.locator('.row').first().waitFor();
     await p.clock.runFor(2000);
-    expect(m.events.filter((e) => e.type === 'm_price')).toHaveLength(1);  // "kept the ads" does not ask again
+    expect(m.events.filter((e) => e.type === 'm_price')).toHaveLength(1);
     await p.context().close();
   });
 
-  it('closing "Checkout is not available" after the ad (Escape) also asks the price questions, then the statement goes on', async () => {
+  it('closing "Checkout is not available" after the ad (Escape) lets the statement go on; the price questions come after the cancellation', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ error: 'Payments are not set up yet.' }, 503)));
     await sample(p);
@@ -258,24 +286,35 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: /^Remove ads, CHF 3\.90/ }).click();
     await p.locator('#modal h2', { hasText: 'Checkout is not available' }).waitFor();
     await p.keyboard.press('Escape');
-    await p.locator('#modal h2', { hasText: 'About the ad-free plan' }).waitFor();
-    await p.getByRole('button', { name: 'Skip' }).click();
-    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_unavailable', paid: false });
-    expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_end' });
     await p.locator('.row').first().waitFor();
     expect(await p.locator('#total').innerText()).toContain('2 subscriptions found');
+    expect(m.events.find((e) => e.type === 'offer_clicked')!.props).toEqual({ where: 'ad_end' });
+    expect(types(m)).not.toContain('m_price');
+    await p.locator('.row').first().waitFor();
+    await cancelFirst(p);                                                 // the price questions: after the cancellation (Dec 2026), with the kept decision
+    await p.locator('#modal h2', { hasText: 'About the ad-free plan' }).waitFor({ timeout: 15_000 });
+    await p.getByRole('button', { name: 'Skip' }).click();
+    await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'checkout_unavailable', paid: false });
     expect(m.events.filter((e) => e.type === 'm_price')).toHaveLength(1);
     await p.context().close();
   });
 
-  it('back from a completed checkout that Stripe has not confirmed yet: the price questions say so and record paid_pending', async () => {
+  it('back from a completed checkout that Stripe has not confirmed yet: a note says so; the price questions after the cancellation say so too and record paid_pending', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     await p.goto(base + '/?checkout=success');                            // the session keeps saying adFree: false
     await p.locator('#modal h2', { hasText: 'Thank you' }).waitFor();
     await p.clock.runFor(13_000);                                         // 8 checks, 1.5 s apart
-    await p.locator('#modal .mm-intro', { hasText: 'still being confirmed' }).waitFor();
-    expect(await p.locator('#modal h2').innerText()).toBe('Thank you');   // not "ads are off": they are not yet
+    await p.locator('#modal h2', { hasText: 'Almost there' }).waitFor();  // not "ads are off": they are not yet
+    expect(await p.locator('#modal').innerText()).toContain('still being confirmed');
+    await p.getByRole('button', { name: 'Continue' }).click();
+    expect(types(m)).not.toContain('m_price');
+    await sample(p);
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('.row').first().waitFor();
+    await cancelFirst(p);                                                 // the price questions: after the cancellation (Dec 2026), with the kept decision
+    await p.locator('#modal h2', { hasText: 'Thank you' }).waitFor({ timeout: 15_000 });
+    expect(await p.locator('#modal .mm-intro').innerText()).toContain('still being confirmed');
     await p.getByRole('button', { name: 'Skip' }).click();
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'paid_pending', paid: false });
     await p.context().close();
@@ -373,6 +412,10 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', ...m.session, adFree: true })));
     await p.locator('a.offer').click();
     await p.waitForURL(/checkout=success/);
+    await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor({ timeout: 15_000 });
+    await p.getByRole('button', { name: 'Continue' }).click(); await p.locator('#veil').waitFor({ state: 'hidden' });
+    if (!(await p.locator('.row').count())) { await sample(p); await p.locator('.row').first().waitFor(); }   // the offer was taken while the sample was still being read
+    await cancelFirst(p, true);
     await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15_000 });
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ skipped: true, decision: 'paid', paid: true });
     await p.context().close();

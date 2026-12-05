@@ -63,6 +63,8 @@ describe('preview: the forced final feedback survives the fake checkout', () => 
     await p.getByRole('button', { name: 'Send' }).click();
     await p.locator('#modal h2', { hasText: 'About this test' }).waitFor();   // the debrief, in the same dialog
     await p.locator('#modal').getByRole('button', { name: 'Close' }).click();
+    await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();   // then the checkout's thanks (the price questions come after a cancellation, Dec 2026)
+    await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.reload();                                                // answered: not forced again, even though the tab remembers the flag
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();

@@ -145,7 +145,7 @@ describe('the product page /', () => {
   it('sign-up asks Firebase to send its confirmation e-mail and does not wait for it; the account menu can send it again', async () => {
     const { p, errors, firebase } = await openApp({ emailVerified: false, contactOk: true });
     const consent = await p.locator('label[for=a-consent]').innerText();   // the real product (not /preview): says what the sheet really gets
-    for (const w of ['occupation, age range and country', 'my bank', 'names and prices of the subscriptions Subzero found', 'right or wrong', 'names I type as missed', 'the service I choose to cancel', 'without my e-mail address', 'emptied when the run ends']) expect(consent).toContain(w);
+    for (const w of ['occupation, age range and country', 'my bank', 'names and prices of the subscriptions Subzero found', 'right or wrong', 'names I type as missed', 'the service I choose to cancel', 'with my e-mail address', 'emptied when the run ends']) expect(consent).toContain(w);
     await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // not blocked

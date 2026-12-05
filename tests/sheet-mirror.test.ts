@@ -63,12 +63,13 @@ describe('product answers in the pilot sheet', () => {
       l_easy: 5, l_understand: 4, l_needs: 4, l_again: 5, pmf: 'very', nps: 9, data_pref: 'statement', open_one_thing: 'reminders', followup_ok: true, launch_ok: true,
       finished: true, mvp_final_forced: false, mvp_skipped: '',
     });
-    // only the sheet's own columns, and never the e-mail address or the account id
+    // only the sheet's own columns, and never the account id. Since Dec 2026 the e-mail is in the row (the team's decision), with mvp_contact_ok saying
+    // whether the person agreed to be contacted (here: follow-up and launch news in the final feedback)
     for (const k of Object.keys(r)) expect(COLUMNS).toContain(k);
-    expect(JSON.stringify(r)).not.toMatch(/example\.org|u1"/);
-    expect(r.email).toBeUndefined();
-    // the habits card's surprise charge is another question than the pilot's unwanted_charge: it never fills it (only the sign-up question does, since Dec 2026)
-    expect(r.unwanted_charge).toBe('');
+    expect(JSON.stringify(r)).not.toMatch(/u1"/);
+    expect(r).toMatchObject({ email: 'u1@example.org', mvp_contact_ok: true });
+    // the habits card's surprise charge is the pilot's unwanted_charge (same options; the sign-up no longer asks it, Dec 2026)
+    expect(r.unwanted_charge).toBe('quarter');
   });
 
   it('the privacy review of the redactor way: what was removed (counts only), text recognition and whether the typed name was in the text', async () => {

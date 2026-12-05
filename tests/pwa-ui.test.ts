@@ -225,7 +225,7 @@ describe('the product: install entry points, and the checkout from inside the in
   const events = (p: Page) => p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2') || '{}'); return ((d.accounts?.[d.current]?.events ?? []) as { type: string; props: Record<string, unknown> }[]); });
   const types = async (p: Page) => (await events(p)).map((e) => e.type);
 
-  it('inside the installed app: no install links; the offer explains the payment window; Close (the window closed with Done) counts as a cancelled checkout and asks the price questions', async () => {
+  it('inside the installed app: no install links; the offer explains the payment window; Close (the window closed with Done) counts as a cancelled checkout; the price questions come after a cancellation', async () => {
     const { p, errors, seen } = await inAppOffer(['price']);
     await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
     await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
@@ -237,12 +237,9 @@ describe('the product: install entry points, and the checkout from inside the in
     await p.getByText('No payment has arrived yet.').waitFor();
     expect(await types(p)).not.toContain('checkout_cancelled');   // the payment may still be on its way: nothing counted yet
     await p.getByRole('button', { name: 'Close' }).click();
-    await p.getByRole('heading', { name: 'No problem' }).waitFor();   // the price moment, decision checkout_cancelled, as on /?checkout=cancel
-    expect(await p.locator('#modal').innerText()).toContain('Nothing was charged.');
-    expect((await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);
-    await p.keyboard.press('Escape');   // skip the questions
-    await expect.poll(async () => (await events(p)).filter((e) => e.type === 'm_price').map((e) => e.props)).toEqual([{ skipped: true, decision: 'checkout_cancelled', paid: false }]);
-    expect((await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);
+    await expect.poll(async () => (await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);   // counted once, as on /?checkout=cancel
+    expect(await p.getByRole('heading', { name: 'No problem' }).count()).toBe(0);   // the price questions: after a cancellation (Dec 2026), with this decision
+    expect((await events(p)).filter((e) => e.type === 'm_price')).toEqual([]);
     expect(errors).toEqual([]);
   });
 

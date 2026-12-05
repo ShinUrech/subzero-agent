@@ -111,9 +111,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
     expect(await p.locator('#acct .acct-chip').count()).toBe(1);   // the account chip is there from the start (behind the dialog; the final feedback inside it is checked below)
     await p.getByLabel('Student (Bachelor or Master)').check(); await p.getByLabel('25 to 34').check(); await p.getByLabel('Switzerland', { exact: true }).check();
-    await p.getByRole('button', { name: 'Next' }).click();                     // step 2 of 3: banks and tracking
+    await p.getByRole('button', { name: 'Next' }).click();                     // step 2 of 2: banks, tracking, comfort before seeing Subzero
     await p.getByLabel('UBS', { exact: true }).check(); await p.getByLabel('Wise').check(); await p.getByLabel('Spreadsheet or notes').check();
-    await p.getByRole('button', { name: 'Next' }).click();                     // step 3 of 3: last unwanted charge, comfort before seeing Subzero
     await p.locator('[data-q=comfort_pre]').getByRole('radio', { name: /^3, / }).check();
     await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
@@ -142,9 +141,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await strip(p).locator('[data-q=l_priv_understand]').getByRole('radio', { name: /^5, / }).check();
     await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^4, / }).check();
     await strip(p).locator('[data-q=l_priv_see]').getByRole('radio', { name: /^3, / }).check();
-    await strip(p).getByRole('button', { name: 'Send feedback' }).click();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();       // sends the strip's answers too (it has no button of its own, Dec 2026)
     await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_understand: 5, l_priv_trust: 4, l_priv_see: 3, variant, anon_mode: 'clean' }]);
-    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
     await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false }]);   // through the real cleanProps
     await p.locator('.adframe').waitFor();
     expect(w.audits).toHaveLength(1);                                          // the redacted statement, as one string, marked clean
@@ -171,26 +169,12 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(of(w, 'sub_verdict').length).toBe(3);
     expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, seq_list: 5, comfort_post: 4, anon_mode: 'clean', sample: true }]);
 
-    // (6) price, because the offer was passed by: after the decision, price questions last, the premium label shows this account's own price
-    const own = PRICE_CHF[w.store.users.get('u1')!.arm].toFixed(2);
-    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();
-    expect(await p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')))).toEqual(['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much']);
-    await p.getByLabel(new RegExp('^Premium, CHF ' + own.replace('.', '\\.') + ' a month')).check();
-    await lastStep(p);
-    await p.locator('#mm-n-price_bargain').fill('2'); await p.locator('#mm-n-price_too_much').fill('4.5');
-    await p.getByRole('button', { name: 'Send' }).click();
+    // nothing about price right after the results any more (Dec 2026): it comes after the cancellation
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(of(w, 'm_price')).toEqual([{ plan_choice: 'premium_290', price_bargain: 2, price_too_much: 4.5, decision: 'ad_continue', paid: false }]);
-
-    // (4b) habits card under the list
-    await p.locator('#habits').getByRole('button', { name: 'Answer' }).click();
-    await p.locator('#h-sub-0').check(); await p.getByLabel('I never had one').check();
-    await p.getByRole('button', { name: 'Send' }).click();
-    await p.locator('#habits').waitFor({ state: 'hidden' });
-    expect(of(w, 'habits')).toEqual([{ unused_count: 1, unused_chf: 18.9, surprise: 'never' }]);
+    expect(of(w, 'm_price')).toEqual([]);
 
     // (5) cancel: after the cancel step
-    await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
+    await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel subscription' }).click();
     await p.getByRole('button', { name: 'Yes, show me how' }).click();
     await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByRole('button', { name: 'I cancelled it' }).click();
@@ -200,22 +184,27 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByLabel('Do the steps, ask me before the final click').check();
     await p.getByLabel('It cancels the wrong thing').check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(of(w, 'm_cancel')).toEqual([{ l_cancel_important: 5, l_agent_trust: 3, cancel_pref: 'confirm', cancel_worry: 'wrong', service: 'Netflix', via: 'checklist', outcome: 'cancelled' }]);
+    await expect.poll(() => of(w, 'm_cancel')).toEqual([{ l_cancel_important: 5, l_agent_trust: 3, cancel_pref: 'confirm', cancel_worry: 'wrong', service: 'Netflix', via: 'checklist', outcome: 'cancelled' }]);
 
-    // the offer once more, left without paying: the price questions were asked already, so no second time
-    await p.locator('.row', { hasText: 'Spotify' }).getByRole('button', { name: 'Cancel' }).click();
-    await p.getByRole('button', { name: 'Yes, show me how' }).click();
-    await p.locator('a.offer').click();
-    await expect.poll(() => of(w, 'checkout_cancelled').length).toBe(1);       // back from the checkout (the page was reloaded)
-    await p.locator('.row').first().waitFor();
-    expect(await p.locator('#veil').isHidden()).toBe(true);
-    expect(of(w, 'm_price')).toHaveLength(1);
+    // (5b) then "About your subscriptions" by itself (the habits card's questions, so they are not missed under the list)
+    await p.locator('#modal h2', { hasText: 'About your subscriptions' }).waitFor();
+    await p.locator('#h-sub-0').check(); await p.getByLabel('I never had one').check();   // the first active one: Spotify (Netflix is cancelled)
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => of(w, 'habits')).toEqual([{ unused_count: 1, unused_chf: 12.9, surprise: 'never' }]);
 
-    // (7) final feedback, early, from the entry in the account area
-    await openFinalEntry(p);
+    // (6) then the price questions, with the decision at the offer (passed by in the ad): price questions last, the account's own price in the label
+    const own = PRICE_CHF[w.store.users.get('u1')!.arm].toFixed(2);
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();
+    expect(await p.locator('#modal [data-q]').evaluateAll((els) => els.map((e) => e.getAttribute('data-q')))).toEqual(['plan_choice', 'ads_ok', 'ad_format', 'premium_features', 'price_bargain', 'price_too_much']);
+    await p.getByLabel(new RegExp('^Premium, CHF ' + own.replace('.', '\\.') + ' a month')).check();
+    await lastStep(p);
+    await p.locator('#mm-n-price_bargain').fill('2'); await p.locator('#mm-n-price_too_much').fill('4.5');
+    await p.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => of(w, 'm_price')).toEqual([{ plan_choice: 'premium_290', price_bargain: 2, price_too_much: 4.5, decision: 'ad_continue', paid: false }]);
+
+    // (7) then the final feedback, offered once by itself (early: closable, not the blocking screen)
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
-    expect(await p.getByRole('button', { name: 'Log out' }).count()).toBe(0);   // early: closable, not the blocking screen
+    expect(await p.getByRole('button', { name: 'Log out' }).count()).toBe(0);
     const m = p.locator('#modal');
     await m.locator('[data-q=l_easy]').getByRole('radio', { name: /^5, / }).check();
     await gotoStep(p, 2);
@@ -230,10 +219,20 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(of(w, 'm_final')).toEqual([{ l_easy: 5, pmf: 'very', nps: 9, open_one_thing: 'Cancel it for me', followup_ok: true, forced: false }]);
     expect(await hasFinalEntry(p)).toBe(false);
     expect(typeof w.store.users.get('u1')!.finalAt).toBe('number');
+    expect(await p.locator('#final-card').isHidden()).toBe(true);              // the dashboard card is gone once it is answered
+
+    // the offer once more, left without paying, and another cancellation: everything was asked already, so nothing comes again
+    await p.locator('.row', { hasText: 'Spotify' }).getByRole('button', { name: 'Cancel subscription' }).click();
+    await p.getByRole('button', { name: 'Yes, show me how' }).click();
+    await p.locator('a.offer').click();
+    await expect.poll(() => of(w, 'checkout_cancelled').length).toBe(1);       // back from the checkout (the page was reloaded)
+    await p.locator('.row').first().waitFor();
+    expect(await p.locator('#veil').isHidden()).toBe(true);
+    expect(of(w, 'm_price')).toHaveLength(1);
 
     // order and once-only: every moment event exactly once, in the order of the product
     const flow = w.mine().map((e) => e.type).filter((t) => /^(m_|guess|habits|sub_verdict)/.test(t));
-    expect(flow).toEqual(['m_signup', 'guess', 'm_sample', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_price', 'habits', 'm_cancel', 'm_final']);
+    expect(flow).toEqual(['m_signup', 'guess', 'm_sample', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_cancel', 'habits', 'm_price', 'm_final']);
     expect(of(w, 'guess')).toEqual([{ guess_count: 3, guess_chf: 40 }]);
     noStatementData(w);
 
@@ -344,7 +343,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.context().close();
   });
 
-  it('dialogs: the final feedback entry is a button, Escape returns focus to it, and the strip thanks take focus', async () => {
+  it('dialogs: the final feedback entry is a button (price questions first when not asked yet), Escape returns focus to it, and the strip is sent with the screen', async () => {
     const w = await openWorld({}, Date.UTC(2026, 11, 2, 9, 0, 0)), { p } = w;
     await signUp(p);
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
@@ -354,6 +353,8 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.locator('#acct .acct-chip').focus(); await p.keyboard.press('Space');   // a real button: Space opens the account sheet
     await p.getByRole('button', { name: 'Final feedback' }).focus(); await p.keyboard.press('Enter');
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // never cancelled: the price questions come first (Dec 2026)
+    await p.keyboard.press('Escape');
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
     await p.keyboard.press('Escape');                                            // early: a skip that is not remembered
     await p.locator('#veil').waitFor({ state: 'hidden' });
@@ -362,9 +363,10 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByRole('button', { name: 'Skip' }).click();
     await skipSample(p);
     await p.locator('.pv').waitFor();
-    await strip(p).getByRole('button', { name: 'Skip' }).focus(); await p.keyboard.press('Enter');
-    await strip(p).locator('.mm-thanks').waitFor();
-    expect(await p.evaluate(() => document.activeElement?.className)).toBe('mm-thanks');
+    expect(await strip(p).getByRole('button').count()).toBe(0);                // no Send or Skip of its own (Dec 2026)
+    await strip(p).locator('[data-q=l_priv_see] input').first().focus(); await p.keyboard.press('Space');
+    await p.getByRole('button', { name: 'Find my subscriptions' }).focus(); await p.keyboard.press('Enter');
+    await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_see: 1, variant: w.store.users.get('u1')!.variant, anon_mode: 'clean' }]);
     await p.context().close();
   });
 

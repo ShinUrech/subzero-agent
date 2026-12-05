@@ -51,6 +51,9 @@ function studyMetrics(rows) {
   var reached = function (r, step) { var s = String(r.last_step || ''); return s.indexOf('q:') === 0 || s === 'done' || STEPS.indexOf(s) >= STEPS.indexOf(step); };
   var sum = function (list, k) { return list.reduce(function (a, r) { return a + (num(r[k]) || 0); }, 0); };
 
+  // Test runs (the team's /testing page marks the account ref = testing) are left out of every number below; only their count is shown.
+  var testRuns = rows.filter(function (r) { return r.ref === 'testing'; }).length;
+  rows = rows.filter(function (r) { return r.ref !== 'testing'; });
   var pilot = rows.filter(function (r) { return r.source === 'pilot'; });
   var survey = rows.filter(function (r) { return r.source === 'survey'; });
   var prod = rows.filter(function (r) { return r.source === 'mvp'; });
@@ -84,6 +87,7 @@ function studyMetrics(rows) {
     ['Funnel (product)', 'accounts ' + prod.length + ' \u2192 read a statement ' + prod.filter(function (r) { return num(r.mvp_reads) > 0; }).length + ' \u2192 marked the list ' + prod.filter(function (r) { return num(r.t2_found) != null; }).length + ' \u2192 cancel step ' + prod.filter(function (r) { return r.t3_method; }).length + ' \u2192 offer decided ' + prod.filter(function (r) { return r.mvp_decision; }).length + ' \u2192 final feedback ' + prod.filter(function (r) { return yes(r.finished); }).length, 'how many got at least that far'],
     ['Pilot test started (no longer developed)', pilot.length, 'reached task 1: ' + pilot.filter(function (r) { return reached(r, 't1'); }).length + ', finished: ' + pilot.filter(function (r) { return yes(r.finished); }).length],
     ['Questionnaire only', survey.length, 'tried Subzero before: ' + tally(survey, 'tried_before')],
+    ['Test runs (ref = testing), not counted', testRuns, 'accounts made on /testing; their rows stay in the responses tab'],
     ['Where the link came from', tally(all, 'ref'), '?ref=... in the link (product: the first visit of the account); direct = no ref'],
     ['Screen', tally(all, 'device'), 'mobile = up to 700px wide'],
     ['Funnel (pilot)', ['warmup', 't1', 't1q', 't2', 't3'].map(function (s) { return s + ' ' + pilot.filter(function (r) { return reached(r, s); }).length; }).join(' \u2192 ') + ' \u2192 done ' + pilot.filter(function (r) { return yes(r.finished); }).length, 'how many got at least that far'],
@@ -173,7 +177,7 @@ function studyMetrics(rows) {
   sections.push({ title: 'Segments', rows: seg('Group', group).concat(seg('Size', heavy)).concat(seg('Last unwanted charge', function (r) { return r.unwanted_charge || 'not said'; })) });
   var comments = all.filter(function (r) { return r.open_one_thing || r.open_worry; }).map(function (r) { return ['Comment (' + group(r) + ')', String(r.open_one_thing || ''), String(r.open_worry || '')]; });
   if (comments.length) sections.push({ title: 'Comments (would make me use it \u00b7 confused or worried me)', rows: comments.slice(-40) });
-  sections.push({ title: 'Contacts', rows: [['Left an e-mail (pilot and questionnaire)', all.filter(function (r) { return r.email; }).length, 'follow-up chat OK: ' + all.filter(function (r) { return yes(r.followup_ok); }).length + ' \u00b7 tell me at launch: ' + all.filter(function (r) { return yes(r.launch_ok); }).length + ' \u00b7 product accounts have an e-mail in Firebase, never in the sheet']] });
+  sections.push({ title: 'Contacts', rows: [['May be e-mailed', all.filter(function (r) { return r.source === 'mvp' ? yes(r.mvp_contact_ok) : !!r.email; }).length, 'product: agreed to be contacted (mvp_contact_ok; the email column is filled for every account) \u00b7 pilot and questionnaire: left an e-mail \u00b7 follow-up chat OK: ' + all.filter(function (r) { return yes(r.followup_ok); }).length + ' \u00b7 tell me at launch: ' + all.filter(function (r) { return yes(r.launch_ok); }).length]] });
   return { generated: new Date().toISOString(), n: all.length, sections: sections };
 }
 

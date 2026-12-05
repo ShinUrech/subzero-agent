@@ -75,35 +75,34 @@ describe('moment privacy: the strip on the review screen', () => {
       expect(await p.locator('#modal h2').first().textContent()).toBe('Check what leaves your device');   // still the same screen: no extra step
       await strip(p).locator('[data-q=l_priv_understand]').getByRole('radio', { name: /^5, / }).check();
       await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^2, / }).check();
-      await strip(p).getByRole('button', { name: 'Send feedback' }).click();
+      expect(await strip(p).getByRole('button').count()).toBe(0);                                // no Send or Skip of its own (Dec 2026)
+      expect(mp(events)).toEqual([]);                                                            // nothing is sent while the screen is open
+      await p.getByRole('button', { name: 'Find my subscriptions' }).click();                    // the screen's own button sends what was ticked
       await expect.poll(() => mp(events)).toEqual([{ l_priv_understand: 5, l_priv_trust: 2, variant, anon_mode: 'clean' }]);   // l_priv_see left out: unanswered
-      await strip(p).locator('.mm-thanks').waitFor();
-      await p.getByRole('button', { name: 'Find my subscriptions' }).click();                    // the screen works as before
       await p.locator('.adframe').waitFor();
       expect(events.filter((e) => e.type === 'privacy_review').map((e) => e.props.sample)).toEqual([true]);
       await p.context().close();
     }
   });
 
-  it('Skip and an empty Send are skips with the screen, recorded once and remembered; answering twice is impossible', async () => {
-    for (const how of ['skip', 'empty']) {
-      const { p, events } = await openApp({ session: { variant: 'summary' } });
-      await review(p);
-      await strip(p).locator('.mm-strip').waitFor();
-      await strip(p).getByRole('button', { name: how === 'skip' ? 'Skip' : 'Send feedback' }).click();
-      await strip(p).locator('.mm-thanks').waitFor();
-      expect(mp(events)).toEqual([{ skipped: true, variant: 'summary', anon_mode: 'clean' }]);
-      expect(await strip(p).getByRole('button').count()).toBe(0);                                // the strip is gone: no second answer
-      await p.context().close();
-    }
+  it('Stop sends what was ticked too (the statement is not sent), once', async () => {
+    const { p, events } = await openApp({ session: { variant: 'summary' } });
+    await review(p);
+    await strip(p).locator('.mm-strip').waitFor();
+    await strip(p).locator('[data-q=l_priv_see]').getByRole('radio', { name: /^2, / }).check();
+    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    await expect.poll(() => mp(events)).toEqual([{ l_priv_see: 2, variant: 'summary', anon_mode: 'clean' }]);
+    expect(events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped)).toEqual([true]);
+    await p.context().close();
   });
 
   it('is remembered: not shown again after a reload (the mirror), nor when the session lists it as done (other device)', async () => {
     const { p, events } = await openApp();
     await review(p);
     await strip(p).getByRole('radio', { name: /^4, / }).first().check();
-    await strip(p).getByRole('button', { name: 'Send feedback' }).click();
-    await strip(p).locator('.mm-thanks').waitFor();
+    await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await expect.poll(() => mp(events).length).toBe(1);
     await p.reload();                                                                           // the mocked session still says not done: the local mirror remembers
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     await review(p);
@@ -121,11 +120,10 @@ describe('moment privacy: the strip on the review screen', () => {
     await other.p.context().close();
   });
 
-  it('ignoring it (continue, or stop) records nothing and it comes back on the next review', async () => {
+  it('ignoring it (continue, or stop, with nothing ticked) records nothing and it comes back on the next review', async () => {
     const { p, events } = await openApp();
     await review(p);
     await strip(p).locator('.mm-strip').waitFor();
-    await p.getByRole('radio', { name: /^3, / }).first().check();                               // a half-filled strip that is never sent is not an answer
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.reload();
@@ -151,10 +149,8 @@ describe('moment privacy: the strip on the review screen', () => {
     await five.check(); await five.click();                                                      // a second click on the chosen point clears it
     expect(await five.isChecked()).toBe(false);
     await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^1, / }).check();
-    await strip(p).getByRole('button', { name: 'Send feedback' }).click();
-    await strip(p).locator('.mm-thanks').waitFor();
-    expect(mp(events)).toEqual([{ l_priv_trust: 1, variant: 'review', anon_mode: 'clean' }]);                        // never the made-up screen name
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+    await expect.poll(() => mp(events)).toEqual([{ l_priv_trust: 1, variant: 'review', anon_mode: 'clean' }]);       // never the made-up screen name
     await p.locator('.adframe').waitFor();
     await p.reload();                                                                           // the send failed (500) but the mirror remembers
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
@@ -174,16 +170,10 @@ describe('moment privacy: the strip on the review screen', () => {
     await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight');                 // 1 -> 3 inside the group
     await p.keyboard.press('Tab');                                                              // the next question's group
     await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight');   // 1 -> 5
-    await p.keyboard.press('Enter');                                                            // implicit submit of the strip
+    expect(mp(events)).toEqual([]);                                                            // Enter in the strip does not send it on its own
+    await p.getByRole('button', { name: 'Find my subscriptions' }).focus(); await p.keyboard.press('Enter');
     await expect.poll(() => mp(events)).toEqual([{ l_priv_understand: 3, l_priv_trust: 5, variant: 'summary', anon_mode: 'clean' }]);
     await p.context().close();
-    const b = await openApp();
-    await review(b.p);
-    await strip(b.p).locator('.mm-strip').waitFor();
-    await strip(b.p).getByRole('button', { name: 'Skip' }).focus();
-    await b.p.keyboard.press('Enter');
-    await expect.poll(() => mp(b.events)).toEqual([{ skipped: true, variant: 'review', anon_mode: 'clean' }]);
-    await b.p.context().close();
   });
 
   it('fits a 390px phone: no sideways scroll, the main button stays reachable, controls are touch-sized', async () => {
@@ -271,9 +261,8 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
       expect(await p.locator('#f-name').inputValue()).toBe('');                                  // the name was used and is gone, even from the field
       if (variant === 'review') await p.getByText('Show exactly what will be sent').click();
       await strip(p).locator('[data-q=l_priv_trust]').getByRole('radio', { name: /^4, / }).check();
-      await strip(p).getByRole('button', { name: 'Send feedback' }).click();
-      await expect.poll(() => mp(events)).toEqual([{ l_priv_trust: 4, variant, anon_mode: 'clean' }]);
       await p.getByRole('button', { name: 'Find my subscriptions' }).click();
+      await expect.poll(() => mp(events)).toEqual([{ l_priv_trust: 4, variant, anon_mode: 'clean' }]);
       await p.locator('.adframe').waitFor();
       const props = pr(events);
       expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true, holder_auto: expect.any(Boolean) }]);

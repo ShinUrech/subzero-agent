@@ -305,15 +305,25 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(await p.locator('.row').count()).toBe(8);
   });
 
-  it('continuing an ad without the offer asks the price questions once; the offer in a later ad still leads to the fake checkout and back, ad-free', async () => {
+  /** Cancels the first active subscription with the checklist (the preview's ad has a Skip button). */
+  const cancelFirst = async (p: Page) => {
+    await p.locator('.row:not(.cancelled)').first().getByRole('button', { name: 'Cancel subscription' }).click();
+    await p.getByRole('button', { name: "I'll do it myself" }).click();
+    await p.getByRole('button', { name: /Skip ad/ }).click();
+    await p.getByRole('button', { name: 'I cancelled it' }).click();
+  };
+  it('continuing an ad without the offer asks the price questions once, after a cancellation; the offer in a later ad still leads to the fake checkout and back, ad-free', async () => {
     const { p, errors } = await open('/preview', ['price']);
     await toDashboard(p);
-    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // the offer was passed by: now (and not before) the price questions
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    expect(await p.locator('#modal [data-q]').count()).toBe(0);           // not right after the results any more (Dec 2026)
+    await cancelFirst(p);
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // the offer was passed by: the price questions, after the cancellation
     await lastStep(p);
     await p.locator('#mm-n-price_bargain').fill('2.5'); await p.locator('#mm-n-price_too_much').fill('6');
     await p.getByRole('button', { name: 'Send' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
+    await p.locator('.row:not(.cancelled)').first().getByRole('button', { name: 'Cancel subscription' }).click();
     await p.getByRole('button', { name: "I'll do it myself" }).click();
     await p.locator('a.offer').click();
     await p.waitForURL(/\/preview-checkout/);
@@ -322,7 +332,9 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.waitForURL(/\/preview/);
     await p.clock.runFor(2000);
     await p.locator('#acct .acct-chip').waitFor();
-    expect(await p.locator('#modal [data-q]').count()).toBe(0);   // asked before: never again
+    await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();
+    expect(await p.locator('#modal [data-q]').count()).toBe(0);   // asked before: never again (only the thanks)
+    await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(await accountText(p)).toMatch(/ad-free/i);              // the badge is in the account sheet
     expect(errors).toEqual([]);
@@ -331,10 +343,8 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
   it('leaving the checkout without paying leaves nothing locked and the free tier as it was', async () => {
     const { p, errors } = await open('/preview', ['price']);
     await toDashboard(p);
-    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();
-    await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
+    await p.locator('.row').first().getByRole('button', { name: 'Cancel subscription' }).click();
     await p.getByRole('button', { name: "I'll do it myself" }).click();
     await p.locator('a.offer').click();
     await p.waitForURL(/\/preview-checkout/);

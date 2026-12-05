@@ -107,9 +107,10 @@
     host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '3 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Only your answers are sent here, not your statement.')),
       h('div', { class: 'btns' }, h('button', { onclick: () => open(ctx) }, 'Answer'), h('button', { class: 'ghost', onclick: () => { hiddenFor = ctx.me.email; card(ctx); } }, 'Not now'))] : []));
   }
-  function open(ctx) {
+  /** The questions in a dialog. done(status) is called when it closes: 'answered', 'skipped' or 'dismissed' (Escape). */
+  function open(ctx, done = () => {}) {
     const active = ctx.subs.filter((s) => !s.cancelled || s.stillCharged), { money, monthly } = ctx;
-    const amount = input('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
+    const amount = input('h-amount', 'How much was that surprise charge, in CHF', 'CHF');
     const radios = (name, opts) => h('div', { class: 'opts grid' }, ...opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l))));
     const err = h('div', { class: 'err', role: 'alert', id: 'h-err' });
     let node, close = () => {};
@@ -119,7 +120,7 @@
     const cost = () => Math.round(ticks().reduce((t, s) => t + monthly(s), 0) * 100) / 100;   // sent as unused_chf only when every ticked row is in CHF
     const sum = h('p', { class: 'note', id: 'h-sum', role: 'status' }, 'Nothing ticked yet.');
     const upd = () => { const t = ticks(); sum.textContent = t.length ? t.length + ' ticked, ' + (ctx.sumOf ? ctx.sumOf(t) : money(cost())) + ' per month.' : 'Nothing ticked yet.'; };
-    const finish = async (props) => { await SZMoments.send('habits', props); SZMoments.markDone('habits'); close(); card(last); };
+    const finish = async (props) => { await SZMoments.send('habits', props); SZMoments.markDone('habits'); close(); card(last); done(props.skipped ? 'skipped' : 'answered', props); };
     const send = () => {
       const a = chf(amount.value);
       if (a.bad) { err.textContent = 'Enter an amount in CHF, for example 19.90.'; amount.setAttribute('aria-invalid', 'true'); amount.setAttribute('aria-describedby', 'h-err'); amount.focus(); return; }
@@ -134,14 +135,21 @@
       h('fieldset', { class: 'fs' }, h('legend', {}, '1. Which of these do you rarely use, or are unsure you still need?'),
         h('div', { class: 'chk', onchange: upd }, ...active.map((s, i) => h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'h-sub-' + i }), h('span', {}, s.name), h('small', {}, money(monthly(s), s.currency) + ' / month')))),
         sum),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '2. When was your last surprise charge (one you did not expect), and how much was it?'),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '2. When was your last surprise charge?'), h('p', { class: 'note' }, 'A subscription charge you did not expect, or one you no longer wanted.'),
         radios('surprise', [['never', 'I never had one'], ['month', 'In the last month'], ['quarter', '1 to 3 months ago'], ['year', '3 to 12 months ago'], ['older', 'More than a year ago']]),
-        h('div', { class: 'qrow' }, h('label', { for: 'h-amount' }, 'Amount (CHF)'), amount)),
-      h('fieldset', { class: 'fs' }, h('legend', {}, '3. How long did your last cancellation take?'),
+        h('div', { class: 'qrow' }, h('label', { for: 'h-amount' }, 'How much was that charge? (CHF)'), amount)),
+      h('fieldset', { class: 'fs' }, h('legend', {}, '3. Before Subzero, how long did your last cancellation take?'),
         radios('cancel', [['never', 'I never cancelled one'], ['lt5m', 'Under 5 minutes'], ['lt30m', '5 to 30 minutes'], ['lt2h', '30 minutes to 2 hours'], ['gt2h', 'More than 2 hours'], ['days', 'Several days (a reply, a letter)']])),
       err,
       h('div', { class: 'btns' }, h('button', { onclick: send }, 'Send'), h('button', { class: 'ghost', onclick: () => finish({ skipped: true }) }, 'Skip')));
-    close = SZMoments.dialog(node, { wide: true, onEsc: () => close() });
+    close = SZMoments.dialog(node, { wide: true, onEsc: () => { close(); done('dismissed'); } });
   }
   SZMoments.onRender(card);
+  // Also a moment of its own (Dec 2026): app.js opens it as a dialog right after the cancel questions, so it is not missed under the list. Asked once
+  // (an answer or a Skip is remembered as before); Escape asks again later. Without a list to show (no subscriptions yet) it says 'unavailable'.
+  SZMoments.register('habits', { event: 'habits', run: (ctx) => new Promise((resolve) => {
+    const c = last && last.me ? last : null;
+    if (!c || !c.subs || !c.subs.some((s) => !s.cancelled || s.stillCharged)) { resolve({ status: 'unavailable' }); return; }
+    open(c, (status, props) => resolve({ status, props }));
+  }) });
 })();

@@ -3,8 +3,11 @@
  * The row is rebuilt from ALL of the account's events every time (latest answer per question wins), so a failed write is repaired by
  * the next one, and `npm run sheet:sync-mvp` can rewrite every row from Firestore. Every column the product writes is sent on every write
  * (empty when there is nothing), so a cell never keeps a value the account no longer has.
- * Firestore stays the source of truth; the sheet is a copy for reading. Never in the row: the e-mail address, the Firebase uid
- * (the row id is a one-way hash of it), statement content.
+ * Firestore stays the source of truth; the sheet is a copy for reading. Never in the row: the Firebase uid (the row id is a one-way hash of it), statement
+ * content. The account's e-mail address is in the row for accounts created from EMAIL_IN_SHEET_FROM (the team's decision; from then the sign-up text and
+ * /privacy say so); older accounts were told "without my e-mail address", so theirs stays out. mvp_contact_ok
+ * says whether the person agreed to be contacted (the sign-up box "you may email me", or a follow-up chat / "tell me at launch" in the final
+ * feedback): only those may be e-mailed.
  */
 import { createHash } from 'node:crypto';
 import { cleanRecord } from '../study/fields.js';
@@ -13,6 +16,9 @@ import { PRICE_CHF, VARIANTS } from './plans.js';
 import { pickVariant, type EventDoc, type EventProps, type Store, type UserDoc } from './store.js';
 
 /** Row id in the sheet: "mvp-" and 24 hex characters of sha256(uid). The sheet script accepts [a-z0-9-]{8,40}. */
+/** From this time (6 Dec 2026, 00:00 UTC) the sign-up says the sheet copy has the e-mail address; accounts created before were told it does not. */
+export const EMAIL_IN_SHEET_FROM = Date.UTC(2026, 11, 6);
+
 export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('subzero-mvp:' + uid).digest('hex').slice(0, 24);
 
 /**
@@ -46,8 +52,9 @@ const RENAME: Record<string, Record<string, string>> = {
   m_privacy: { l_priv_trust: 'trust_device' },
   guess: { guess_count: 'mvp_guess_count', guess_chf: 'mvp_guess_chf' },
   guess_result: { found_count: 'mvp_found_count', found_chf: 'mvp_found_chf' },
-  // cancel_time is the pilot's question with the same option ids; the surprise charge is NOT the pilot's unwanted_charge (another question)
+  // cancel_time is the pilot's question with the same option ids
   habits: { unused_count: 'mvp_unused_count', unused_chf: 'mvp_unused_chf', surprise: 'mvp_surprise', surprise_chf: 'mvp_surprise_chf', cancel_time: 'cancel_time' },
+  // the surprise charge also fills the pilot's unwanted_charge (Dec 2026: the same question, same option ids; the sign-up no longer asks it), below
   // the privacy review screen, as the pilot's task 1 records it (redacted = counts per kind, e.g. "name 2, iban 1": never the values;
   // series / unticked come only from events of the older privacy screen, before the redactor)
   privacy_review: { rows_read: 't1_rows_read', rows_sent: 't1_rows_sent', series: 't1_series', unticked: 't1_unticked', opened_rows: 't1_opened_rows', kind: 't1_kind',
@@ -61,7 +68,7 @@ const MANAGED = [...new Set([
   'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
   'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
   'mvp_agent_runs', 'mvp_agent_finished', 'mvp_agent_last', 'mvp_agent_minutes', 'mvp_agent_cost_usd',
-  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total',
+  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total', 'email', 'mvp_contact_ok',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -86,6 +93,9 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   });
   for (const [type, keys] of Object.entries(COPY)) { const p = last(type); if (p) for (const k of keys) if (k in p) rec[k] = p[k]; }
   for (const [type, map] of Object.entries(RENAME)) { const p = last(type); if (p) for (const [k, col] of Object.entries(map)) if (k in p) rec[col] = p[k]; }
+  // the pilot's unwanted_charge: the habits card's surprise charge (same options), or the sign-up's answer for the accounts that gave one there
+  const hab = last('habits');
+  if (hab && typeof hab.surprise === 'string') rec.unwanted_charge = hab.surprise;
   const guess = last('guess');
   if (guess && typeof guess.guess_count === 'number') rec.subs_count = countBucket(guess.guess_count);
   if (guess && typeof guess.guess_chf === 'number') rec.subs_spend = spendBucket(guess.guess_chf);
@@ -180,6 +190,11 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   rec.t3_seconds = secs(opened, cancel1);
   const finalTs = typeof user.finalAt === 'number' ? user.finalAt : ev.find((e) => e.type === 'm_final' && e.props.skipped !== true)?.ts;
   if (finalTs != null && finalTs >= user.createdAt) rec.minutes_total = Math.round((finalTs - user.createdAt) / 6000) / 10;
+
+  // the e-mail (accounts that signed up under the text that says so), and whether it may be used: the sign-up box (user.contactOk) or follow-up /
+  // launch in the final feedback (latest answer)
+  if (user.createdAt >= EMAIL_IN_SHEET_FROM) rec.email = user.email;
+  rec.mvp_contact_ok = user.contactOk === true || final?.followup_ok === true || final?.launch_ok === true;
 
   rec.mvp_skipped = MOMENT_TYPE.filter(([, type]) => ev.some((e) => e.type === type && e.props.skipped === true) && !last(type)).map(([id]) => id).join(', ');
   return cleanRecord(rec);

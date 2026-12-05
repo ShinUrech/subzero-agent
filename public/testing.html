@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Subzero – testing</title>
+<meta name="robots" content="noindex">
+<link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/dash.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="top"><span class="logo"><span>sub<b>zero</b></span></span></header>
+  <h1>Testing</h1>
+  <section class="panel">
+    <p>Try the real site without typing an e-mail or a password. Subzero makes up a test account for this browser (an address like
+      <code>tester-…@example.com</code>) and logs you in. Everything works as for a tester: the statement read, the questions, the agent and the test checkout.</p>
+    <p>Your answers go to the study sheet like everyone's, marked <b>ref = testing</b>, so they can be told apart. The Summary tab does not count them.</p>
+    <p id="t-who" class="note"></p>
+    <div class="btns">
+      <button type="button" id="t-start">Start testing</button>
+      <button type="button" id="t-reset" class="ghost">Reset: forget this test account</button>
+    </div>
+    <p id="t-status" class="note" role="status"></p>
+    <p class="note">Reset logs you out and forgets everything Subzero kept in this browser (the login, the questions already asked). The next start makes up a
+      new account, with a new row in the sheet. The old test account's row stays in the sheet, still marked testing.</p>
+  </section>
+</main>
+<script src="/auth.js"></script>
+<script src="/testing.js"></script>
+</body>
+</html>

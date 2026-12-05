@@ -193,7 +193,8 @@
         h(inline ? 'h3' : 'h2', { id: tid, tabindex: '-1' }, def.title || ''), def.intro ? h('p', { class: 'mm-intro' }, def.intro) : false,
         st ? [st.head, st.body] : fields,
         h('p', { class: 'note' }, def.note || 'Every question is optional.'),
-        foot(err, h('div', { class: 'btns' }, sendBtn, skipBtn)));
+        // def.buttons === false (inline only): no Send / Skip of its own; the screen's own button sends what was ticked (flush), like any other form
+        inline && def.buttons === false ? err : foot(err, h('div', { class: 'btns' }, sendBtn, skipBtn)));
       if (inline) { flushers.set(host, () => { if (!ended && Object.keys(answers).length && !bad.size) end('answered'); }); host.replaceChildren(node); return; }
       closeDialog = dialog(node, { wide: def.wide !== false && list.length > 3, onEsc: forced ? null : () => end('skipped') });
     });
