@@ -6,6 +6,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
+import { camt053, sixEntries, workbook } from './helpers/statement-files.js';
 import { momentsSession } from './helpers/moments.js';
 
 /**
@@ -14,7 +15,7 @@ import { momentsSession } from './helpers/moments.js';
  * messages without file names.
  */
 let server: Server, base: string, browser: Browser;
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv', '.wasm': 'application/wasm' };
 beforeAll(async () => {
   server = createServer((rq, rs) => {
     const raw = (rq.url ?? '/').split('?')[0]!, path = raw === '/' ? '/index.html' : raw;
@@ -258,19 +259,74 @@ describe('review heading and error messages', () => {
       const good = new File(['Date,Description,Amount\n2026-01-01,X,-1.00\n'], 'good-one.csv', { type: 'text/csv' });
       const bad = new File([bytes], 'secret-holder-name.pdf', { type: 'application/pdf' });
       const junk = new File(['nothing here\nat all\n'], 'secret-junk-file.csv', { type: 'text/csv' });
-      return { raw: await grab(() => w.SZPrivacy.readRaw([good, bad])), clean: await grab(() => w.SZPrivacy.read([good, bad])), junk: await grab(() => w.SZPrivacy.read([good, junk])), check: w.SZPrivacy.check(new File(['x'], 'secret-photo.png', { type: 'image/png' })) };
+      return { raw: await grab(() => w.SZPrivacy.readRaw([good, bad])), clean: await grab(() => w.SZPrivacy.read([good, bad])), junk: await grab(() => w.SZPrivacy.read([good, junk])), check: w.SZPrivacy.check(new File(['x'], 'secret-notes.docx', { type: 'application/msword' })) };
     }, blank.toString('base64'));
     for (const e of [errs.raw, errs.clean, errs.junk]) {
       expect(e).not.toBeNull();
       expect(e!.message).not.toMatch(/secret|\.pdf|\.csv/i);
       expect(e!.file).toBe(1);
     }
-    expect(errs.check).not.toMatch(/secret|\.png/i);
+    expect(errs.check).toMatch(/not a statement file/);
+    expect(errs.check).not.toMatch(/secret|\.docx/i);
     // On screen with several files the name is added (it never leaves the page).
     await choose(p, [csv('good-one.csv', CLEAR), pdf('scan.pdf', [])]);
     await p.locator('.err').waitFor();
-    expect(await p.locator('.err').innerText()).toMatch(/^scan\.pdf: That PDF has no text/);
+    await p.locator('.err').waitFor({ timeout: 85_000 });   // a PDF without text is read with text recognition first; a blank page gives none
+    expect(await p.locator('.err').innerText()).toMatch(/^scan\.pdf: No text could be read from that PDF, even with text recognition/);
     expect(w.audits).toEqual([]);
     await p.context().close();
+  }, 120_000);
+});
+
+describe('other statement files on the default path: turned into rows on the device, then sent', () => {
+  it('an Excel workbook: its first worksheet as CSV; the server reads the debit column', async () => {
+    const w = await openApp(), { p } = w;
+    await choose(p, [{ name: 'Umsaetze.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(workbook()) }]);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    const sent = w.audits[0]!.csvs[0]!;
+    expect(sent.split('\n')[2]).toBe('Buchungsdatum,Text,Belastung,Gutschrift');
+    expect(sent).toContain('2026-06-05,NETFLIX.COM,15.90');
+    expect(w.statuses).toEqual([200]);
+    expect(w.modelSaw[0]).toMatch(/NETFLIX/);
+    expect(w.modelSaw[0]).not.toMatch(/LOHN|5400/);
+    expect(await anonCalls(p)).toEqual([]);
+    await p.context().close();
   });
+
+  it('a camt.053 XML statement: one row per booking with Debit and Credit, no owner, no question about the sign', async () => {
+    const w = await openApp(), { p } = w;
+    await choose(p, [{ name: 'camt053.xml', mimeType: 'application/xml', buffer: Buffer.from(camt053(sixEntries)) }]);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    const sent = w.audits[0]!.csvs[0]!;
+    expect(sent.split('\n')[0]).toBe('Date,Description,Debit,Credit,Currency');
+    expect(sent).not.toMatch(/Laura|Meier|Bahnhof|CH93|9876/);
+    expect(w.statuses).toEqual([200]);
+    expect(w.modelSaw[0]).toMatch(/Netflix/);
+    await p.context().close();
+  });
+
+  it('a photo is read with text recognition on the device (no longer refused), then sent as rows', async () => {
+    const w = await openApp(), { p } = w;
+    const png = await p.evaluate(async () => {
+      const lines = ['Date Description Amount', '14.01.2026 NETFLIX.COM -18.90', '14.02.2026 NETFLIX.COM -18.90', '14.03.2026 NETFLIX.COM -18.90'];
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 120 + lines.length * 70;
+      const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000'; g.font = '40px Arial';
+      lines.forEach((t, i) => g.fillText(t, 60, 90 + i * 70));
+      const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), 'image/png'));
+      return Array.from(new Uint8Array(await b.arrayBuffer()));
+    });
+    await p.locator('#f-file').setInputFiles([{ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png) }]);
+    await p.locator('.files li').first().waitFor();
+    expect(await p.locator('.err').count()).toBe(0);
+    expect(await p.locator('#f-drop').getAttribute('aria-label')).toBe('Choose one or more bank statements: CSV, Excel, camt XML, PDF or a photo');
+    await p.getByRole('button', { name: 'Read my statement' }).click();
+    await p.locator('.adframe').waitFor({ timeout: 85_000 });   // text recognition first, then the read starts
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    expect(w.audits[0]!.csvs[0]).toMatch(/^Date,Description,Amount\n14\.01\.2026,NETFLIX\.COM,-18\.90/);
+    expect(await anonCalls(p)).toEqual([]);
+    await p.context().close();
+  }, 120_000);
 });

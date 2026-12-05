@@ -6,6 +6,7 @@ import { chromium, type Browser, type Page, type Request as PwRequest } from 'pl
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { polyfillPdfjs, textPdf } from './helpers/anon.js';
+import { camt053, ntry, sixEntries, workbook } from './helpers/statement-files.js';
 import { momentsSession, preMarkPreview } from './helpers/moments.js';
 import { logOutViaChip } from './helpers/account.js';
 
@@ -281,6 +282,27 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(reviews(w)[0]).toMatchObject({ kind: 'pdf', ocr: false });
     expect(w.requests.some((r) => r.url.includes('/vendor/pdfjs/'))).toBe(true);
     expect(w.requests.some((r) => r.url.includes('/vendor/tesseract/'))).toBe(false);
+    await p.context().close();
+  });
+
+  it('an Excel workbook and a camt XML file are turned into rows on the device; the camt owner is replaced wherever a row names them', async () => {
+    const w = await openApp(), { p } = w;
+    const xml = camt053(sixEntries + ntry({ amt: '200.00', ind: 'DBIT', date: '2026-08-30', party: 'Sparkonto', ustrd: 'Uebertrag Laura Meier' }));
+    await optIn(p, NAME);
+    await choose(p, [{ name: 'Umsaetze.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(workbook()) }, { name: 'camt053.xml', mimeType: 'application/xml', buffer: Buffer.from(xml) }]);
+    expect(await p.locator('.err').count()).toBe(0);
+    await read(p);
+    await p.locator('.pv').waitFor();
+    await findSubs(p);
+    await passAd(p);
+    await p.locator('.row').first().waitFor();
+    const sent = w.audits[0]!.statement as string;
+    expect(sent).toContain('Buchungsdatum,Text,Belastung,Gutschrift');
+    expect(sent).toContain('2026-06-05,NETFLIX.COM,15.90');
+    expect(sent).toContain('Date,Description,Debit,Credit,Currency');
+    expect(sent).toContain('Uebertrag [NAME]');
+    expect(sent).not.toMatch(/Laura|Meier|Bahnhof|CH93/);
+    expect(reviews(w)[0]).toMatchObject({ kind: 'xlsx+camt', ocr: false });
     await p.context().close();
   });
 

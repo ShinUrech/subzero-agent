@@ -227,20 +227,23 @@
   const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });
 
   // ---- uploading ----
-  // Several statements can be added (other months, accounts or banks). By DEFAULT (box not ticked) they are CSV or PDF and sent as they are (a PDF as rows of
-  // text, see SZPrivacy.readRaw) and the server cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are
+  // Several statements can be added (other months, accounts or banks). By DEFAULT (box not ticked) a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML
+  // file, a scan or a photo is first turned into rows of text on this device (scans and photos with text recognition), see SZPrivacy.readRaw; the server
+  // cuts them down (src/audit.ts). Only if the user ticks "Remove my personal details on my device first" (anon) are
   // they read ON THIS DEVICE by the redactor, as in /pilot (redactor.js, redact-io.js, SZPrivacy.readStatements): CSV/TXT, text PDF, and scans or photos
   // through text recognition (loaded only then). The holder's name (typed here, never sent or kept) and identifiers are replaced by tags, the user sees what was
   // removed, and only that redacted statement is sent (body { statement }); the server redacts it once more and the AI model reads it whole.
   // anon_mode ('raw' | 'clean') is recorded with the read (x-anon-mode header -> statement_read) and with the events of the clean path.
   const MAX_FILES = 5, MAX_TOTAL = 15_000_000, MAX_RAW = 1_000_000;   // MAX_RAW: what the server takes per file (src/hosted/audit-handler.ts)
+  /** Files sent byte for byte (CSV/TXT); every other kind is turned into rows on this device first, and its rows are what is measured. */
+  const sentAsIs = (f) => !SZPrivacy.isPdf(f) && !SZPrivacy.isImage(f) && !SZFormats.isXlsx(f) && !SZFormats.isXml(f);
   const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
   let anon = false, anonMode = 'raw';   // anon: the checkbox (off at every visit); anonMode: how the latest read was done
   let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
   async function pick(list) {
     auditErr = '';
     for (const f of Array.from(list || [])) {
-      const bad = anon ? SZPrivacy.checkAny(f) : SZPrivacy.check(f);   // the redactor also reads scans and photos
+      const bad = anon ? SZPrivacy.checkAny(f) : SZPrivacy.check(f);   // the same files on both paths; checkAny names the file itself
       if (bad) { auditErr = anon ? bad : f.name + ': ' + bad; continue; }
       if (picked.some((p) => p.name === f.name && p.size === f.size)) continue;   // the same file twice
       if (picked.length >= MAX_FILES) { auditErr = 'You can add up to ' + MAX_FILES + ' files.'; break; }
@@ -255,14 +258,17 @@
     let csvs;
     if (sample) csvs = [sample];
     else {
-      const odd = picked.find((p) => SZPrivacy.check(p.file));   // a photo or a scan added while the box was ticked: only the redactor reads those
-      if (odd) { auditErr = odd.name + ': ' + SZPrivacy.check(odd.file) + ' Photos and larger files are read only with "Remove my personal details on my device first" ticked.'; return render(); }
-      const big = picked.find((p) => p.size > MAX_RAW && !SZPrivacy.isPdf(p.file));
+      const odd = picked.find((p) => SZPrivacy.check(p.file));
+      if (odd) { auditErr = odd.name + ': ' + SZPrivacy.check(odd.file); return render(); }
+      const big = picked.find((p) => p.size > MAX_RAW && sentAsIs(p.file));
       if (big) { auditErr = big.name + ' is too large to send as it is (1 MB at most). Tick "Remove my personal details on my device first" or use a shorter period.'; return render(); }
-      show(h('h2', {}, 'Reading the file…'), h('p', {}, 'It is sent to our server next.'));
-      try { csvs = await SZPrivacy.readRaw(picked.map((p) => p.file)); }
+      const state = h('p', { class: 'note', role: 'status' });
+      show(h('h2', {}, 'Reading the file…'), h('p', {}, 'It is sent to our server next.'), state);
+      try { csvs = await SZPrivacy.readRaw(picked.map((p) => p.file), (m) => { state.textContent = m; }); }
       catch (e) { close(); auditErr = fileErr(e); return render(); }
       close();
+      const long = csvs.findIndex((c) => c.length > MAX_RAW);
+      if (long >= 0) { auditErr = picked[long].name + ' gives too many rows to send (1 MB at most). Use a shorter period.'; return render(); }
     }
     readStatement(csvs, 'raw');   // `picked` stays until the read worked, so an error can name the file
   }
@@ -330,10 +336,11 @@
   /** The choice before reading: sent as it is (default), or personal details removed on this device first (beta). */
   const anonNote = () => anon
     ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags. You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more and read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in. This is a beta and can miss things.'
-    : 'Not ticked: the file you choose is sent as it is to our server over HTTPS, so it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
-  const ACCEPT_RAW = '.csv,.pdf,.txt,text/csv,application/pdf', ACCEPT_ANY = '.csv,.pdf,.txt,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,image/*';
-  const dropLabel = () => (anon ? 'Choose one or more bank statements: CSV, PDF or a photo' : 'Choose one or more bank statements, CSV or PDF');
-  const dropHint = () => (anon ? 'CSV, PDF (also scanned) or a photo' : 'CSV or PDF') + ' · or click to choose · 3 months or more works best';
+    : 'Not ticked: the file you choose is sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first. So it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
+  // The same files on both paths (SZPrivacy.check / checkAny).
+  const ACCEPT = '.csv,.txt,.tsv,.pdf,.xlsx,.xml,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*';
+  const dropLabel = () => 'Choose one or more bank statements: CSV, Excel, camt XML, PDF or a photo';
+  const dropHint = () => 'CSV, Excel (.xlsx), camt.052/053/054 XML, PDF (also scanned) or a photo · or click to choose · 3 months or more works best';
   function anonChoice() {
     const note = h('p', { class: 'note anon-note', id: 'f-anon-note' }, anonNote());
     const nameIn = h('input', { type: 'text', id: 'f-name', autocomplete: 'name', maxlength: '120', spellcheck: 'false', placeholder: 'e.g. Laura Meier', 'aria-describedby': 'f-name-hint', oninput: (e) => { holderName = e.target.value; e.target.removeAttribute('aria-invalid'); if (auditErr === NAME_FIRST) { auditErr = ''; const x = document.querySelector('.empty .err'); if (x) x.textContent = ''; } } });
@@ -345,7 +352,7 @@
       anon = e.target.checked; note.textContent = anonNote(); nameField.hidden = !anon;
       if (!anon) { holderName = ''; nameIn.value = ''; nameIn.removeAttribute('aria-invalid'); }
       const input = $('f-file'), zone = $('f-drop');
-      if (input) input.accept = anon ? ACCEPT_ANY : ACCEPT_RAW;
+      if (input) input.accept = ACCEPT;
       if (zone) { zone.setAttribute('aria-label', dropLabel()); if (!picked.length) { const hint = zone.querySelector('small'); if (hint) hint.textContent = dropHint(); } }
     } });
     return h('div', { class: 'anon-choice' }, h('label', { class: 'check', for: 'f-anon' }, box, h('span', {}, h('b', {}, 'Remove my personal details on my device first'), ' (beta, may miss some)')), note, nameField);
@@ -373,7 +380,7 @@
     }
     if (stage === 'empty') {
       $('total').textContent = 'Find out what you pay for every month.';
-      const input = h('input', { type: 'file', accept: anon ? ACCEPT_ANY : ACCEPT_RAW, multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
+      const input = h('input', { type: 'file', accept: ACCEPT, multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
       const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), id: 'f-drop', tabindex: '0', role: 'button', 'aria-label': dropLabel(),
         onclick: () => askGuess(() => input.click()),
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); askGuess(() => input.click()); } },
@@ -628,14 +635,14 @@
     const step = (title, text) => h('li', {}, h('b', {}, title), text ? h('span', {}, ' ' + text) : false);
     show(h('h2', {}, 'What happens to your statement'),
       h('ol', { class: 'how' },
-        step('You choose a file.', 'A CSV is used as it is. A PDF is opened in your browser only to turn its lines into rows of text.'),
+        step('You choose a file.', 'A CSV is used as it is. A PDF, an Excel (.xlsx) or camt XML file is opened in your browser only to turn it into rows of text; a scanned PDF or a photo is read with text recognition in your browser first.'),
         step('It is sent to our server.', 'Over HTTPS, as it is. If your name, address, IBAN or balance are in the file, they are in what is sent: nothing is removed on your device unless you tick the box.'),
         step('The server cuts it down.', 'Before anything goes to an AI model, only the date, a cleaned-up description (IBANs, card, phone and reference numbers and e-mail addresses cut out) and the amount remain, and only for payments that repeat. Money coming in, transfers and standing orders it recognises and one-off payments are dropped. This is automatic and can miss things, for example a name inside a description.'),
         step('The AI model names the subscriptions.', 'An AI model from Anthropic gets only that reduced list. It is not stored by Subzero. We keep subscription names, prices and cycles, and we do not store your statement or its rows.')),
       h('p', {}, h('b', {}, 'If you tick "Remove my personal details on my device first" (beta):')),
       h('ol', { class: 'how' },
         step('You type your name.', 'So it can be removed wherever it appears. It stays on this device: it is not sent or saved.'),
-        step('Read on your device.', 'The file is opened in your browser: a CSV or text file as it is, a PDF as text, a scan or a photo with text recognition. Nothing is sent yet.'),
+        step('Read on your device.', 'The file is opened in your browser: a CSV or text file as it is, a PDF as text, an Excel or camt XML file as rows of text, a scan or a photo with text recognition. Nothing is sent yet.'),
         step('Your personal details are replaced.', 'Your name and address, and IBANs, account, card, customer and phone numbers, e-mail addresses, tax or AHV numbers and your date of birth are replaced by tags such as [NAME].'),
         step('You check it.', 'You see what was removed, and you can stop before anything is sent.'),
         step('The rest of the statement is sent.', 'Over HTTPS to our server, which removes personal details once more and passes the statement to an AI model from Anthropic to name the subscriptions. Dates, descriptions, amounts, balances and the names of shops and of people you paid stay in. Subzero does not store the statement.')),

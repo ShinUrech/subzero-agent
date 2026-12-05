@@ -2,7 +2,9 @@
 // window.SZPrivacy.read(files) -> anonymizer result; SZPrivacy.panel(result, opts) -> DOM node with the review.
 // These two are the older anonymizer path (no longer used by app.js). When the user ticks "Remove my personal details on my device first" (the opt-in), app.js
 // uses the redactor below instead: SZPrivacy.checkAny, readStatements / readSample and redactedPanel (with opts.product and opts.feedback), as /pilot does.
-// window.SZPrivacy.readRaw(files) -> CSV texts, the DEFAULT path: the file is sent as it is. It never touches window.SZAnon (the anonymizer).
+// window.SZPrivacy.readRaw(files, onProgress) -> CSV texts, the DEFAULT path: a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML file, a scan or a
+// photo is first turned into CSV rows on this device (statement-formats.js; scans and photos through text recognition, redact-io.js). It never touches
+// window.SZAnon (the anonymizer).
 // Error messages never carry a file name (the pilot stores them): `error.file` is the index of the file, the page adds the name on its own screen.
 // Nothing here talks to a server. PDFs are read with pdf.js from /vendor (loaded only when a PDF is chosen).
 (() => {
@@ -26,12 +28,17 @@
     if (typeof ResizeObserver === 'function') new ResizeObserver(upd).observe(list); else requestAnimationFrame(upd);
     return list;
   };
-  const MAX_FILE = 5_000_000;
+  const MAX_FILE = 15_000_000;
   const isPdf = (f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
-  const isCsv = (f) => /\.(csv|txt|tsv)$/i.test(f.name) || /^(text\/(csv|plain|tab-separated-values)|application\/vnd\.ms-excel)$/.test(f.type);
+  const isXlsx = (f) => SZFormats.isXlsx(f), isXml = (f) => SZFormats.isXml(f);
+  // Windows labels a .csv "application/vnd.ms-excel": the name decides first (an .xls/.xlsx is a workbook, not a CSV).
+  const isCsv = (f) => !isXlsx(f) && (/\.(csv|txt|tsv)$/i.test(f.name) || /^(text\/(csv|plain|tab-separated-values)|application\/vnd\.ms-excel)$/.test(f.type));
+  const isImage = (f) => /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(f.name) || /^image\//.test(f.type);
+  /** A statement file this page reads: CSV/TXT, PDF (text or scanned), Excel (.xlsx), camt XML, or a photo. */
+  const known = (f) => isPdf(f) || isCsv(f) || isXlsx(f) || isXml(f) || isImage(f);
 
   let pdfjs = null;
-  /** The text items of a PDF ({str, x, y, w, page}), read with pdf.js in this browser. */
+  /** The text items of a PDF ({str, x, y, w, h, page}) and its page count, read with pdf.js in this browser. */
   async function pdfItems(file) {
     if (!pdfjs) {
       pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');
@@ -40,17 +47,22 @@
     // pdf.js 6: the loading task (not the document) is what gets destroyed to free memory and the worker's copy.
     const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, verbosity: 0 });
     const items = [];
+    let pages = 0;
     try {
       const doc = await task.promise;
-      for (let p = 1; p <= Math.min(doc.numPages, 40); p++) {
+      pages = Math.min(doc.numPages, 40);
+      for (let p = 1; p <= pages; p++) {
         const tc = await (await doc.getPage(p)).getTextContent();
-        for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p });
+        for (const it of tc.items) if (it.str) items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height, page: p });
       }
     } finally { task.destroy().catch(() => {}); }
-    if (!items.length) throw new Error('That PDF has no text (it may be a scan). Export a CSV or a text PDF from your e-banking instead.');
-    return items;
+    return { items, pages };
   }
-  async function pdfLines(file) { return SZAnon.groupPdfItems(await pdfItems(file)); }
+  async function pdfLines(file) {
+    const { items } = await pdfItems(file);
+    if (!items.length) throw new Error('That PDF has no text (it may be a scan). Export a CSV or a text PDF from your e-banking instead.');
+    return SZAnon.groupPdfItems(items);
+  }
 
   // ---- the default path: the file as it is. No anonymizer here, on purpose (a test checks that SZAnon is never called). ----
   /** Bytes -> text: UTF-8 first, then UTF-16 (BOM) or Windows-1252 (some Swiss banks). */
@@ -60,60 +72,36 @@
     if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b.subarray(2));
     try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^\uFEFF/, ''); } catch { return new TextDecoder('windows-1252').decode(b); }
   }
-  const RAW_DATE = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\.? [A-Za-z\u00e0-\u00fb]{3,9}\.? \d{2,4})(?=\s|$)/;
-  const RAW_AMOUNT = /^[-+(]?\s?(?:[A-Z]{3}\s?|[$\u20ac\u00a3]\s?)?-?(?:\d{1,3}(?:[ '.,\u202f\u00a0]\d{3})+|\d+)[.,]\d{2}\s?(?:[$\u20ac\u00a3]|[A-Z]{3}|CR|DR|-)?\)?$/;
-  // Debit / credit / balance column titles of a statement table (words as banks print them).
-  const COL_DEBIT = /^(?:debit|debits|soll|belastung|belastungen|lastschrift|withdrawals?|paid out|money out|d[eé]bit|retrait|retraits|uscite|addebiti)$/i;
-  const COL_CREDIT = /^(?:credit|credits|haben|gutschrift|gutschriften|deposits?|paid in|money in|cr[eé]dit|d[eé]p[oô]t|entrate|accrediti)$/i;
-  const COL_BALANCE = /^(?:balance|saldo|solde|kontostand)$/i;
-  const csvCell = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
   /**
-   * A PDF as the smallest CSV that lets the server work: one row per text line that starts with a date and holds an amount
-   * (date as written, the words between them, the amount). Nothing is cleaned or dropped on purpose: names inside descriptions stay, and so do one-off
-   * payments. Lines that are not a transaction (the address block, the balance, page footers) are not rows, so they are not sent; a description that wraps
-   * onto a second line loses that second line.
-   * DIRECTION: an amount keeps its sign as the PDF prints it ("-18.90", "18.90-", "(18.90)", "18.90 DR"). If the table has separate Debit and Credit columns
-   * (and maybe a Balance column), the amount is read by its column: money out gets a "-", money in a "+", the balance is skipped. Without columns or signs
-   * the amounts are sent as written, and the server (src/audit.ts) then asks which sign means money out instead of guessing.
+   * A PDF, a scan or a photo as the smallest CSV that lets the server work: one row per transaction line (date, description, amount; a description that
+   * wraps onto the next lines is joined to it), see SZFormats.itemsCsv. A PDF with (almost) no text is a scan: its pages are read with text recognition
+   * (Tesseract, on this device, loaded only then), and so is a photo. Then the words are turned into rows the same way.
    */
-  async function pdfCsv(file) {
-    const items = (await pdfItems(file)).filter((it) => it.str.trim()).sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x);
-    const lines = [];
-    for (const it of items) { const l = lines[lines.length - 1]; if (l && l.page === it.page && Math.abs(l.y - it.y) <= 2.5) l.items.push(it); else lines.push({ page: it.page, y: it.y, items: [it] }); }
-    for (const l of lines) l.items.sort((a, b) => a.x - b.x);
-    // The column titles: the first line that has both a debit and a credit title.
-    let cols = null;
-    for (const l of lines) {
-      const at = (re) => l.items.find((i) => re.test(i.str.trim()));
-      const d = at(COL_DEBIT), c = at(COL_CREDIT), b = at(COL_BALANCE);
-      if (d && c) { cols = [['-', d], ['+', c], ...(b ? [['', b]] : [])].map(([sign, i]) => ({ sign, r: i.x + i.w, c: i.x + i.w / 2 })); break; }
+  async function pdfCsv(file, say) {
+    let read = isImage(file) ? null : await pdfItems(file), ocr = false;
+    const chars = read ? read.items.reduce((k, it) => k + it.str.trim().length, 0) : 0;
+    if (!read || chars < 20 * Math.max(1, read.pages)) {
+      ocr = true;
+      read = await SZRedactIO.ocrFile(file, { onProgress: (m) => say('Text recognition: ' + m.replace(/^OCR /, '')) });
+      if (!read.items.length) throw new Error('No text could be read from that ' + (isImage(file) ? 'picture' : 'PDF') + ', even with text recognition. Export a CSV from your e-banking instead.');
     }
-    const columnOf = (i) => cols.map((k) => ({ k, d: Math.min(Math.abs(k.r - (i.x + i.w)), Math.abs(k.c - (i.x + i.w / 2))) })).sort((p, q) => p.d - q.d)[0].k.sign;
-    const rows = [];
-    for (const l of lines) {
-      const text = l.items.map((i) => i.str.replace(/\s+/g, ' ').trim()).join(' ');
-      const d = RAW_DATE.exec(text);
-      if (!d) continue;
-      const rest = text.slice(d[0].length).trim().split(' ');
-      const at = rest.findIndex((w, i) => RAW_AMOUNT.test(w) || (i + 1 < rest.length && RAW_AMOUNT.test(w + ' ' + rest[i + 1]) && /^[$\u20ac\u00a3]$|^[A-Z]{3}$/.test(rest[i + 1])));
-      if (at < 0) continue;
-      let amount = RAW_AMOUNT.test(rest[at]) ? rest[at] : rest[at] + ' ' + rest[at + 1];
-      const cells = cols ? l.items.filter((i) => RAW_AMOUNT.test(i.str.trim())) : [];
-      if (cells.length) {
-        const money = cells.map((i) => ({ str: i.str.trim(), sign: columnOf(i) })).find((m) => m.sign);   // the first one that is not the balance
-        if (!money) continue;
-        amount = money.sign === '-' ? (money.str.startsWith('-') ? money.str : '-' + money.str.replace(/^\+\s?/, '')) : '+' + money.str.replace(/^[-+]\s?/, '');
-      }
-      rows.push([d[0], rest.slice(0, at).join(' '), amount].map(csvCell).join(','));
-    }
-    if (!rows.length) throw new Error('Could not find transactions in that PDF. If it is a scan (a picture), export a CSV from your e-banking instead.');
-    return 'Date,Description,Amount\n' + rows.join('\n');
+    const csv = SZFormats.itemsCsv(read.items, { yDown: !!read.yDown });
+    if (!csv) throw new Error(ocr ? 'Could not find transactions in that ' + (isImage(file) ? 'picture' : 'scan') + ' (read with text recognition). A sharper picture, or a CSV export from your e-banking, works better.' : 'Could not find transactions in that PDF. Export a CSV from your e-banking instead.');
+    return csv;
   }
-  /** Files (File objects) -> one CSV text per file, exactly as chosen (a PDF as the rows above). Throws with a readable message. */
-  async function readRaw(files) {
-    const out = [];
+  /**
+   * Files (File objects) -> one CSV text per file: a CSV as it is, a PDF, scan or photo as the rows above, an Excel file's first worksheet, a camt XML
+   * file's bookings (SZFormats). Throws with a readable message. onProgress(text): what is being done (text recognition takes a while).
+   */
+  async function readRaw(files, onProgress) {
+    const out = [], say = onProgress || (() => {});
     for (const [i, f] of files.entries()) {
-      try { out.push(isPdf(f) ? await pdfCsv(f) : decodeText(await f.arrayBuffer())); } catch (e) { throw nameless(e, f, i); }
+      try {
+        if (isPdf(f) || isImage(f)) out.push(await pdfCsv(f, say));
+        else if (isXlsx(f)) out.push(await SZFormats.xlsxToCsv(await f.arrayBuffer()));
+        else if (isXml(f)) out.push(SZFormats.camtToCsv(decodeText(await f.arrayBuffer())));
+        else out.push(decodeText(await f.arrayBuffer()));
+      } catch (e) { throw nameless(e, f, i); }
     }
     return out;
   }
@@ -131,8 +119,8 @@
 
   /** Checks a picked file before reading: returns an error text or null. */
   function check(file) {
-    if (!isPdf(file) && !isCsv(file)) return 'That is not a CSV or PDF file.';
-    if (file.size > MAX_FILE) return 'That file is too large (5 MB at most).';
+    if (!known(file)) return 'That is not a statement file (CSV, Excel, camt XML, PDF or a photo).';
+    if (file.size > MAX_FILE) return 'That file is too large (15 MB at most).';
     return null;
   }
   /** Files (File objects) -> the anonymizer's result, with how long it took. Throws with a readable message. opts.spending: the user's answer to "which sign means money out?". */
@@ -140,7 +128,7 @@
     const t0 = performance.now();
     const inputs = [];
     for (const [i, f] of files.entries()) {
-      try { inputs.push(isPdf(f) ? { name: f.name, lines: await pdfLines(f) } : { name: f.name, text: SZAnon.decode(new Uint8Array(await f.arrayBuffer())) }); } catch (e) { throw nameless(e, f, i); }
+      try { inputs.push(isPdf(f) ? { name: f.name, lines: await pdfLines(f) } : { name: f.name, text: isXlsx(f) ? await SZFormats.xlsxToCsv(await f.arrayBuffer()) : isXml(f) ? SZFormats.camtToCsv(SZAnon.decode(new Uint8Array(await f.arrayBuffer()))) : SZAnon.decode(new Uint8Array(await f.arrayBuffer())) }); } catch (e) { throw nameless(e, f, i); }
     }
     let r;
     try { r = SZAnon.anonymise(inputs, opts); } catch (e) { throw nameless(e, files[e.file] || {}, e.file); }
@@ -214,15 +202,14 @@
   // ================================================================ the redactor (redactor.js + redact-io.js)
   // The whole statement is kept; only the holder's personal identifiers are replaced by tags. That redacted text is what would
   // leave the device (to the AI). The older anonymizer still runs on the device as the subscription finder when the AI is off.
-  const isImage = (f) => /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(f.name) || /^image\//.test(f.type);
-  /** Checks a picked file before reading (redactor): CSV/TXT, PDF (also scans) or a photo, up to 15 MB. */
+  /** Checks a picked file before reading (redactor): the same files as check(), with the name in the message. */
   function checkAny(file) {
-    if (!isPdf(file) && !isCsv(file) && !isImage(file)) return file.name + ' is not a statement file (CSV, PDF or a photo).';
-    if (file.size > 15_000_000) return file.name + ' is too large (15 MB at most).';
+    if (!known(file)) return file.name + ' is not a statement file (CSV, Excel, camt XML, PDF or a photo).';
+    if (file.size > MAX_FILE) return file.name + ' is too large (15 MB at most).';
     return null;
   }
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const KIND = { CSV: 'csv', text: 'text', 'PDF (text)': 'pdf', 'PDF (OCR)': 'scan', 'image (OCR)': 'image' };
+  const KIND = { CSV: 'csv', text: 'text', Excel: 'xlsx', 'camt XML': 'camt', 'PDF (text)': 'pdf', 'PDF (OCR)': 'scan', 'image (OCR)': 'image' };
   /**
    * Files -> one redacted statement. names: the holder's name(s) as typed (always redacted).
    * Returns { text, counts, found, kinds, ocr, holderAuto, nameInText, local, rowsRead, files, ms }. Throws with a readable message.
@@ -240,7 +227,7 @@
       for (const x of r.result.found) if (!found.some((y) => y.type === x.type && y.value === x.value)) found.push(x);
       kinds.add(KIND[r.kind] || 'other'); if (/OCR/.test(r.kind)) ocr = true;
       // found by the rules alone (label, address block), not only because it was typed in
-      if (SZRedact.redact(r.items ? { items: r.items, yDown: r.yDown } : { text: r.text, kind: r.kind === 'CSV' ? 'csv' : undefined }).holderFound) holderAuto = true;
+      if (SZRedact.redact(r.items ? { items: r.items, yDown: r.yDown } : { text: r.text, kind: /^(?:CSV|Excel|camt XML)$/.test(r.kind) ? 'csv' : undefined }).holderFound) holderAuto = true;
       for (const n of names) {
         const w = n.trim().split(/\s+/), last = w[w.length - 1];
         if (new RegExp(esc(n.trim()).replace(/\s+/g, '\\s+'), 'i').test(r.source) || (last.length >= 4 && new RegExp('\\b' + esc(last) + '\\b', 'i').test(r.source))) nameInText = true;
@@ -312,5 +299,5 @@
       exact, opts.feedback ? feedback(opts.feedback) : false);
   }
 
-  window.SZPrivacy = { check, read, readRaw, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted };
+  window.SZPrivacy = { check, read, readRaw, isImage, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted };
 })();

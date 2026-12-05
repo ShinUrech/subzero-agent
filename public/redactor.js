@@ -413,6 +413,8 @@
     // Names the person typed in ("Your name"): many exports (Raiffeisen, N26, Revolut) never print the holder's name, so only the
     // person can say it; it is then redacted like a name found on the statement.
     const typed = (input.names || []).map((n) => String(n).trim()).filter((n) => n.split(/\s+/).length >= 1 && n.length >= 3).map((value) => ({ type: 'name', value }));
+    // input.extra: values found elsewhere ({type, value}), e.g. the owner of a camt XML file that was turned into CSV rows (isoOwner): replaced wherever they appear.
+    for (const x of input.extra || []) if (x && x.value && String(x.value).trim().length >= 3) typed.push({ type: x.type, value: String(x.value).trim() });
     const run = (text, m, extra = []) => {
       const found = find(m);
       for (const t of [...extra, ...typed]) if (!found.some((f) => f.type === t.type && f.value.toLowerCase() === t.value.toLowerCase())) found.push(t);
@@ -456,5 +458,5 @@
     try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^﻿/, ''); } catch { return new TextDecoder('windows-1252').decode(b); }
   }
 
-  root.SZRedact = { redact, find, model, layout, textFromItems, decode, ibanOk, luhnOk, ahvOk, labelType, nameLike, postcodeLine, TAG };
+  root.SZRedact = { redact, isoOwner, find, model, layout, textFromItems, decode, ibanOk, luhnOk, ahvOk, labelType, nameLike, postcodeLine, TAG };
 })(typeof window !== 'undefined' ? window : globalThis);
