@@ -315,7 +315,7 @@ describe('moment final', () => {
     expect(await p.locator('#modal').getByRole('button', { name: 'Close' }).evaluate((b) => b === document.activeElement)).toBe(true);
     await p.keyboard.press('Escape');                                         // early: Escape closes it like the button
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(events.map((e) => e.type)).toEqual(['m_final']);
+    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // the page's own 'visit' (once per account, when the session starts), then the answers, nothing from the debrief
     expect(await hasAboutEntry(p)).toBe(true);
     await openAccount(p); await p.locator('#modal').getByRole('button', { name: 'About this test' }).click();
     await debrief(p).waitFor();
@@ -324,7 +324,7 @@ describe('moment final', () => {
     await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     expect(await debrief(p).count()).toBe(0);
     expect(await hasAboutEntry(p)).toBe(true);                               // remembered with the final feedback
-    expect(events.map((e) => e.type)).toEqual(['m_final']);
+    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // still one 'visit': it is sent once per account in this browser, not at every load
     await p.context().close();
   });
 
