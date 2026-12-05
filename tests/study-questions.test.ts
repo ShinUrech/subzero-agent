@@ -44,4 +44,10 @@ describe('study questions', () => {
     expect(label('data_pref', 'statement')).toBe('Upload a statement, with my personal details removed on my device first');
     expect(label('data_pref', 'statement_raw')).toBe('Upload a statement as it is');
   });
+
+  it('the privacy intro is true for both ways, and the keep-list question is a hypothetical about a feature that does not exist', () => {
+    const privacy = json.sections.find((x) => x.id === 'privacy')!;
+    expect(privacy.intro).toMatch(/^If you ticked 'Remove my personal details on my device first', Subzero reads the statement on your device and removes your personal data before anything is sent\. Otherwise the file goes to our server as it is/);
+    expect(privacy.questions.find((x) => x.id === 'l_keep_list')!.text).toMatch(/does not exist yet/);
+  });
 });

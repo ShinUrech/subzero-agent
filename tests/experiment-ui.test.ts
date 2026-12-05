@@ -188,6 +188,44 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
+  it('back without Stripe\'s links when the account is already ad-free: only the mark is cleared, no checkout_cancelled and no price questions', async () => {
+    const { p, m } = await openApp({ adFree: true, live: ['price'] });
+    await p.evaluate(() => { localStorage.setItem('sz-rt', 'rt-1'); localStorage.setItem('sz-offer-pending', JSON.stringify({ at: Date.now(), email: 'ada@example.org' })); });
+    await p.reload();
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.clock.runFor(1000);
+    expect(await p.evaluate(() => localStorage.getItem('sz-offer-pending'))).toBeNull();
+    expect(m.events.filter((e) => e.type === 'checkout_cancelled' || e.type === 'm_price')).toHaveLength(0);
+    expect(await p.locator('#modal h2', { hasText: 'No problem' }).count()).toBe(0);
+    await p.context().close();
+  });
+
+  it('logging out removes the notes that hold the e-mail address (offer mark, moment mirrors, visit mark) from this browser, and nothing else of the site', async () => {
+    const { p } = await openApp({ loggedIn: true });
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.evaluate(() => { localStorage.setItem('sz-offer-pending', '{"at":1,"email":"ada@example.org"}'); localStorage.setItem('sz-results-ada@example.org', '1'); localStorage.setItem('sz-results-bob@example.org', '1'); localStorage.setItem('sz-install-hidden', '1'); });
+    expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('ada@example.org')).length)).toBeGreaterThan(0);
+    await logOutViaChip(p);
+    const left = await p.evaluate(() => Object.keys(localStorage));
+    expect(left.filter((k) => k.includes('ada@example.org') || k === 'sz-offer-pending' || k === 'sz-rt')).toEqual([]);
+    expect(left).toEqual(expect.arrayContaining(['sz-results-bob@example.org', 'sz-install-hidden']));   // another account's note and a setting without an e-mail address stay
+    await p.context().close();
+  });
+
+  it('example-statement rows are not added to the totals or the charts once the user has rows of their own', async () => {
+    const { p } = await openApp({});
+    await p.route('**/api/subs', (r) => (r.request().method() === 'PUT' ? r.fulfill(ok({ ok: true })) : r.fulfill(ok({ subs: [
+      { name: 'Netflix', amount: 18.9, cycle: 'month', currency: 'CHF', lastCharge: '2026-10-14', sample: false },
+      { name: 'Spotify', amount: 12.95, cycle: 'month', currency: 'CHF', lastCharge: '2026-10-09', sample: true }] }))));
+    await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
+    await p.locator('#total').waitFor();
+    const total = await p.locator('#total').innerText();
+    expect(total).toContain('18.90'); expect(total).not.toContain('31.85'); expect(total).toContain('1 subscription');
+    expect(await p.locator('.sample-note').innerText()).toContain('not counted in the total');
+    expect(await p.locator('#insights').innerText()).not.toContain('Spotify');
+    await p.context().close();
+  });
+
   it('when the checkout cannot open, the offer-clicker gets the price questions after OK, then the ad again, and is not asked twice', async () => {
     const { p, m } = await openApp({ loggedIn: true, live: ['price'] });
     await p.route('**/api/checkout', (r) => r.fulfill(ok({ error: 'Payments are not set up yet.' }, 503)));

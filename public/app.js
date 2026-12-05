@@ -17,7 +17,9 @@
   const money = (n, cur) => (cur || currency) + ' ' + n.toFixed(2);
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
   /** A monthly total per currency: "CHF 30.00" or "CHF 30.00 + EUR 12.00". */
-  const sumOf = (list) => { const t = new Map(); for (const s of list) { const c = curOf(s.currency); t.set(c, (t.get(c) || 0) + monthly(s)); } return t.size ? [...t].map(([c, n]) => money(n, c)).join(' + ') : money(0); };
+  /** The rows that count: example-statement rows only while there is nothing but them (once a row of the user's own is there they are left out of totals and charts). */
+  const counted = (list) => (list.some((s) => !s.sample) ? list.filter((s) => !s.sample) : list);
+  const sumOf = (list) => { const t = new Map(); for (const s of counted(list)) { const c = curOf(s.currency); t.set(c, (t.get(c) || 0) + monthly(s)); } return t.size ? [...t].map(([c, n]) => money(n, c)).join(' + ') : money(0); };
   const day = (iso) => { const d = iso && new Date(iso); return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null; };
   const isHttps = (u) => /^https:\/\/\S+$/.test(u);
   // public/cancel-pages.json: per service how it is cancelled (online, phone, in-person, varies), its cancel page (url), an official help page (helpUrl), a hint and its own steps.
@@ -76,7 +78,7 @@
   const close = () => SZSheet.close();
   // The feedback moments (moments.js, docs/MOMENTS.md) use the same dialog, API calls and account.
   SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
-  const ctxOf = () => ({ stage, subs, me, currency, money, monthly, sumOf });
+  const ctxOf = () => ({ stage, subs: counted(subs), me, currency, money, monthly, sumOf });
 
   // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, whether the e-mail address is confirmed
   // (with a button that sends Firebase's confirmation link again), "Final feedback" (while it is open to this account), "About this test" (once the final feedback
@@ -108,14 +110,16 @@
         me.deletionRequestedAt ? false : h('button', { type: 'button', class: 'ghost', onclick: openDelete }, 'Delete my data'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')),
       me.emailVerified === false ? h('div', { class: 'acct-verify' },
-        h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s list of people who agreed to be e-mailed.' : '')),
+        h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.' : '')),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,
-      me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + DELETION_DONE) : false,
+      me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + deletionDone()) : false,
       window.SZPwa ? SZPwa.acctItems() : false,   // "Install Subzero" (Android/Chromium) and the link to /install; nothing inside the installed app (pwa.js)
       h('p', { class: 'acct-note' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')));
   }
   // "Delete my data" records a request (POST /api/contact { kind: 'deletion' }, one per account); the team deletes by hand. Nothing is deleted automatically.
-  const DELETION_DONE = 'The team has your request and will delete your account and data by hand.';
+  // /preview only simulates the request (public/preview.js keeps it in this browser): it must not say the team has it.
+  const PREVIEW_CONSENT = 'I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent to a server or copied to a Google Sheet; it all stays in this browser. I can clear this site\'s data in the browser to remove it.';
+  const deletionDone = () => (agentBy === 'preview' ? 'Preview: nothing was sent. In the real product the team would have your request.' : 'The team has your request and will delete your account and data by hand.');
   function openDelete() {
     const err = h('p', { class: 'err', role: 'alert' });
     const send = async (ev) => {
@@ -123,15 +127,22 @@
       const r = await api('/api/contact', 'POST', { kind: 'deletion' });
       if (!r.ok) { b.disabled = false; err.textContent = r.status === 401 ? 'Your session ended. Log in again, then try once more.' : 'Could not send the request. Try again in a moment.'; return; }
       me.deletionRequestedAt = r.data.requestedAt || Date.now();
-      show(h('h2', {}, 'Request received'), h('p', {}, DELETION_DONE), h('div', { class: 'btns' }, h('button', { type: 'button', onclick: close }, 'OK')));
+      show(h('h2', {}, 'Request received'), h('p', {}, deletionDone()), h('div', { class: 'btns' }, h('button', { type: 'button', onclick: close }, 'OK')));
     };
     show(h('h2', {}, 'Delete my data'),
-      h('p', {}, 'This sends a request to the Subzero team. The team then deletes your account and your data by hand, so it does not happen at once. Until then you can keep using Subzero.'),
+      h('p', {}, (agentBy === 'preview' ? 'Preview: nothing is sent, this only pretends. In the real product this sends a request to the Subzero team. ' : 'This sends a request to the Subzero team. ') + 'The team then deletes your account and your data by hand, so it does not happen at once. Until then you can keep using Subzero.'),
       err,
       h('div', { class: 'btns' }, h('button', { type: 'button', onclick: send }, 'Send the request'), h('button', { type: 'button', class: 'ghost', onclick: openAcct }, 'Back')));
   }
+  /** The notes this browser keeps with the e-mail address in them (sz-offer-pending, sz-<moment>-<e-mail>, sz-visit-<e-mail>) go with the login. */
+  function forgetNotes(email) {
+    try {
+      localStorage.removeItem('sz-offer-pending');
+      if (email) for (const k of Object.keys(localStorage)) if (k.startsWith('sz-') && k.endsWith('-' + email)) localStorage.removeItem(k);
+    } catch { /* blocked storage: nothing was kept */ }
+  }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
-  function signOut() { SZAuth.signOut(); me = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = false; }
+  function signOut() { forgetNotes(me && me.email); SZAuth.signOut(); me = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = false; }
   function logout() { track('logout'); signOut(); SZMoments.reset(); guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
   // Final feedback (moment "final"): open it early at any time from the account area; mandatory (checkGate) once the server says finalRequired.
   const openFinal = () => SZMoments.run('final', { early: true, logout }).then((r) => { if (r.status === 'unavailable' || r.status === 'done') close(); updateAcct(); });   // nothing to show: do not leave the account sheet open
@@ -157,7 +168,7 @@
     await signup;
     const q = new URLSearchParams(location.search).get('checkout');
     if (q) { offerPending(false); history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') leftCheckout(); }
-    else if (offerPending(false)) leftCheckout('back');   // went to Stripe, came back without its links (browser Back, or the tab closed and opened later)
+    else if (offerPending(false) && !me.adFree) leftCheckout('back');   // already ad-free (the payment went through): the mark is only cleared   // went to Stripe, came back without its links (browser Back, or the tab closed and opened later)
   }
   /** Left the checkout without paying: through Stripe's back link (?checkout=cancel), or (via 'back') any other way. The price questions, as after a cancel. */
   function leftCheckout(via) { if (window.SZPwa) SZPwa.checkoutMark(false); track('checkout_cancelled', via ? { via } : undefined); return SZMoments.run('price', { decision: 'checkout_cancelled', paid: false }); }
@@ -178,7 +189,7 @@
     if (window.SZPwa && SZPwa.standalone() && SZPwa.checkoutOpen()) return;   // the installed app's own sheet (checkoutFromApp) handles the way back
     if (!e.persisted || !me || !offerPending(false)) return;
     const back = offerBack; offerBack = null;
-    await leftCheckout('back');
+    if (!me.adFree) await leftCheckout('back');   // already ad-free: only the mark is cleared (offerPending above)
     if (back) back(); else close();
   });
   async function afterCheckout() {
@@ -235,7 +246,7 @@
       h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
       mkField('a-email', 'Email', email, 'e-email'),
       mkField('a-pw', 'Password', pw, 'e-pw'),
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my e-mail address, my subscription list, what I do in the app and my answers, including what I type. My answers and a summary of my use, without my e-mail address, are copied to the team\'s Google Sheet. Nothing is deleted automatically: I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, agentBy === 'preview' ? PREVIEW_CONSENT : 'I understand this is a student experiment: ads are simulated and no real payment is taken. If I upload a bank statement, it is sent to the server over HTTPS and is not stored. By default, only the date, a cleaned-up description and the amount of payments that repeat go on to an AI model from Anthropic; if I have my personal details removed on my device first, the rest of the statement goes to that model. Subzero stores my e-mail address, my subscription list, what I do in the app and my answers, including what I type. My answers and a summary of my use are copied to the team\'s Google Sheet, without my e-mail address: this includes my occupation, age range and country, my bank, the names and prices of the subscriptions Subzero found and whether I marked each one right or wrong, names I type as missed, and the service I choose to cancel. Nothing is deleted automatically, except that a cancel run\'s conversation with the model is emptied when the run ends: I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
       up ? h('p', { class: 'auth-more' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')) : false,
       up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
       err,
@@ -496,7 +507,7 @@
     document.documentElement.classList.toggle('is-auth', stage === 'auth' || (stage === 'boot' && !savedLogin()));
     renderMain();
     if (window.SZInsights) {   // the charts add amounts up: only the rows in `currency`, and a note when others are left out
-      const inCur = subs.filter((s) => curOf(s.currency) === currency), other = subs.filter((s) => !s.cancelled && curOf(s.currency) !== currency).length;
+      const base = counted(subs), inCur = base.filter((s) => curOf(s.currency) === currency), other = base.filter((s) => !s.cancelled && curOf(s.currency) !== currency).length;
       SZInsights.render($('insights'), stage === 'list' ? inCur : [], { money, currency, note: other ? 'Only ' + currency + ' subscriptions are counted here: ' + other + (other === 1 ? ' subscription' : ' subscriptions') + ' in another currency ' + (other === 1 ? 'is' : 'are') + ' not.' : null });
     }
     SZMoments.rendered(ctxOf());
@@ -539,12 +550,12 @@
       return;
     }
     const active = subs.filter(paying);
-    $('total').replaceChildren(h('b', {}, sumOf(active)), ' a month · ' + subs.length + (subs.length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
+    $('total').replaceChildren(h('b', {}, sumOf(active)), ' a month · ' + counted(subs).length + (counted(subs).length === 1 ? ' subscription' : ' subscriptions') + (seconds != null ? ' found' : ''));
     const remove = (s) => h('a', { href: '#', class: 'rm', 'aria-label': 'Remove ' + s.name, onclick: (e) => { e.preventDefault(); subs = subs.filter((x) => x !== s); saveSubs(); render(); } }, 'Remove');
     const undo = (s) => h('a', { href: '#', class: 'rm', onclick: (e) => { e.preventDefault(); unmarkCancelled(s); } }, 'Not cancelled after all');
     const ex = (s) => (s.sample ? 'Example statement · ' : '');
     panel.replaceChildren(
-      ...(subs.some((s) => s.sample) ? [h('p', { class: 'note sample-note' }, 'Rows marked "Example statement" come from the sample statement, not from your bank. They are removed when you read your own statement.')] : []),
+      ...(subs.some((s) => s.sample) ? [h('p', { class: 'note sample-note' }, 'Rows marked "Example statement" come from the sample statement, not from your bank. They are removed when you read your own statement' + (counted(subs).length < subs.length ? ' and are not counted in the total.' : '.'))] : []),
       ...subs.map((s) => h('div', { class: 'row' + (s.cancelled && !s.stillCharged ? ' cancelled' : s.stillCharged ? ' charged' : '') + (s.sample ? ' sample' : '') },
       h('div', { class: 'logo-c' }, initials(s.name)),
       h('div', { class: 'name' }, s.name, h('small', {}, s.stillCharged ? [ex(s), h('b', { class: 'warn' }, 'Still being charged'), ' · charged ' + (day(s.lastCharge) || 'again') + ', after you marked it cancelled · ', undo(s)]
@@ -643,7 +654,7 @@
   // Who runs the browser and when it closes: Browserbase ends a session after 20 minutes; Kernel deletes an idle browser about 5 minutes after the page stops showing it.
   // What is seen and kept (src/agent/actions.ts listing): each look sends the names of the page's buttons, links, radio buttons, checkboxes and dropdown options, plus its
   // headings, alert / status / dialog messages and short paragraphs (never form field values) to Anthropic; agentRuns.steps keeps page paths, button names and chosen options.
-  const agentData = ' The agent is an AI model from Anthropic: on each page it sees the names of the buttons, links and options and the headings and short messages, which can include your name or plan. It never sees your password or anything you type. Subzero keeps a short list of the pages it opened, the buttons it clicked and the options it chose.';
+  const agentData = ' The agent is an AI model from Anthropic: on each page it sees the names of the buttons, links and options and the headings and short messages, which can include your name, e-mail address, plan or the last digits of a card. It never sees your password or anything you type. Subzero keeps a short list of the pages it opened, the buttons it clicked and the options it chose.';
   const browserNote = () => (agentBy === 'Kernel' ? 'The browser is run for Subzero by Kernel. Kernel makes no video of it, and it is closed when the agent is done, or about 5 minutes after you close this page.'
     : agentBy === 'Browserbase' ? 'The browser is run for Subzero by Browserbase. Browserbase makes no video of it, and it is closed when the agent is done, or after 20 minutes at the latest.'
     : 'No video is made of the browser.') + agentData;

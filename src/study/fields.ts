@@ -84,7 +84,7 @@ const QUESTIONS: Field[] = (questions as { sections: { questions: Q[] }[] }).sec
 const MVP: Field[] = [
   f('mvp_price_chf', 'num', 'product: the monthly price this account was shown (price group: 2.90, 3.90 or 5.90)'),
   f('mvp_paid', 'bool', 'product: paid to remove the ads (Stripe test checkout completed)'),
-  f('mvp_decision', 'str', 'product: what happened at the ad-free offer: paid, checkout_cancelled or ad_continue', 20),
+  f('mvp_decision', 'str', 'product: what happened at the ad-free offer: paid (confirmed by Stripe), paid_pending (back from checkout, not yet confirmed), checkout_cancelled, checkout_unavailable (the checkout did not open) or ad_continue', 20),
   f('mvp_reads', 'num', 'product: statements read'),
   f('mvp_anon_mode', 'str', 'product: way of the last read: raw (file sent as it is) or clean (personal details removed on the device first)', 10),
   f('mvp_guess_count', 'num', 'product: subscriptions they thought they pay, asked before the statement is read'),

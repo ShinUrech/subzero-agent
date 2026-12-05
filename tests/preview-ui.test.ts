@@ -85,6 +85,21 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(errors).toEqual([]);
   });
 
+  it('"Delete my data" in the preview says that nothing was sent', async () => {
+    const { p } = await open();
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
+    await p.getByRole('button', { name: 'Create account' }).click();
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#acct .acct-chip').click();
+    await p.getByRole('button', { name: 'Delete my data' }).click();
+    await p.locator('#modal').getByRole('button', { name: /Send|Request|Yes/ }).first().click();
+    await p.locator('#modal h2', { hasText: 'Request received' }).waitFor();
+    const t = await p.locator('#modal').innerText();
+    expect(t).toContain('Preview: nothing was sent');
+    expect(t).not.toContain('The team has your request');
+    await p.context().close();
+  });
+
   it('login checks the password; log out returns to the login screen', async () => {
     const { p } = await open();
     await p.getByRole('button', { name: 'Fill it in' }).click();

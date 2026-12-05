@@ -43,6 +43,15 @@ describe('links from the study pages to the real app', () => {
     await appLink(p, 'Use the Subzero app (needs an account)');
     const end = await open('/pilot', { key: 'sz-study-pilot', step: 'done', data: { source: 'pilot', variant: 'review' } });
     await appLink(end, 'Try the Subzero app (needs an account)');
+    expect(await end.locator('main').innerText()).toContain('write through the contact page (/contact)');
+  });
+  it('/pilot names every file type it reads', async () => {
+    const p = await open('/pilot', { key: 'sz-study-pilot', step: 't1', data: { source: 'pilot', variant: 'review' } });
+    const zone = p.locator('.drop');
+    await zone.waitFor();
+    expect(await zone.innerText()).toContain('CSV, Excel, bank XML (camt), PDF');
+    expect(await zone.getAttribute('aria-label')).toContain('Excel, bank XML');
+    expect(await p.locator('input[type=file]').getAttribute('accept')).toMatch(/\.xlsx.*\.xml/);
   });
 
   it('/survey: the nudge for people who have not tried it, and the end page', async () => {
@@ -51,6 +60,7 @@ describe('links from the study pages to the real app', () => {
     await appLink(p, 'Open the Subzero app (needs an account)');
     const end = await open('/survey', { key: 'sz-study-survey', step: 'done', data: { source: 'survey', tried_before: 'app' } });
     await appLink(end, 'Open the Subzero app (needs an account)');
+    expect(await end.locator('main').innerText()).toContain('contact page (/contact)');
   });
 });
 

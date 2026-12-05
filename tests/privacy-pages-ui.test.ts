@@ -60,14 +60,14 @@ describe('/privacy', () => {
     const heads = await p.locator('h2').allInnerTexts();
     expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored with your account', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
     // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
     // files turned into rows on the device, and the agent's page text and choices (never field values)
     for (const w of ['Stripe customer and subscription codes', 'prices and their currency', 'came from the example statement', 'still showed a charge after that day',
       'text recognition that runs on your device', 'checkboxes and dropdown options', 'a little of the page\'s text', 'The value of a form field', 'Chose "Too expensive" in "Reason"']) expect(text).toContain(w);
     // /pilot and /survey keep their answers (and the optional e-mail) in local storage; the IP count is a code, not called one-way (a plain hash can be reversed)
-    for (const w of ['keep your answers (and the e-mail address, if you give one) in this browser\'s local storage', 'clear this site\'s data', 'a code made from your IP address, not the address itself', 'counts tries to open it']) expect(text).toContain(w);
+    for (const w of ['keep your answers (and the e-mail address, if you give one) in this browser\'s local storage', 'clear this site\'s data', 'a scrambled value (a hash) of your IP address, not the address itself', 'counts tries to open it']) expect(text).toContain(w);
     expect(text).not.toContain('one-way code made from your IP');
     await p.locator('#agent-by', { hasText: 'Kernel' }).waitFor();
     expect(await p.locator('#agent-by').innerText()).toBe('on this site: Kernel');
@@ -144,6 +144,8 @@ describe('the product page /', () => {
 
   it('sign-up asks Firebase to send its confirmation e-mail and does not wait for it; the account menu can send it again', async () => {
     const { p, errors, firebase } = await openApp({ emailVerified: false, contactOk: true });
+    const consent = await p.locator('label[for=a-consent]').innerText();   // the real product (not /preview): says what the sheet really gets
+    for (const w of ['occupation, age range and country', 'my bank', 'names and prices of the subscriptions Subzero found', 'right or wrong', 'names I type as missed', 'the service I choose to cancel', 'without my e-mail address', 'emptied when the run ends']) expect(consent).toContain(w);
     await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // not blocked
@@ -151,7 +153,7 @@ describe('the product page /', () => {
     expect(firebase[1]).toMatchObject({ requestType: 'VERIFY_EMAIL', idToken: 'tok-u1' });
     await openAccount(p);
     const sheet = p.locator('#modal');
-    expect(await sheet.innerText()).toContain('Your e-mail address is not confirmed yet. Only confirmed addresses are on the team\'s list of people who agreed to be e-mailed.');
+    expect(await sheet.innerText()).toContain('Your e-mail address is not confirmed yet. Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.');
     await sheet.getByRole('button', { name: 'Send a confirmation link' }).click();
     await p.locator('#acct-sent', { hasText: 'Sent to ada@example.org' }).waitFor();
     expect(firebase.filter((x) => x.requestType === 'VERIFY_EMAIL')).toHaveLength(2);

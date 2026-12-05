@@ -114,12 +114,12 @@
     nameIn.addEventListener('input', () => { holderName = nameIn.value; nameIn.removeAttribute('aria-invalid'); });
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (waiting) readOwn(waiting); } });
     nameIn.addEventListener('change', () => { if (waiting && typed().length) readOwn(waiting); });
-    const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,image/*', multiple: '', hidden: true, onchange: (e) => { readOwn([...e.target.files]); e.target.value = ''; } });
-    const zone = h('div', { class: 'drop', tabindex: '0', role: 'button', 'aria-label': 'Choose your bank statement: CSV, PDF or a photo',
+    const input = h('input', { type: 'file', accept: '.csv,.pdf,.txt,.tsv,.xlsx,.xml,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*', multiple: '', hidden: true, onchange: (e) => { readOwn([...e.target.files]); e.target.value = ''; } });
+    const zone = h('div', { class: 'drop', tabindex: '0', role: 'button', 'aria-label': 'Choose your bank statement: CSV, Excel, bank XML, PDF or a photo',
       onclick: () => input.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
       ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); }, ondragleave: () => zone.classList.remove('over'),
       ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); readOwn([...e.dataTransfer.files]); } },
-      h('b', {}, 'Drop your statement here'), h('small', {}, 'CSV, PDF (also scanned) or a photo · 3 months or more · several files are fine'));
+      h('b', {}, 'Drop your statement here'), h('small', {}, 'CSV, Excel, bank XML (camt), PDF (also scanned) or a photo · 3 months or more · several files are fine'));
     async function readOwn(files) {
       if (!files.length) return;
       err.textContent = '';
@@ -149,7 +149,7 @@
         const msg = String(e.message || 'Could not read the file.').replace(/^[^:]{1,80}\.(csv|pdf|txt|png|jpe?g|webp): /i, '');
         save(s, { t1_read_ok: false, t1_error: msg.slice(0, 160), t1_kind: files.some(SZPrivacy.isPdf) ? 'pdf' : files.every((f) => /^image\//.test(f.type)) ? 'image' : 'csv' });
         err.textContent = msg + ' You can try another file, or use the sample.';
-        zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV, PDF or a photo'));
+        zone.replaceChildren(h('b', {}, 'Try another file'), h('small', {}, 'CSV, Excel, bank XML, PDF or a photo'));
       }
     }
     // The other option, side by side: the sample. Its reason is the data point we want (why not their own statement).
@@ -184,7 +184,7 @@
     return h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3'),
       h('h2', {}, 'Add a bank statement'),
-      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV or PDF, a scan or a photo works too; 3 to 12 months is best, several monthly statements at once are fine). Subzero reads it here, on your device, removes your name, address, IBAN, account and card numbers, and shows you what would leave it. Nothing is sent before you agree. Or try Subzero with our sample.'),
+      h('p', { class: 'lead' }, 'Export a statement from your e-banking (CSV, Excel, bank XML or PDF; a scan or a photo works too; 3 to 12 months is best, several monthly statements at once are fine). Subzero reads it here, on your device, removes your name, address, IBAN, account and card numbers, and shows you what would leave it. Nothing is sent before you agree. Or try Subzero with our sample.'),
       h('div', { class: 'choose' }, own, h('div', { class: 'or', 'aria-hidden': 'true' }, h('span', {}, 'or')), sample),
       h('div', { class: 'btns' }, backBtn()));
   }
@@ -375,7 +375,7 @@
       h('p', { class: 'lead' }, 'Your answers are saved. They help us decide what to fix next in Subzero.'),
       h('p', {}, h('span', { id: 'savestate', class: 'savestate' })),
       h('div', { class: 'btns' }, backBtn(), h('a', { class: 'btnlink', href: '/', target: '_blank', rel: 'noopener' }, 'Try the Subzero app (needs an account)'), h('button', { class: 'ghost', onclick: () => { SZStudy.reset(s); location.href = '/pilot'; } }, 'Start again')),
-      h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link and quote this code: ' + s.id.slice(0, 8)));
+      h('p', { class: 'note' }, 'Questions, or want your answers deleted? Reply to the person who sent you the link, or write through the contact page (/contact), and quote this code: ' + s.id.slice(0, 8)));
   }
 
   // ---------------------------------------------------------------- start

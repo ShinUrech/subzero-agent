@@ -43,12 +43,12 @@
     {
       "id": "privacy",
       "title": "Your bank statement",
-      "intro": "Subzero reads the statement on your device and removes your personal data before anything is sent.",
+      "intro": "If you ticked 'Remove my personal details on my device first', Subzero reads the statement on your device and removes your personal data before anything is sent. Otherwise the file goes to our server as it is, and only the date, a cleaned-up description and the amount of repeating payments go to the AI model.",
       "questions": [
         { "id": "l_priv_understand", "type": "likert", "text": "I understand which data from my statement leaves my device." },
         { "id": "l_priv_trust", "type": "likert", "text": "I trust that my name, IBAN and other private details stay on my device." },
         { "id": "l_priv_see", "type": "likert", "text": "Seeing exactly what is shared makes me more comfortable using Subzero." },
-        { "id": "l_keep_list", "type": "likert", "text": "I'm fine with Subzero keeping the cleaned-up list (names, prices, dates) to remind me before renewals." },
+        { "id": "l_keep_list", "type": "likert", "text": "A possible later feature (it does not exist yet): Subzero keeps the cleaned-up list (names, prices, dates) to remind me before renewals. I would be fine with that." },
         { "id": "data_pref", "type": "single", "text": "How would you prefer to give Subzero your payments?", "options": [["statement", "Upload a statement, with my personal details removed on my device first"], ["statement_raw", "Upload a statement as it is"], ["bank_link", "Connect my bank account directly (does not exist yet)"], ["email", "Forward my receipt e-mails (does not exist yet)"], ["manual", "Type my subscriptions in myself"], ["none", "I would not share this at all"]] }
       ]
     },

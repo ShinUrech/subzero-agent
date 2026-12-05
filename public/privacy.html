@@ -38,8 +38,8 @@
     <h2>Where your data goes</h2>
     <ul>
       <li><b>Google (Firebase Authentication and Cloud Firestore)</b>: your login and everything listed above.</li>
-      <li><b>The team's Google Sheet</b>: your answers and a summary of your use (for example how many statements you read and how a cancellation ended) are copied there, one row per account. The row is labelled with a one-way code made from your account id, never with your e-mail address.</li>
-      <li><b>Anthropic</b>: the reduced or redacted statement, to name your subscriptions; and, if you use "Cancel it for me", the service's name, the address of the page the agent is on, the names of its buttons, links, checkboxes and dropdown options, and a little of the page's text (headings, short messages and short paragraphs, which can include your name or plan), so the model can choose the next step. The value of a form field, such as your password or anything typed in a field, is never sent.</li>
+      <li><b>The team's Google Sheet</b>: your answers and a summary of your use are copied there, one row per account, without your e-mail address. Besides the answers, the copy holds your occupation, age range and country, the bank of your statement, the names and prices of the subscriptions Subzero found and whether you marked each one right or wrong, the names you typed for missed ones, the service you chose to cancel and how that ended, and counts such as how many statements you read. The row is labelled with a one-way code made from your account id, never with your e-mail address.</li>
+      <li><b>Anthropic</b>: the reduced or redacted statement, to name your subscriptions; and, if you use "Cancel it for me", the service's name, the address of the page the agent is on, the names of its buttons, links, checkboxes and dropdown options, and a little of the page's text (headings, short messages and short paragraphs, which can include your name, e-mail address, plan or the last digits of a card), so the model can choose the next step. The value of a form field, such as your password or anything typed in a field, is never sent.</li>
       <li><b>The cancel agent's browser</b>: "Cancel it for me" opens a browser in the cloud (<span id="agent-by">from Kernel or Browserbase, depending on how the site is set up</span>). You log in to the service yourself in that browser; Subzero does not save that login. The run keeps the service's name, the link it opened and short lines such as 'Clicked "Account"' or 'Chose "Too expensive" in "Reason"'. While a run is going, its conversation with the model is kept with it; it is emptied when the run ends. No video of the run is recorded.</li>
       <li><b>Stripe (test mode)</b>: "Remove ads" opens Stripe's checkout page with your e-mail address, account id and experiment group. Only Stripe's test card works there, so no real payment is taken.</li>
       <li><b>YouTube</b>: the simulated ads are YouTube videos (youtube-nocookie.com), so YouTube receives your IP address and browser details while an ad plays.</li>
@@ -47,16 +47,16 @@
     </ul>
 
     <h2>In your browser</h2>
-    <p>Your browser keeps your login (a Firebase refresh token) in its local storage until you log out, and a note of which questions you already answered. The 10-minute test and the survey keep your answers (and the e-mail address, if you give one) in this browser's local storage so you can come back to them; they stay there after you finish, so on a shared computer clear this site's data in the browser (or press "Start again" at the end of the 10-minute test) to remove them. Subzero sets no cookies of its own.</p>
+    <p>Your browser keeps your login (a Firebase refresh token) in its local storage until you log out, and notes of which questions you already answered and whether you went to the checkout; these notes can include your e-mail address and are removed when you log out. The 10-minute test and the survey keep your answers (and the e-mail address, if you give one) in this browser's local storage so you can come back to them; they stay there after you finish, so on a shared computer clear this site's data in the browser (or press "Start again" at the end of the 10-minute test) to remove them. Subzero sets no cookies of its own.</p>
 
     <h2>The 10-minute test and the survey</h2>
     <p>These pages need no account. Your answers are saved in the team's Google Sheet under a random code, with your e-mail address only if you give it at the end.</p>
 
     <h2>Messages through the contact form</h2>
-    <p>The <a href="/contact">contact form</a> stores your message, the reply address if you give one, and your account if you are logged in on this browser. To limit how many messages one sender can send, it keeps a daily count under a code made from your IP address, not the address itself. The team's results page counts tries to open it per IP address the same way.</p>
+    <p>The <a href="/contact">contact form</a> stores your message, the reply address if you give one, and your account if you are logged in on this browser. To limit how many messages one sender can send, it keeps a daily count under a scrambled value (a hash) of your IP address, not the address itself. The team's results page counts tries to open it per IP address the same way.</p>
 
     <h2>How long data is kept</h2>
-    <p>Nothing is deleted automatically. Your data is kept until the team deletes it, for example when you ask for it.</p>
+    <p>Nothing is deleted automatically. Your data is kept until the team deletes it, for example when you ask for it. Exception: a cancel run's conversation with the model is emptied when the run ends.</p>
 
     <h2>Asking for deletion</h2>
     <p>Logged in: open the account menu (the letter at the top right) and choose "Delete my data". The team gets your request and deletes your account and data by hand. Cannot log in, or took part in the 10-minute test or the survey? Write through the <a href="/contact">contact form</a> with the e-mail address of your account or the code you were shown.</p>
