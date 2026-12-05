@@ -491,9 +491,7 @@
       track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
-    // an own file read without a typed name, and the redactor did not find the holder by itself: say so before anything is sent
-    const noName = !sample && !names.length && !st.holderAuto ? h('p', { class: 'hintbox' }, 'Subzero could not find your name in this statement by itself, and you did not type it, so it may still be in the text. Check it below, or stop here and read it again with your name typed.') : false;
-    show(h('h2', {}, 'Check what leaves your device'), noName,
+    show(h('h2', {}, 'Check what leaves your device'),
       SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
       h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant() }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
@@ -513,7 +511,7 @@
     nameIn.value = holderName;
     const nameField = h('div', { class: 'field anon-name', hidden: !anon },
       h('label', { for: 'f-name' }, 'Your name, as on the account (optional)'), nameIn,
-      h('p', { class: 'note', id: 'f-name-hint' }, 'Helps remove it wherever it appears in the statement. Without it, Subzero looks for the name of the account holder by itself, which can miss it; you see the result before anything is sent. It stays on this device: it is not sent or saved. Joint account: both names, separated by a comma. Not needed for the sample statement.'));
+      h('p', { class: 'note', id: 'f-name-hint' }, 'Helps remove it wherever it appears in the statement. It stays on this device: it is not sent or saved. Joint account: both names, separated by a comma. Not needed for the sample statement.'));
     const box = h('input', { type: 'checkbox', id: 'f-anon', checked: anon, onchange: (e) => {
       anon = e.target.checked; note.textContent = anonNote(); nameField.hidden = !anon;
       if (!anon) { holderName = ''; nameIn.value = ''; nameIn.removeAttribute('aria-invalid'); }

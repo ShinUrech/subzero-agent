@@ -103,21 +103,13 @@ describe('opt-in with the redactor: the name', () => {
     await p.context().close();
   });
 
-  it('an own file without the name (optional since Dec 2026): the holder found by its label is removed; a statement where it is not found gets a warning', async () => {
+  it('an own file without the name (optional since Dec 2026) is read on the device and shown for review; nothing is sent yet', async () => {
     const w = await openApp(), { p } = w;
     await optIn(p);
     await choose(p, [csv('bank.csv', OWN)]);
     await read(p);
     await p.locator('.pv').waitFor();
-    expect(await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).count()).toBe(0);   // "Kontoinhaber": found by itself
-    expect(w.audits).toEqual([]);                                              // nothing sent while the screen is open
-    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    await p.getByRole('link', { name: 'Remove bank.csv' }).click();
-    await choose(p, [csv('plain.csv', 'Datum;Buchungstext;Betrag\n14.08.2026;NETFLIX.COM;-18.90\n14.09.2026;NETFLIX.COM;-18.90\n14.10.2026;NETFLIX.COM;-18.90')]);
-    await read(p);
-    await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).waitFor();   // no holder found and none typed: it may still be in the text
-    expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
+    expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);   // nothing sent while the screen is open
     await p.context().close();
   });
 

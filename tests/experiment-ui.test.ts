@@ -517,7 +517,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('opt-in: the user can stop (nothing is sent); a read without the name, where the holder is not found by itself, warns before anything is sent', async () => {
+  it('opt-in: the user can stop (nothing is sent); the typed name is not kept for the next read', async () => {
     const { p, m } = await openApp({ loggedIn: true });
     await optIn(p);
     await p.locator('#f-file').setInputFiles([csv('a.csv', 'Kontoinhaber;Ada Muster\nDate,Description,Amount\n' + ['06', '07', '08'].map((x) => `2026-${x}-06,NETFLIX.COM,-18.90\n2026-${x}-09,SPOTIFY,-12.95`).join('\n'))]);
@@ -525,10 +525,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     expect(m.audits).toHaveLength(0);
-    await p.getByRole('button', { name: 'Read my statement' }).click();   // the name was used once and forgotten: read without it (optional since Dec 2026)
-    await p.locator('#modal .hintbox', { hasText: 'could not find your name' }).waitFor();   // not found by itself in this file: it may still be in the text
-    expect(m.audits).toHaveLength(0);                                      // nothing sent while the review screen is open
-    await p.getByRole('button', { name: 'Stop, send nothing' }).click();
+    expect(await p.locator('#f-name').inputValue()).toBe('');             // the name was used once and forgotten
     await p.locator('#f-name').fill('Ada Muster');
     await p.getByRole('button', { name: 'Read my statement' }).click();
     await p.locator('.pv').waitFor();
@@ -537,7 +534,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('.row').first().waitFor();
     const sent = m.audits[0]!.statement!;
     expect(sent).toContain('NETFLIX'); expect(sent).toContain('SPOTIFY'); expect(sent).toContain('Kontoinhaber;[NAME]');
-    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, true, false]);
+    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, false]);
     await p.context().close();
   });
 
