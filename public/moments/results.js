@@ -44,8 +44,9 @@
       const missed = h('textarea', { id: 'rv-missed', class: 'mm-text', rows: '2', maxlength: '300', autocomplete: 'off', placeholder: 'For example: Disney+, a gym', 'aria-describedby': 'rv-missed-hint' });
       const keep = likert ? SZMoments.field(likert, answers, qs.likert, () => {}) : null;
       // The pilot's task 1-2 questions, asked here because this is where they fit in the product: how easy getting the list was (seq_list, 1..7), how
-      // comfortable they now are with their real statement (comfort_post, the pair of comfort_pre at sign-up) and which bank the statement is from.
-      const LATER = ['seq_list', 'comfort_post', 'statement_bank'];
+      // comfortable they now are with their real statement (comfort_post, the pair of comfort_pre at sign-up) and which bank the statement is from
+      // (own statements only, since Dec 2026: the sample is made up, so its bank means nothing).
+      const LATER = ['seq_list', 'comfort_post', 'statement_bank'].filter((id) => !(ctx.sample && id === 'statement_bank'));
       const later = LATER.map((id) => qs && qs.byId[id]).filter(Boolean).map((q) => SZMoments.field(q, answers, qs.likert, () => {}));
       const sendBtn = h('button', { type: 'submit' }, 'Send'), skipBtn = h('button', { type: 'button', class: 'ghost', onclick: () => end(true) }, 'Skip');
       const end = async (skip) => {

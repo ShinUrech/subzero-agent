@@ -41,7 +41,7 @@ const COPY: Record<string, string[]> = {
 /** Event key -> sheet column, where the names differ. */
 const RENAME: Record<string, Record<string, string>> = {
   m_results: { found_count: 't2_found', right_count: 't2_correct', wrong_count: 't2_not_sub', price_wrong_count: 't2_wrong_price', missed_count: 't2_missed', missed: 't2_missed_names', l_keep_list: 'l_keep_list',
-    seq_list: 't2_seq', comfort_post: 'comfort_post', statement_bank: 't1_bank' },
+    seq_list: 't2_seq', comfort_post: 'comfort_post' },
   // the pilot's task 3 ease question (event keys may not hold a digit); why the sample (the pilot's task 1)
   m_cancel: { seq_cancel: 't3_seq' },
   m_sample: { sample_reason: 't1_sample_reason' },
@@ -61,7 +61,7 @@ const RENAME: Record<string, Record<string, string>> = {
 /** Every column this file may fill (besides source, variant, started_at, mvp_price_chf, which are always set): sent empty when there is nothing. */
 const MANAGED = [...new Set([
   ...Object.values(COPY).flat(), ...Object.values(RENAME).flatMap((m) => Object.values(m)),
-  'subs_count', 'subs_spend', 't1_privacy', 't1_choice', 't1_read_ok', 'subs_found', 't3_service', 't3_method', 't3_completed', 'mvp_cancel_outcome',
+  'subs_count', 'subs_spend', 't1_bank', 't1_privacy', 't1_choice', 't1_read_ok', 'subs_found', 't3_service', 't3_method', 't3_completed', 'mvp_cancel_outcome',
   'mvp_decision', 'mvp_paid', 'mvp_reads', 'mvp_anon_mode', 'finished', 'mvp_final_forced', 'mvp_skipped',
   'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
   'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
@@ -91,6 +91,10 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[]): Record<strin
   });
   for (const [type, keys] of Object.entries(COPY)) { const p = last(type); if (p) for (const k of keys) if (k in p) rec[k] = p[k]; }
   for (const [type, map] of Object.entries(RENAME)) { const p = last(type); if (p) for (const [k, col] of Object.entries(map)) if (k in p) rec[col] = p[k]; }
+  // t1_bank: the bank of the user's own statement, from the latest results answer about one (answers about the made-up sample statement do not count;
+  // the page no longer asks it there since Dec 2026)
+  const bank = [...ev].reverse().find((e) => e.type === 'm_results' && e.props.sample !== true && typeof e.props.statement_bank === 'string');
+  if (bank) rec.t1_bank = bank.props.statement_bank as string;
   // the pilot's unwanted_charge: the habits card's surprise charge (same options), or the sign-up's answer for the accounts that gave one there
   const hab = last('habits');
   if (hab && typeof hab.surprise === 'string') rec.unwanted_charge = hab.surprise;

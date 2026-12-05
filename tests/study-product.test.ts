@@ -43,6 +43,10 @@ describe('product row: behaviour', () => {
       .toMatchObject({ t1_attempts: 1, t1_read_ok: false, mvp_read_errors: 1, t1_error: 'Could not find the date and amount columns in this file.' });
     expect(mvpRow(user, [e('statement_failed', { status: 400, error: 'x' }), e('statement_read', { statement: 'own' })])).toMatchObject({ t1_attempts: 2, t1_read_ok: true, mvp_read_errors: 1 });
   });
+  it('t1_bank is the bank of an own statement: an answer about the made-up sample statement does not count', () => {
+    expect(mvpRow(user, [e('m_results', { found_count: 8, statement_bank: 'wise', sample: true })]).t1_bank).toBe('');
+    expect(mvpRow(user, [e('m_results', { found_count: 3, statement_bank: 'ubs' }), e('m_results', { found_count: 8, statement_bank: 'wise', sample: true }), e('m_results', { found_count: 8, sample: true })]).t1_bank).toBe('ubs');
+  });
   it('what reading costs: seconds of the last read and the model cost of all reads', () => {
     expect(mvpRow(user, [e('statement_read', { seconds: 12, cost_usd: 0.0312 }), e('statement_read', { seconds: 8, cost_usd: 0.0201 })])).toMatchObject({ mvp_read_seconds: 8, mvp_ai_cost_usd: 0.05 });
   });

@@ -67,7 +67,7 @@ describe('moment results', () => {
     await sub(p, 'Netflix').getByLabel('Right', { exact: true }).check();
     await sub(p, 'Spotify').getByLabel('Wrong', { exact: true }).check();
     await sub(p, 'iCloud').getByLabel('Wrong price').check();
-    expect(await p.locator('#modal .mm-stepno').textContent()).toBe('1 of 3');   // the 3 subscriptions, then the missed names and the scale, then the pilot's three (Dec 2026)
+    expect(await p.locator('#modal .mm-stepno').textContent()).toBe('1 of 3');   // the 3 subscriptions, then the missed names and the scale, then the pilot's questions (Dec 2026)
     await gotoStep(p, 2);
     await p.locator('#rv-missed').fill('  Disney+ , HBO Max;\n disney+ ,, ');
     await p.getByRole('radio', { name: /^4, / }).check();
@@ -75,9 +75,9 @@ describe('moment results', () => {
     expect(await p.locator('[data-q="seq_list"] input').count()).toBe(7);   // the Single Ease Question, 1..7
     await p.locator('[data-q="seq_list"]').getByRole('radio', { name: /^6$/ }).check();
     await p.locator('[data-q="comfort_post"]').getByRole('radio', { name: /^5, Very comfortable/ }).check();
-    await p.locator('[data-q="statement_bank"]').getByLabel('PostFinance').check();
+    expect(await p.locator('[data-q="statement_bank"]').count()).toBe(0);   // which bank: own statements only (the sample is made up)
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, seq_list: 6, comfort_post: 5, statement_bank: 'postfinance', anon_mode: 'raw', sample: true }]);
+    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, seq_list: 6, comfort_post: 5, anon_mode: 'raw', sample: true }]);
     await expect.poll(() => of(events, 'sub_verdict').length).toBe(3);
     expect(of(events, 'sub_verdict')).toEqual(expect.arrayContaining([
       { service: 'Netflix', verdict: 'right', amount_chf: 18.9 }, { service: 'Spotify', verdict: 'wrong', amount_chf: 12.9 }, { service: 'iCloud', verdict: 'wrong_price', amount_chf: 119 }]));
