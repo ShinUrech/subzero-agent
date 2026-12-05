@@ -55,8 +55,8 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[]; state: { 
 const final = (events: Ev[]) => events.filter((e) => e.type === 'm_final');
 const dlg = (p: Page) => p.locator('#modal h2', { hasText: 'Final feedback' });
 const debrief = (p: Page) => p.locator('#modal h2', { hasText: 'About this test' });
-/** After a sent final feedback the same dialog shows the debrief; Close ends it. */
-async function closeDebrief(p: Page) { await debrief(p).waitFor(); await p.locator('#modal').getByRole('button', { name: 'Close' }).click(); }
+/** After a sent final feedback the dialog closes (no debrief since Dec 2026). */
+async function closeDebrief(p: Page) { await p.locator('#veil').waitFor({ state: 'hidden' }); expect(await debrief(p).count()).toBe(0); }
 const ALL = ['l_easy', 'l_understand', 'l_needs', 'l_again', 'pmf', 'nps', 'data_pref', 'open_one_thing', 'open_worry', 'followup_ok', 'launch_ok'];
 
 describe('moment final', () => {
@@ -199,10 +199,7 @@ describe('moment final', () => {
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => final(events).length).toBe(1);
     expect(final(events)[0]!.props).toEqual({ l_again: 4, forced: true });
-    await debrief(p).waitFor();
-    await p.keyboard.press('Escape'); await p.mouse.click(4, 4);              // the mandatory screen's debrief closes with its button only
-    expect(await debrief(p).isVisible()).toBe(true);
-    await closeDebrief(p);
+    await closeDebrief(p);                                                     // sent: the screen closes (no debrief since Dec 2026)
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.locator('.row').first().waitFor();   // the app works behind it
     expect(await dlg(p).isVisible()).toBe(false);
@@ -297,41 +294,19 @@ describe('moment final', () => {
     }
   });
 
-  it('debrief: after the answers are sent, the same dialog says what was tested (the three prices and the account\'s own, simulated ads, test payments, the two privacy screens, features that do not exist); it sends nothing and can be read again from the account area', async () => {
+  it('after the answers are sent the dialog closes: no debrief (Dec 2026), and nothing else is sent', async () => {
     const { p, events } = await openApp();
     await p.locator('.row').first().waitFor();
     await openFinalEntry(p); await dlg(p).waitFor();
     await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '8', exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
-    await debrief(p).waitFor();
-    const t = await p.locator('#modal').innerText();
-    for (const s of ['CHF 2.90, CHF 3.90 or CHF 5.90', 'The price for your account was CHF 3.90.', 'Everything else was the same for every group.', 'The ads were not real advertising', 'Payments ran in test mode, so no money was taken from anyone.',
-      'Remove my personal details on my device first', 'features that do not exist yet', 'Please do not tell other testers about the price groups']) expect(t).toContain(s);
-    expect(await p.locator('#modal [data-q]').count()).toBe(0);              // the questions are gone
-    expect(await p.locator('#modal').getByRole('button', { name: 'Close' }).evaluate((b) => b === document.activeElement)).toBe(true);
-    await p.keyboard.press('Escape');                                         // early: Escape closes it like the button
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // the page's own 'visit' (once per account, when the session starts), then the answers, nothing from the debrief
+    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // the page's own 'visit' (once per session, when it starts), then the answers
     await p.reload(); await p.locator('.row').first().waitFor();
-    expect(await debrief(p).count()).toBe(0);                                // shown once, right after the answers (Dec 2026: no account area to read it again)
-    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // still one 'visit': it is sent once per account in this browser, not at every load
+    expect(await debrief(p).count()).toBe(0);
+    expect(events.map((e) => e.type)).toEqual(['visit', 'm_final']);   // still one 'visit': it is sent once per session in this browser, not at every load
     await p.context().close();
   });
 
-  it('debrief: the same text in every price group except the own price of the account', async () => {
-    const texts: string[] = [];
-    for (const price of [2.9, 3.9, 5.9]) {
-      const { p } = await openApp({ priceChf: price });
-      await p.locator('.row').first().waitFor();
-      await openFinalEntry(p); await dlg(p).waitFor();
-      await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '8', exact: true }).check();
-      await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
-      await debrief(p).waitFor();
-      const t = await p.locator('#modal').innerText();
-      expect(t).toContain(`The price for your account was CHF ${price.toFixed(2)}.`);
-      texts.push(t.replace(`The price for your account was CHF ${price.toFixed(2)}.`, 'The price for your account was X.'));
-      await p.context().close();
-    }
-    expect(texts[0]).toBe(texts[1]); expect(texts[1]).toBe(texts[2]);
-  });
 });

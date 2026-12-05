@@ -60,7 +60,7 @@ describe('/privacy', () => {
     const heads = await p.locator('h2').allInnerTexts();
     expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored about your test', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'contact form from the browser you tested in', 'anonymous session', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'notes of which questions you already answered']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'contact form from the browser you tested in', 'anonymous session', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'notes of which questions you already answered']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
     // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
     // files turned into rows on the device, and the agent's page text and choices (never field values)

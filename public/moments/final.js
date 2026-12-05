@@ -1,14 +1,13 @@
 // Moment "final": the final feedback, 11 optional questions about Subzero as a whole (ids and wording from study-questions.json).
-// Hooks in app.js: the "Final feedback" entry in the account area, SZMoments.run('final', { early: true, logout }), opened at any time; and the mandatory gate,
+// Hooks in app.js: the dashboard card "Give feedback" and the end of the first cancellation, SZMoments.run('final', { early: true, logout }); and the mandatory gate,
 // SZMoments.run('final', { forced: true, logout }) while SZMoments.finalRequired() (the server's FINAL_SURVEY_FORCE_FROM has passed and it is not answered).
 // Event m_final: { l_easy?, l_understand?, l_needs?, l_again?: 1..5, pmf?, nps?: 0..10, data_pref?, open_one_thing?, open_worry?, followup_ok?, launch_ok?, forced: boolean }
 // (11 answers + forced = the 12 properties the server allows). An answered m_final sets finalAt on the account (server side); that lifts the gate and removes the entry.
 // Early: Send with nothing, Not now and Escape close it and record nothing (recordSkip false: the entry stays). Forced: no Skip, no Escape, Send needs at least one answer,
 // and Leave (it ends this session) is always there. A failed send keeps the screen open with a message. If the questions cannot load the moment answers 'unavailable' (the app is never locked out).
 // Custom run (not the generic form) because the generic form lets a blank Send close the mandatory screen and closes on a failed send.
-// DEBRIEF: once the answers are sent, the same dialog shows "About this test" (what was tested, debrief()) with one Close button; the moment resolves
-// 'answered' only when it is closed. Since the final feedback is answered once per account, the debrief shows up on its own once. Afterwards the account
-// area offers it as "About this test" (moment 'debrief': SZMoments.run('debrief', { force: true }), remember: false, no event, nothing sent).
+// Once the answers are sent the dialog closes and the moment resolves 'answered' (then app.js asks for the e-mail address, moment "contact").
+// The debrief "About this test" (debrief() below, moment 'debrief') is no longer shown since Dec 2026 (the team's decision); it stays here, unused.
 (() => {
   const { h } = SZMoments;
   const SECTIONS = [
@@ -80,9 +79,7 @@
         document.addEventListener('focusin', trap); document.addEventListener('keydown', wrap);
         const stop = () => { document.removeEventListener('focusin', trap); document.removeEventListener('keydown', wrap); };
         const finish = (out) => { if (ended) return; ended = true; stop(); closeDialog(); resolve(out); };
-        let answered = null;                       // set once the answers are sent: every way out then closes the debrief
         const leave = () => {                      // early: closing is not an answer. forced: Leave.
-          if (answered) return answered();
           if (busy) return;
           if (forced) { ended = true; stop(); closeDialog(); if (ctx.logout) ctx.logout(); resolve({ status: 'dismissed' }); } else finish({ status: 'skipped' });
         };
@@ -94,19 +91,14 @@
           const props = SZMoments.propsOf(answers);
           if (!Object.keys(props).length) {
             if (!forced) return leave();            // nothing filled in: same as closing
-            err.textContent = 'Please answer at least one question, or log out.'; return;
+            err.textContent = 'Please answer at least one question, or leave.'; return;
           }
           busy = true; sendBtn.disabled = true; err.textContent = '';
           const ok = await SZMoments.send('m_final', { ...props, forced });
           busy = false; sendBtn.disabled = false;
           if (!ok) { err.textContent = 'Could not send your answers. Check your connection and try again.'; return; }
-          // sent: the same dialog now shows the debrief; closing it (button or, unless it was mandatory, Escape) ends the moment as answered
-          const out = { status: 'answered', props: { ...props, forced } };
-          answered = () => finish(out);
-          const close = h('button', { type: 'button', onclick: answered }, 'Close');
-          node.replaceChildren(...debrief(ctx.me, 'fin-title'), h('div', { class: 'btns' }, close));
-          node.classList.remove('mm-stepped'); node.classList.add('fin-debrief');
-          close.focus();
+          // sent: the moment ends as answered and the dialog closes (no debrief since Dec 2026)
+          finish({ status: 'answered', props: { ...props, forced } });
         };
         const sections = SECTIONS.map(([title, ids]) => h('section', { class: 'fin-sec' }, h('h3', {}, title),
           ids.map((id) => qs.byId[id]).filter(Boolean).map((q) => SZMoments.field(q, answers, qs.likert, () => {}))));

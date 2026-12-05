@@ -202,7 +202,7 @@
     };
     const form = h('form', { class: 'authform', id: 'auth', novalidate: '', 'aria-labelledby': 'auth-h', onsubmit: (ev) => { ev.preventDefault(); start(); } },
       h('h2', { id: 'auth-h' }, 'Test Subzero'),
-      h('p', { class: 'auth-intro' }, 'No account needed. Subzero is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.'),
+      h('p', { class: 'auth-intro' }, 'Subzero is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.'),
       h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, agentBy === 'preview' ? PREVIEW_CONSENT : CONSENT)), consentErr),
       h('p', { class: 'auth-more' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')),
       err,
@@ -212,7 +212,6 @@
     foot();
     panel.replaceChildren(h('div', { class: 'auth' },
       h('div', { class: 'auth-copy' },
-        h('p', { class: 'auth-chip' }, 'No account needed.'),
         h('h1', {}, 'Find the subscriptions you forgot about and how to cancel them'),
         h('p', { class: 'auth-lead' }, 'Subzero reads your bank statement, lists the payments that repeat every month or year, and shows you the way to cancel the ones you no longer use.')),
       h('div', { class: 'auth-panel' }, form),

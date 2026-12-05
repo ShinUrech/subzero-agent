@@ -214,7 +214,6 @@ describe('merged flow: the whole product with every question at its moment', () 
     await m.locator('[data-q=open_one_thing]').locator('textarea').fill('Cancel it for me');
     await m.locator('[data-q=followup_ok]').getByRole('checkbox').check();
     await m.getByRole('button', { name: 'Send' }).click();
-    await p.locator('#modal h2', { hasText: 'About this test' }).waitFor(); await p.locator('#modal').getByRole('button', { name: 'Close' }).click();   // the debrief, in the same dialog
 
     // (8) last, the e-mail address (Dec 2026: no accounts): kept on the account with the box, never in the event log
     await p.locator('#modal h2', { hasText: 'Stay in touch' }).waitFor();
@@ -294,7 +293,6 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
     await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '10', exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
-    await p.locator('#modal h2', { hasText: 'About this test' }).waitFor(); await p.locator('#modal').getByRole('button', { name: 'Close' }).click();   // the debrief, in the same dialog
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(of(w, 'm_final')).toEqual([{ nps: 10, forced: true }]);
     expect(await hasFinalEntry(p)).toBe(false);
@@ -346,7 +344,6 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.locator('#modal').getAttribute('aria-labelledby')).toBe(await p.locator('#modal h2').first().getAttribute('id'));   // a dialog with a name
     await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '9', exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
-    await p.locator('#modal h2', { hasText: 'About this test' }).waitFor(); await p.locator('#modal').getByRole('button', { name: 'Close' }).click();   // the debrief, in the same dialog
     await p.locator('#modal h2', { hasText: 'Thank you' }).waitFor();         // only now the checkout return runs
     expect(of(w, 'm_final')).toEqual([{ nps: 9, forced: true }]);
     await p.context().close();
