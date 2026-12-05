@@ -124,10 +124,13 @@ export function cleanSubs(raw: unknown): SubRow[] | null {
     const amount = Number(r.amount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000) return null;
     const url = typeof r.cancelUrl === 'string' && /^https:\/\/\S{1,300}$/.test(r.cancelUrl) ? r.cancelUrl : null;
+    // a page from before currencies were saved sends none: CHF, as it showed them; anything but a 3-letter code is a bad list
+    if (r.currency != null && (typeof r.currency !== 'string' || !/^[A-Za-z]{3}$/.test(r.currency))) return null;
     out.push({
       name: r.name.trim().slice(0, 60), amount: Math.round(amount * 100) / 100, cycle: r.cycle === 'year' ? 'year' : 'month',
+      currency: typeof r.currency === 'string' ? r.currency.toUpperCase() : 'CHF',
       lastCharge: typeof r.lastCharge === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.lastCharge) ? r.lastCharge : null,
-      manual: r.manual === true, cancelled: r.cancelled === true,
+      manual: r.manual === true, cancelled: r.cancelled === true, sample: r.sample === true,
       how: typeof r.how === 'string' && HOW.has(r.how) ? r.how : null, hint: typeof r.hint === 'string' ? r.hint.slice(0, 200) : null, cancelUrl: url,
     });
   }
@@ -150,6 +153,8 @@ export async function handleSubs(request: Request, d: Deps): Promise<Response> {
 export const AUDITS_PER_DAY = 10;
 /** How the page prepared the statement: 'raw' (sent as it is, the default) or 'clean' (personal details removed on the device first, opt-in). Sent in the x-anon-mode header; anything else is not recorded. */
 const anonModeOf = (request: Request) => { const v = request.headers.get('x-anon-mode'); return v === 'raw' || v === 'clean' ? v : null; };
+/** Whether the page read the built-in sample statement ("Use a sample statement"): header x-sample 1 or 0. Absent (a page from before) is not recorded. */
+const sampleOf = (request: Request) => { const v = request.headers.get('x-sample'); return v === '1' ? true : v === '0' ? false : null; };
 /** POST /api/audit for logged-in users: at most 10 statements a day each, then the statement reader from before. */
 export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelCall | null): Promise<Response> {
   const who = await authenticate(request, d.verify);
@@ -160,8 +165,8 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
     try {
       const out = await res.clone().json() as { subs?: unknown[]; stats?: { seconds?: number; files?: number } };
       const user = await d.store.getUser(who.uid);
-      const mode = anonModeOf(request);
-      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}) } });
+      const mode = anonModeOf(request), sample = sampleOf(request);
+      if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'statement_read', ts: d.now(), props: { subs: out.subs?.length ?? 0, seconds: out.stats?.seconds ?? 0, files: out.stats?.files ?? 1, ...(mode ? { anon_mode: mode } : {}), ...(sample != null ? { sample } : {}) } });
       if (user) await copyToSheet(d, who.uid);
     } catch { /* the answer still goes back to the user */ }
   }

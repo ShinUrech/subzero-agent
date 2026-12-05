@@ -72,7 +72,7 @@ describe('moment results', () => {
     await p.locator('#rv-missed').fill('  Disney+ , HBO Max;\n disney+ ,, ');
     await p.getByRole('radio', { name: /^4, / }).check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, anon_mode: 'raw' }]);
+    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 2, missed: 'Disney+, HBO Max', l_keep_list: 4, anon_mode: 'raw', sample: true }]);
     await expect.poll(() => of(events, 'sub_verdict').length).toBe(3);
     expect(of(events, 'sub_verdict')).toEqual(expect.arrayContaining([
       { service: 'Netflix', verdict: 'right', amount_chf: 18.9 }, { service: 'Spotify', verdict: 'wrong', amount_chf: 12.9 }, { service: 'iCloud', verdict: 'wrong_price', amount_chf: 119 }]));
@@ -95,7 +95,7 @@ describe('moment results', () => {
     await lastStep(p);
     await p.getByRole('radio', { name: /^2, / }).check();
     await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 0, wrong_count: 0, price_wrong_count: 0, missed_count: 0, l_keep_list: 2, anon_mode: 'raw' }]);
+    await expect.poll(() => of(events, 'm_results')).toEqual([{ found_count: 3, right_count: 0, wrong_count: 0, price_wrong_count: 0, missed_count: 0, l_keep_list: 2, anon_mode: 'raw', sample: true }]);
     expect(of(events, 'sub_verdict')).toEqual([]);
     await p.context().close();
   });

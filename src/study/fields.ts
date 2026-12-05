@@ -77,7 +77,7 @@ const QUESTIONS: Field[] = (questions as { sections: { questions: Q[] }[] }).sec
 /**
  * Only on rows from the product (source = mvp, one row per account, written by the server from the account's events: src/experiment/sheet-row.ts).
  * The product also fills the pilot's own columns wherever the meaning is the same (one column per question for both): variant, started_at, finished,
- * t1_* of the privacy review, t2_*, subs_found, t3_service/method/completed, every questionnaire id it asks, subs_count/subs_spend (from the guess,
+ * t1_* of the privacy review (t1_choice also from the latest statement read: own or the sample), t2_*, subs_found, t3_service/method/completed, every questionnaire id it asks, subs_count/subs_spend (from the guess,
  * in the same option ids) and cancel_time (from the habits card, same question and option ids).
  * Added after the questionnaire, so the sheet (which appends new columns at the end) keeps every older column where it was.
  */
@@ -98,6 +98,7 @@ const MVP: Field[] = [
   f('mvp_cancel_outcome', 'str', 'product: cancelled or not_cancelled, for the cancellation asked about', 20),
   f('mvp_final_forced', 'bool', 'product: the final feedback was answered when it had become mandatory'),
   f('mvp_skipped', 'str', 'product: question moments skipped and never answered later (signup, guess, privacy, results, habits, cancel, price, final)', 80),
+  f('mvp_sample_reads', 'num', 'product: how many of the statements read (mvp_reads) were the built-in sample statement ("Use a sample statement"), not their own; reads before this was recorded are not counted'),
 ];
 
 export const FIELDS: Field[] = [...PILOT, ...QUESTIONS, ...MVP];

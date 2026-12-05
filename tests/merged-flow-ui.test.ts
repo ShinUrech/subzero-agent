@@ -91,7 +91,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.locator('#modal form.rv').waitFor();
     await p.getByRole('group', { name: /^Netflix/ }).getByLabel('Right', { exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
-    await expect.poll(() => of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 0, price_wrong_count: 0, missed_count: 0, anon_mode: 'raw' }]);
+    await expect.poll(() => of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 0, price_wrong_count: 0, missed_count: 0, anon_mode: 'raw', sample: true }]);
     expect(w.mine().map((e) => e.type)).not.toContain('m_privacy');
     expect(w.mine().map((e) => e.type)).not.toContain('privacy_review');
     const { moments } = await results(w);
@@ -145,7 +145,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     const rv = p.locator('#modal form.rv');
     await rv.waitFor();
     expect(await p.locator('.row').count()).toBe(3);
-    await expect.poll(() => of(w, 'guess_result')).toEqual([{ found_count: 3, found_chf: 41.72 }]);   // 18.90 + 12.90 + 119 / 12
+    await expect.poll(() => of(w, 'guess_result')).toEqual([{ found_count: 3, found_chf: 41.72, sample: true }]);   // 18.90 + 12.90 + 119 / 12
     const sub = (name: string) => p.getByRole('group', { name: new RegExp('^' + name) });
     await sub('Netflix').getByLabel('Right', { exact: true }).check(); await sub('Spotify').getByLabel('Wrong', { exact: true }).check(); await sub('iCloud').getByLabel('Wrong price').check();
     await lastStep(p);
@@ -154,7 +154,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => of(w, 'm_results').length).toBe(1);   // sent after the three sub_verdict events
     expect(of(w, 'sub_verdict').length).toBe(3);
-    expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, anon_mode: 'clean' }]);
+    expect(of(w, 'm_results')).toEqual([{ found_count: 3, right_count: 1, wrong_count: 1, price_wrong_count: 1, missed_count: 1, missed: 'Disney+', l_keep_list: 4, anon_mode: 'clean', sample: true }]);
 
     // (6) price, because the offer was passed by: after the decision, price questions last, the premium label shows this account's own price
     const own = PRICE_CHF[w.store.users.get('u1')!.arm].toFixed(2);

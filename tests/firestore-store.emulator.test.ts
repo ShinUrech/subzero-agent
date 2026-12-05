@@ -22,7 +22,7 @@ if (!local) {
 }
 
 const sub = (name: string, extra: Partial<SubRow> = {}): SubRow =>
-  ({ name, amount: 9.9, cycle: 'month', lastCharge: '2026-11-03', manual: false, cancelled: false, how: null, hint: null, cancelUrl: null, ...extra });
+  ({ name, amount: 9.9, cycle: 'month', currency: 'CHF', lastCharge: '2026-11-03', manual: false, cancelled: false, sample: false, how: null, hint: null, cancelUrl: null, ...extra });
 const user = (n: number) => ({ uid: `u${n}`, email: `u${n}@example.org`, contactOk: n % 2 === 0, now: 1000 + n });
 const ev = (uid: string, i: number) => ({ uid, arm: 'p390' as const, type: 'm_signup', ts: i, props: { n: i, ok: true, s: 'x', none: null } });
 
