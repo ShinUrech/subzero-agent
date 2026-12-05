@@ -77,6 +77,17 @@ describe('/api/agent', () => {
     expect((await handleAgent(post({ action: 'start', service: 'Spotify' }, 'tok-u2'), deps)).status).toBe(200);   // the limit is per account
   });
 
+  it('stops all accounts together at the global daily limit with a true message, and gives the per-account count back', async () => {
+    const { deps, runs, calls } = mk();
+    deps.agent!.perDayAll = 2;
+    await start(deps, 'tok-u1'); await start(deps, 'tok-u2');
+    const r = await handleAgent(post({ action: 'start', service: 'Spotify', url: null }, 'tok-u3'), deps);
+    expect(r.status).toBe(429);
+    expect(await r.json()).toEqual({ error: 'The agent is at its daily limit for everyone today. Use the checklist, or try again tomorrow.', code: 'agent_limit_all' });
+    expect(calls.create).toBe(2);                                                   // no browser was opened for it
+    expect(await runs.takeDay('u3', '2026-12-04', 1)).toBe(true);                   // u3's own count was not used up
+  });
+
   it('says busy (503) when Browserbase has no browser free, and 502 on any other browser error', async () => {
     const busy = await handleAgent(post({ action: 'start', service: 'Netflix' }), mk({ createError: new BrowserBusy('429') }).deps);
     expect(busy.status).toBe(503);

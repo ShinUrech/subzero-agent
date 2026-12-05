@@ -13,7 +13,7 @@ import { genericSystem, TOOLS } from '../agent/api-agent.js';
 import { usageCost } from '../pricing.js';
 import { BrowserBusy, type Connected } from './browserbase.js';
 import { cancelNote } from './cancel-pages.js';
-import { AgentLimit, END_STATES, type AgentKit, type AgentRun, type Pending, type RunView } from './agent-types.js';
+import { AGENT_ALL, AGENT_RUNS_GLOBAL_PER_DAY_DEFAULT, AgentLimit, AgentLimitAll, END_STATES, type AgentKit, type AgentRun, type Pending, type RunView } from './agent-types.js';
 
 /**
  * A run older than this is ended as failed when it is next read (any call, GET included) or when a start finds no free browser.
@@ -54,7 +54,8 @@ function startUrlFor(raw: string | null, service: string): string {
   try {
     const u = new URL(raw ?? ''), h = u.hostname.toLowerCase();
     if (u.protocol === 'https:' && !u.username && !u.password && !u.port && h.includes('.') && !h.startsWith('[') && !/^[\d.]+$/.test(h)
-      && !/(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(h)) return u.toString();
+      && !/(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(h)
+      && !/(^|\.)(nip\.io|sslip\.io|xip\.io|traefik\.me|localtest\.me|lvh\.me)$/.test(h)) return u.toString();
   } catch { /* not a URL */ }
   return 'https://www.google.com/search?q=' + encodeURIComponent(`cancel ${service} subscription`);
 }
@@ -96,9 +97,12 @@ export async function startRun(kit: AgentKit, uid: string, input: { service: str
   if (!service) throw new Error('service');
   const day = dayOf(now);
   if (!(await kit.runs.takeDay(uid, day, kit.perDay))) throw new AgentLimit('daily agent limit');
+  // One count for everybody: a ceiling on what many accounts together can spend on the model and the browsers in a day.
+  const giveBack = async () => { await kit.runs.giveDay(uid, day).catch(() => {}); await kit.runs.giveDay(AGENT_ALL, day).catch(() => {}); };
+  if (!(await kit.runs.takeDay(AGENT_ALL, day, kit.perDayAll ?? AGENT_RUNS_GLOBAL_PER_DAY_DEFAULT))) { await kit.runs.giveDay(uid, day).catch(() => {}); throw new AgentLimitAll('daily agent limit for everyone'); }
   const startUrl = startUrlFor(input.url, service);
   let b;
-  try { b = await openBrowser(kit, now); } catch (e) { await kit.runs.giveDay(uid, day).catch(() => {}); throw e; }   // BrowserBusy goes to the caller
+  try { b = await openBrowser(kit, now); } catch (e) { await giveBack(); throw e; }   // BrowserBusy goes to the caller
   try {
     const c = await kit.browser.connect(b.connectUrl);
     try { await c.page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => {}); } finally { await c.disconnect().catch(() => {}); }
@@ -111,7 +115,7 @@ export async function startRun(kit: AgentKit, uid: string, input: { service: str
     return view(run);
   } catch (e) {
     await kit.browser.release(b.id).catch(() => {});   // no run was stored: nobody else would ever close this browser
-    await kit.runs.giveDay(uid, day).catch(() => {});
+    await giveBack();
     throw e;
   }
 }

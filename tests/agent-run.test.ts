@@ -75,7 +75,7 @@ const step = async (kit: AgentKit, id: string, budget = 60_000, now = T0 + 1000)
 describe('hosted agent run: start', () => {
   it('opens the browser on a search for the cancel page when the URL is not a public https page, and returns the view', async () => {
     const kit = kitWith(fakeClient([]).client);
-    for (const url of [null, 'http://streamy.com/', 'https://localhost/x', 'https://10.0.0.1/', 'https://intranet/', 'https://a.internal/', 'nonsense']) {
+    for (const url of [null, 'http://streamy.com/', 'https://localhost/x', 'https://10.0.0.1/', 'https://intranet/', 'https://a.internal/', 'https://10.0.0.1.nip.io/', 'https://192-168-1-1.sslip.io/', 'https://x.xip.io/', 'https://printer.local/', 'https://app.localhost/', 'nonsense']) {
       const v = await startRun(kit, 'u' + url, { service: 'Streamy', url }, T0);
       expect((await get(v.id)).startUrl).toBe('https://www.google.com/search?q=cancel%20Streamy%20subscription');
     }

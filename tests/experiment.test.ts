@@ -254,6 +254,20 @@ describe('POST /api/stripe-webhook', () => {
     expect(await send(raw)).toBe(200);                                                     // Stripe may send it again: counted once
     expect(store.events.filter((e) => e.type === 'subscription_ended')).toHaveLength(1);
   });
+  it('a replayed or repeated checkout.session.completed does not switch an ended subscription back on or count twice', async () => {
+    const { store, t, send } = await paidUp();
+    const again = event({ customer: 'cus_1', subscription: 'sub_1' });
+    expect(await send(again)).toBe(200);
+    expect(store.events.filter((e) => e.type === 'checkout_completed')).toHaveLength(1);   // a redelivery while paid: counted once
+    expect(await send(sub('customer.subscription.deleted'))).toBe(200);
+    expect(store.users.get('u1')!.adFree).toBe(false);
+    expect(await send(again)).toBe(200);                                                   // the old event comes again
+    expect(store.users.get('u1')!.adFree).toBe(false);
+    const fresh = event({ customer: 'cus_1', subscription: 'sub_2' });                     // a new purchase is a new subscription
+    expect((await handleWebhook(hook(fresh, sign(fresh, t)), (await paidUp()).deps)).status).toBe(200);
+    expect(await send(fresh)).toBe(200);
+    expect(store.users.get('u1')).toMatchObject({ adFree: true, stripeSubscription: 'sub_2' });
+  });
   it('an updated subscription ends the plan only when canceled, unpaid or incomplete_expired', async () => {
     for (const status of ['canceled', 'unpaid', 'incomplete_expired']) {
       const { store, send } = await paidUp();

@@ -3,6 +3,7 @@
  * (store, token check, fetch, clock, env) passed in, so it runs the same on Vercel and in tests. Request bodies are never logged.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { isIPv6 } from 'node:net';
 import { COST_HEADER, handleAudit, type ModelCall } from '../hosted/audit-handler.js';
 import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
 import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
@@ -14,7 +15,7 @@ import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } f
 import type { StudyStore } from '../study/handler.js';
 import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_LOCK_MS } from '../hosted/agent-run.js';
 import { lookupCancelPage } from '../hosted/cancel-pages.js';
-import { AgentLimit, END_STATES, type AgentKit, type AgentRun, type RunView } from '../hosted/agent-types.js';
+import { AgentLimit, AgentLimitAll, END_STATES, type AgentKit, type AgentRun, type RunView } from '../hosted/agent-types.js';
 import { BrowserBusy } from '../hosted/browserbase.js';
 
 /** emailVerified: the token's `email_verified` claim (absent in tests that do not care). */
@@ -236,6 +237,7 @@ const idOf = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 /**
  * POST /api/stripe-webhook (signed by Stripe; needs the exact raw body for the signature):
  *  - checkout.session.completed, paid: ads off for that account; the Stripe customer and subscription ids are kept on the account. Event checkout_completed.
+ *    A subscription already stored on the account is ignored (a redelivery, or a replay after the subscription ended), so an ended plan is never switched back on.
  *  - customer.subscription.deleted, or customer.subscription.updated to canceled / unpaid / incomplete_expired: ads on again. Event subscription_ended { status, via }.
  *    The account is found by the subscription's metadata uid (set at checkout) or else by the stored subscription id. The end of an older subscription
  *    than the one stored on the account changes nothing, and an account that already has ads is not changed or counted again.
@@ -253,8 +255,10 @@ export async function handleWebhook(request: Request, d: Deps): Promise<Response
     const uid = o?.client_reference_id;
     if (uid && (o?.payment_status === 'paid' || o?.payment_status === 'no_payment_required')) {
       const user = await d.store.getUser(uid);
-      if (user) {
-        await d.store.setAdFree(uid, true, { customer: idOf(o.customer), subscription: idOf(o.subscription) });
+      const subId = idOf(o.subscription);
+      // The same subscription is already on the account: a repeated delivery, or (after customer.subscription.deleted) a replayed old event, which must not give ad-free back.
+      if (user && !(subId && user.stripeSubscription === subId)) {
+        await d.store.setAdFree(uid, true, { customer: idOf(o.customer), subscription: subId });
         await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} });
         await copyToSheet(d, uid);
       }
@@ -447,10 +451,30 @@ const contactCounts = (users: readonly UserDoc[]) => {
 export const ADMIN_TRIES_PER_DAY = 50;
 const ipOf = (r: Request) => (r.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || r.headers.get('x-real-ip') || 'local';
 /**
+ * What an IP is counted as: an IPv4 address as it is, an IPv6 address by its /64 prefix (one network gets a whole /64, so changing the last 64 bits
+ * must not give a new daily count). An IPv4-mapped address (::ffff:a.b.c.d) counts as that IPv4 address.
+ */
+export function ipBucket(ip: string): string {
+  const a = ip.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const mapped = /^(?:0{0,4}:){2,5}ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(a);
+  if (mapped) return mapped[1]!;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+  if (hex) { const hi = parseInt(hex[1]!, 16), lo = parseInt(hex[2]!, 16); return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`; }
+  if (!a.includes(':') || !isIPv6(a)) return a;
+  let groups: string[];
+  if (a.includes('::')) {
+    const [h, t] = a.split('::') as [string, string];
+    const head = h ? h.split(':') : [], tail = t ? t.split(':') : [];
+    groups = [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail];
+  } else groups = a.split(':');
+  return groups.slice(0, 4).map((g) => parseInt(g || '0', 16).toString(16)).join(':') + '::/64';
+}
+/**
  * The key of a daily count per IP (contact form, admin code): a hash of the IP, never the address itself. With IP_KEY_SECRET set it is an HMAC with that
  * secret, so the address cannot be found again by hashing every IPv4 address; without it, a plain SHA-256 (which can be reversed that way).
  */
-const ipKey = (env: Env, use: 'contact' | 'admin', ip: string) => {
+const ipKey = (env: Env, use: 'contact' | 'admin', rawIp: string) => {
+  const ip = ipBucket(rawIp);
   const secret = env.IP_KEY_SECRET;
   const h = secret ? createHmac('sha256', secret).update(use + ':' + ip) : createHash('sha256').update(`subzero-${use}:` + ip);
   return `${use}-ip-` + h.digest('hex').slice(0, 32);
@@ -585,6 +609,7 @@ export async function handleAgent(request: Request, d: Deps): Promise<Response> 
     const how = lookupCancelPage(b.service)?.how;
     if (how === 'phone' || how === 'in-person') return json({ error: `${b.service.trim().slice(0, 60)} is cancelled ${how === 'phone' ? 'by phone' : 'in person'}, so the agent cannot do it. Use the checklist.`, code: 'agent_offline' }, 422);
     try { return json(await startRun(kit, who.uid, { service: b.service, url: typeof b.url === 'string' ? b.url : null }, now)); } catch (e) {
+      if (e instanceof AgentLimitAll) return json({ error: 'The agent is at its daily limit for everyone today. Use the checklist, or try again tomorrow.', code: 'agent_limit_all' }, 429);
       if (e instanceof AgentLimit) return json({ error: `You have used the agent ${kit.perDay} times today. Use the checklist, or try again tomorrow.`, code: 'agent_limit' }, 429);
       if (e instanceof BrowserBusy) return json({ error: 'The agent browser is busy right now. Try again in a minute, or use the checklist.', code: 'agent_busy' }, 503);
       if (e instanceof Error && e.message === 'service') return json({ error: 'Bad request.' }, 400);

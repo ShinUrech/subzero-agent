@@ -32,7 +32,7 @@ export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
   const browser = agentOn(env) ? agentBrowser(env, fetch) : null;
   const agent = browser ? {
     browser, runs: new FirestoreAgentRuns(getFirestore(app)),
-    client: new Anthropic(), model: env.AGENT_API_MODEL || 'claude-sonnet-5-5', perDay: Number(env.AGENT_RUNS_PER_DAY) || 3,
+    client: new Anthropic(), model: env.AGENT_API_MODEL || 'claude-sonnet-5-5', perDay: Number(env.AGENT_RUNS_PER_DAY) || 3, perDayAll: Number(env.AGENT_RUNS_GLOBAL_PER_DAY) || undefined,
   } : null;
   cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, sheet, defer: waitUntil, agent };
   return cached;

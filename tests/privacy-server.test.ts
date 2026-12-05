@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_TRIES_PER_DAY, CONTACT_ALL_PER_DAY, CONTACT_MAX_CHARS, CONTACT_PER_DAY, handleContact, handleResults, handleSession, type Deps } from '../src/experiment/handlers.js';
+import { ADMIN_TRIES_PER_DAY, ipBucket, CONTACT_ALL_PER_DAY, CONTACT_MAX_CHARS, CONTACT_PER_DAY, handleContact, handleResults, handleSession, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
 
 // Accounts and privacy: the e-mail check (emailVerified from the login token), the "e-mail me later" list, "Delete my data" (a request, never a deletion)
@@ -189,6 +189,20 @@ describe('POST /api/contact (the /contact form)', () => {
     const r = await lists(deps);
     expect(r.contactMessages).toHaveLength(CONTACT_ALL_PER_DAY + 1);        // nothing cut: the oldest message is still shown
     expect(r.contactMessages.filter((m: { uid: string | null }) => m.uid === 'u5')).toHaveLength(1);
+  });
+
+  it('counts an IPv6 address by its /64 network and an IPv4-mapped one as that IPv4 address', async () => {
+    expect(ipBucket('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe(ipBucket('2001:0db8:0001:0002::1'));
+    expect(ipBucket('2001:db8:1:2::1')).not.toBe(ipBucket('2001:db8:1:3::1'));
+    expect(ipBucket('::ffff:1.2.3.4')).toBe('1.2.3.4');
+    expect(ipBucket('::ffff:102:304')).toBe('1.2.3.4');
+    expect(ipBucket('1.2.3.4')).toBe('1.2.3.4');
+    expect(ipBucket('local')).toBe('local');
+    const { deps } = mk();
+    const send = (ip: string) => handleContact(req({ kind: 'message', message: 'hi' }, null, { 'x-forwarded-for': ip }), deps);
+    for (let i = 0; i < CONTACT_PER_DAY; i++) expect((await send(`2001:db8:5:6:${i + 1}::${i + 7}`)).status).toBe(200);   // a new address in the same /64 each time
+    expect((await send('2001:db8:5:6:ffff::1')).status).toBe(429);
+    expect((await send('2001:db8:5:7::1')).status).toBe(200);               // another /64
   });
 
   it('with IP_KEY_SECRET the IP key is an HMAC with that secret, not a hash anyone can recompute', async () => {

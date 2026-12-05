@@ -88,10 +88,18 @@ export interface AgentKit {
   model: string;
   /** Runs one account may start per UTC day. */
   perDay: number;
+  /** Runs all accounts together may start per UTC day (a ceiling on the model and browser spend); default AGENT_RUNS_GLOBAL_PER_DAY_DEFAULT. */
+  perDayAll?: number;
 }
+
+/** Used for the shared counter in agentDays (the id of no account). */
+export const AGENT_ALL = 'agent-all';
+export const AGENT_RUNS_GLOBAL_PER_DAY_DEFAULT = 200;
 
 /** The daily limit is used up. */
 export class AgentLimit extends Error {}
+/** The daily limit for all accounts together is used up. */
+export class AgentLimitAll extends AgentLimit {}
 
 export class MemoryAgentRuns implements AgentRunStore {
   runs = new Map<string, AgentRun>();
