@@ -26,6 +26,8 @@
 .row.cancelled .logo-c { text-decoration:none; }
 .sample-note { margin:0 0 var(--s3); }
 .sample-note + .row { border-top:0; }
+.row.cancelled .name .rm { display:inline-block; }   /* the undo link is not struck through (an inline-block does not inherit the line) */
+.row.charged .warn { color:var(--bad); font-weight:var(--fw-ui); }   /* a row marked cancelled that a later statement still shows charged; the words say it, not only the colour */
 .tag { color:var(--ok); font-weight:var(--fw-ui); font-size:var(--fs-s); }
 .foot { color:var(--ink2); font-size:var(--fs-s); margin:var(--s6) 0 0; }
 .addrow { border-top:1px solid var(--line); padding:var(--s4) 0 var(--s3); display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); }

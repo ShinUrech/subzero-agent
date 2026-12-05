@@ -13,6 +13,7 @@ import { mirrorToSheet, SHEET_EVENT_TYPES } from './sheet-row.js';
 import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 import type { StudyStore } from '../study/handler.js';
 import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_LOCK_MS } from '../hosted/agent-run.js';
+import { lookupCancelPage } from '../hosted/cancel-pages.js';
 import { AgentLimit, type AgentKit } from '../hosted/agent-types.js';
 import { BrowserBusy } from '../hosted/browserbase.js';
 
@@ -61,7 +62,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
     emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'checkout_started', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', ...MOMENT_EVENT_TYPES]);
 /**
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);
@@ -120,7 +121,7 @@ export async function handleEvent(request: Request, d: Deps): Promise<Response> 
 }
 
 const HOW = new Set(['online', 'phone', 'in-person', 'varies']);
-/** Keeps only what we agreed to store: subscription names, prices, cycle. Everything is clipped and type-checked. */
+/** Keeps only what we agreed to store: subscription names, prices, cycle, and the tester's own "cancelled" mark (with its day, and whether a later statement still showed a charge). Everything is clipped and type-checked. */
 export function cleanSubs(raw: unknown): SubRow[] | null {
   if (!Array.isArray(raw) || raw.length > 100) return null;
   const out: SubRow[] = [];
@@ -136,6 +137,7 @@ export function cleanSubs(raw: unknown): SubRow[] | null {
       currency: typeof r.currency === 'string' ? r.currency.toUpperCase() : 'CHF',
       lastCharge: typeof r.lastCharge === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.lastCharge) ? r.lastCharge : null,
       manual: r.manual === true, cancelled: r.cancelled === true, sample: r.sample === true,
+      ...(r.cancelled === true ? { cancelledAt: typeof r.cancelledAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.cancelledAt) ? r.cancelledAt : null, stillCharged: r.stillCharged === true } : {}),
       how: typeof r.how === 'string' && HOW.has(r.how) ? r.how : null, hint: typeof r.hint === 'string' ? r.hint.slice(0, 200) : null, cancelUrl: url,
     });
   }
@@ -509,6 +511,9 @@ export async function handleAgent(request: Request, d: Deps): Promise<Response> 
   if (!b) return json({ error: 'Bad request.' }, 400);
   if (b.action === 'start') {
     if (typeof b.service !== 'string' || (b.url != null && typeof b.url !== 'string')) return json({ error: 'Bad request.' }, 400);
+    // A service cancelled by phone or in person has no cancel page on the web: the page does not offer the agent for it, and a run would only end on a web search.
+    const how = lookupCancelPage(b.service)?.how;
+    if (how === 'phone' || how === 'in-person') return json({ error: `${b.service.trim().slice(0, 60)} is cancelled ${how === 'phone' ? 'by phone' : 'in person'}, so the agent cannot do it. Use the checklist.`, code: 'agent_offline' }, 422);
     try { return json(await startRun(kit, who.uid, { service: b.service, url: typeof b.url === 'string' ? b.url : null }, now)); } catch (e) {
       if (e instanceof AgentLimit) return json({ error: `You have used the agent ${kit.perDay} times today. Use the checklist, or try again tomorrow.`, code: 'agent_limit' }, 429);
       if (e instanceof BrowserBusy) return json({ error: 'The agent browser is busy right now. Try again in a minute, or use the checklist.', code: 'agent_busy' }, 503);

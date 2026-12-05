@@ -49,6 +49,18 @@ describe('/api/agent', () => {
     expect(calls.model).toBe(0);
   });
 
+  it('refuses (422) a service cancelled by phone or in person: no browser, no daily run used; a service whose way varies still starts', async () => {
+    const { deps, calls } = mk();
+    for (const [service, how] of [['Swisscom', 'by phone'], ['SiriusXM', 'by phone'], ['Equinox', 'in person']]) {
+      const r = await handleAgent(post({ action: 'start', service, url: null }), deps);
+      expect(r.status, service).toBe(422);
+      expect(await r.json()).toEqual({ error: `${service} is cancelled ${how}, so the agent cannot do it. Use the checklist.`, code: 'agent_offline' });
+    }
+    expect(calls.create).toBe(0);
+    expect((await handleAgent(post({ action: 'start', service: 'Anytime Fitness', url: null }), deps)).status).toBe(200);
+    expect((await handleAgent(post({ action: 'start', service: 'Netflix', url: 'https://www.netflix.com/account' }), deps)).status).toBe(200);   // perDay 2: the refused ones did not count
+  });
+
   it('refuses bad input with 400', async () => {
     const { deps } = mk();
     for (const body of [{ action: 'start' }, { action: 'start', service: 42 }, { action: 'start', service: '   ' }, { action: 'start', service: 'X', url: 5 }, { action: 'dance', id: 'x' }, 'not json', 'x'.repeat(2001)]) {

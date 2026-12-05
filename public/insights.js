@@ -42,9 +42,11 @@
   const niceStep = (max, n) => { const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
 
   let months = 6;
+  // Paid: not marked cancelled, or marked cancelled but a later statement still shows a charge after that day (stillCharged, set in app.js).
+  const paying = (s) => !s.cancelled || !!s.stillCharged;
 
   function compute(subs, today, tok) {
-    const active = subs.filter((s) => !s.cancelled);
+    const active = subs.filter(paying);
     const ranked = [...active].sort((a, b) => monthly(b) - monthly(a));
     const top = new Set(ranked.slice(0, SLOTS.length));
     const series = active.filter((s) => top.has(s)).map((s, i) => ({ key: s.name, color: tok(SLOTS[i]), subs: [s] }));
@@ -108,11 +110,11 @@
 
   function render(host, subs, ctx) {
     if (!host) return;
-    const active = (subs || []).filter((s) => !s.cancelled);
+    const active = (subs || []).filter(paying);
     if (!active.length) { host.hidden = true; host.replaceChildren(); return; }
     host.hidden = false;
     const today = startOfDay(new Date()), tok = tokens(host), model = compute(subs, today, tok), money = ctx.money;
-    const perMonth = active.reduce((a, s) => a + monthly(s), 0), cancelled = subs.filter((s) => s.cancelled);
+    const perMonth = active.reduce((a, s) => a + monthly(s), 0), cancelled = subs.filter((s) => s.cancelled && !s.stillCharged);
     const dated = active.flatMap((s) => charges(s, today, addMonths(today, 1)).map((d) => ({ s, d }))).sort((a, b) => a.d - b.d);
     const nextAll = active.flatMap((s) => charges(s, today, addMonths(today, 24)).slice(0, 1).map((d) => ({ s, d }))).sort((a, b) => a.d - b.d)[0];
     const big = [...active].sort((a, b) => monthly(b) - monthly(a))[0];
@@ -138,7 +140,7 @@
         tile('Per month', money(perMonth), active.length + (active.length === 1 ? ' subscription' : ' subscriptions')),
         tile('Per year', money(perMonth * 12), 'if nothing changes'),
         nextAll ? tile('Next charge', money(nextAll.s.amount), nextAll.s.name + ' · ' + day(nextAll.d) + ' (' + inDays(nextAll.d) + ')') : tile('Next charge', '–', 'No dates known yet'),
-        cancelled.length ? tile('Saved by cancelling', money(cancelled.reduce((a, s) => a + monthly(s) * 12, 0)), 'per year, ' + cancelled.length + (cancelled.length === 1 ? ' subscription' : ' subscriptions'))
+        cancelled.length ? tile('Saved by cancelling (estimate)', money(cancelled.reduce((a, s) => a + monthly(s) * 12, 0)), 'per year, if the ' + cancelled.length + (cancelled.length === 1 ? ' subscription' : ' subscriptions') + ' you marked cancelled ' + (cancelled.length === 1 ? 'is' : 'are') + ' not charged again')
           : tile('Biggest cost', big.name, Math.round((monthly(big) / perMonth) * 100) + '% of your monthly total')),
       figure,
       el('div', { class: 'ins-up' }, el('b', {}, 'Coming up in the next 30 days'),
