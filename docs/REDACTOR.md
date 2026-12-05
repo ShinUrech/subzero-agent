@@ -46,6 +46,10 @@ German, French and Italian models, ~7 MB, loaded only when needed). OCR of a 14-
 Scanned PDFs usually store pages as fax (CCITT) or JBIG2 images: pdf.js decodes those with the WebAssembly modules in
 `public/vendor/pdfjs/wasm` (`wasmUrl`). Without them the page is drawn blank and OCR reads nothing (seen with an eCopy scan; fixed).
 A 2-page scanned statement took about 12 s.
+Before redacting, `redact-io.js` turns two kinds of file into CSV rows on the device (`public/statement-formats.js`): an Excel workbook (.xlsx, its first
+worksheet) and a camt XML file (one row per booking: date, the other party and remittance text, debit, credit, currency). For camt the owner found by
+`isoOwner` (`<Ownr>` name and address, a non-IBAN account id) is passed to `redact()` as `extra`, so it is replaced wherever a row names it.
+The default upload path (`SZPrivacy.readRaw`) uses the same converters, and runs the same OCR on scanned PDFs and photos before turning the words into rows.
 
 ## Tested on
 - **Swiss banks** (Dec 2026). No Swiss bank publishes a sample PDF statement, so the test used the real export layouts kept as test

@@ -3,6 +3,9 @@
 //   PDF with text    -> the text of every page (pdf.js), line by line
 //   PDF without text (a scan), or forceOcr -> each page drawn on a canvas, then OCR (Tesseract, running here)
 //   PNG / JPG / WEBP -> OCR
+//   Excel (.xlsx)    -> its first worksheet as CSV text (statement-formats.js), then like a CSV
+//   camt XML         -> one CSV row per booking (statement-formats.js), then like a CSV; the account owner's name, address and account id
+//                       (<Acct><Ownr>, found by SZRedact.isoOwner) are replaced wherever they appear in those rows
 // window.SZRedactIO.read(file, { forceOcr, names, onProgress }) -> { kind, source, result: SZRedact.redact(...) , ms }
 (() => {
   const OCR_LANGS = ['eng', 'deu', 'fra', 'ita'];
@@ -55,9 +58,31 @@
     return items;
   }
 
+  /** A PDF document's pages drawn on a canvas and read with OCR -> words with positions (y grows downwards). */
+  async function ocrPages(doc, say) {
+    const n = Math.min(doc.numPages, MAX_PAGES), items = [];
+    for (let p = 1; p <= n; p++) {
+      say('OCR page ' + p + ' of ' + n);
+      const page = await doc.getPage(p);
+      const vp = page.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas'); canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      items.push(...await ocrImage(canvas, p, (m) => say('OCR page ' + p + ' of ' + n + ': ' + m)));
+    }
+    return items;
+  }
+  /** OCR of a scanned PDF or a photo, nothing else (the default upload path turns these words into rows itself) -> { items, yDown: true }. */
+  async function ocrFile(file, opts = {}) {
+    const say = opts.onProgress || (() => {});
+    if (isImage(file)) { say('reading the picture'); return { items: await ocrImage(file, 1, say), yDown: true }; }
+    const lib = await pdf();
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, verbosity: 0, wasmUrl: '/vendor/pdfjs/wasm/', standardFontDataUrl: '/vendor/pdfjs/standard_fonts/' });
+    try { return { items: await ocrPages(await task.promise, say), yDown: true }; } finally { task.destroy().catch(() => {}); }
+  }
+
   async function read(file, opts = {}) {
     const t0 = performance.now(), say = opts.onProgress || (() => {});
-    let kind, items = null, text = null, yDown = false;
+    let kind, items = null, text = null, yDown = false, extra = [];
     if (isImage(file)) {
       kind = 'image (OCR)';
       say('reading the picture');
@@ -79,17 +104,17 @@
         if (!opts.forceOcr && chars >= 80 * n) { kind = 'PDF (text)'; items = textItems; }
         else {
           // a scan (or forced): draw each page and read it with OCR
-          kind = 'PDF (OCR)'; items = []; yDown = true;
-          for (let p = 1; p <= n; p++) {
-            say('OCR page ' + p + ' of ' + n);
-            const page = await doc.getPage(p);
-            const vp = page.getViewport({ scale: 2 });
-            const canvas = document.createElement('canvas'); canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
-            await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-            items.push(...await ocrImage(canvas, p, (m) => say('OCR page ' + p + ' of ' + n + ': ' + m)));
-          }
+          kind = 'PDF (OCR)'; yDown = true;
+          items = await ocrPages(doc, say);
         }
       } finally { task.destroy().catch(() => {}); }
+    } else if (SZFormats.isXlsx(file)) {
+      kind = 'Excel'; say('reading the spreadsheet');
+      text = await SZFormats.xlsxToCsv(await file.arrayBuffer());
+    } else if (SZFormats.isXml(file)) {
+      const xml = SZRedact.decode(new Uint8Array(await file.arrayBuffer()));
+      kind = 'camt XML'; text = SZFormats.camtToCsv(xml);
+      extra = SZRedact.isoOwner(xml).found;   // the owner is not in the rows, but a payment may name them
     } else {
       kind = /\.(csv|tsv)$/i.test(file.name) ? 'CSV' : 'text';
       text = SZRedact.decode(new Uint8Array(await file.arrayBuffer()));
@@ -97,10 +122,11 @@
     say('redacting');
     const source = items ? SZRedact.textFromItems(items, { yDown }) : text;
     const names = opts.names || [];
-    const result = items ? SZRedact.redact({ items, yDown, names }) : SZRedact.redact({ text, kind: kind === 'CSV' ? 'csv' : undefined, names });
+    const asCsv = kind === 'CSV' || kind === 'Excel' || kind === 'camt XML';
+    const result = items ? SZRedact.redact({ items, yDown, names }) : SZRedact.redact({ text, kind: asCsv ? 'csv' : undefined, names, extra });
     // items/text are returned too, for rules that run on this device only (never sent): the pilot's subscription finder without AI
     return { kind, source, result, items, yDown, text, ms: Math.round(performance.now() - t0) };
   }
 
-  window.SZRedactIO = { read, ocrImage, isPdf, isImage };
+  window.SZRedactIO = { read, ocrImage, ocrFile, isPdf, isImage };
 })();

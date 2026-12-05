@@ -369,7 +369,7 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('february.csv', nf('2026-02-14')), { name: 'notes.docx', mimeType: 'application/msword', buffer: Buffer.from('doc') }]);
     await p.locator('.files li').nth(1).waitFor();
     expect(await p.locator('.files .fname').allInnerTexts()).toEqual(['january.csv', 'february.csv']);
-    expect(await p.locator('.err').innerText()).toContain('notes.docx is not a statement file (CSV, PDF or a photo)');   // a photo would be accepted on this path
+    expect(await p.locator('.err').innerText()).toContain('notes.docx is not a statement file (CSV, Excel, camt XML, PDF or a photo)');   // a photo, an Excel or a camt XML file would be accepted
     expect(await p.locator('.drop b').innerText()).toBe('2 statements added');
     const march = 'Datum;Buchungstext;Betrag;Saldo\n14.02.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1200.00\n14.03.2026;NETFLIX.COM Karte 4521 XXXX XXXX 1234;-18.90;1181.10\n20.03.2026;LOHN ACME AG;5400.00;6581.10\n';
     await p.locator('#f-file').setInputFiles([csv('january.csv', nf('2025-12-14', '2026-01-14')), csv('march.csv', march)]);
@@ -483,7 +483,7 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     const box = p.getByLabel('Remove my personal details on my device first');
     expect(await box.isChecked()).toBe(false);
     expect(await p.locator('.anon-choice').innerText()).toContain('(beta, may miss some)');
-    expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent as it is to our server over HTTPS.*does not store it/s);
+    expect(await p.locator('#f-anon-note').innerText()).toMatch(/sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first.*does not store it/s);
     expect(await p.locator('#f-name').isHidden()).toBe(true);           // the name is asked only on the opt-in path
     await box.check();
     expect(await p.locator('#f-anon-note').innerText()).toMatch(/read in your browser.*replaced by tags.*stop before anything is sent/s);

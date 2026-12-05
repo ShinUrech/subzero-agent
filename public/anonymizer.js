@@ -310,6 +310,36 @@
     }
     return readTable(rows, sep, best ? best.i : null, best ? rows.slice(0, best.i) : null);
   }
+  // ---------------------------------------------------------------- bank presets
+  // Known Swiss export layouts by their real column titles, the same table as BANK_PRESETS in src/audit.ts (sources there; tests/bank-presets.test.ts
+  // keeps the two equal). When a header row has all of a preset's `sig` titles, its date, description and amount columns are taken from the preset
+  // instead of being guessed. `{CCY}` stands for a currency code. (`spending`: the sign of money out, used when the amounts alone do not say it.)
+  const BANK_PRESETS = [
+    { bank: 'UBS', sig: ['Abschlussdatum', 'Transaktions-Nr.', 'Beschreibung1', 'Belastung', 'Gutschrift'], date: ['Buchungsdatum', 'Abschlussdatum'], text: ['Beschreibung1', 'Beschreibung2', 'Beschreibung3'], debit: 'Belastung', credit: 'Gutschrift' },
+    { bank: 'UBS', sig: ['Abschlussdatum', 'Transaktions-Nr.', 'Beschreibung1', 'Transaktionsbetrag'], date: ['Buchungsdatum', 'Abschlussdatum'], text: ['Beschreibung1', 'Beschreibung2', 'Beschreibung3'], amount: 'Transaktionsbetrag' },
+    { bank: 'UBS', sig: ["Data dell'operazione", 'N. di transazione', 'Descrizione1', 'Importo della transazione'], date: ['Data di contabilizzazione', 'Data di registrazione', "Data dell'operazione"], text: ['Descrizione1', 'Descrizione2', 'Descrizione3'], amount: 'Importo della transazione', spending: 'negative' },
+    { bank: 'UBS', sig: ['Banking relationship', 'Transaction no.', 'Description 1', 'Debit', 'Credit'], date: ['Booking date', 'Trade date'], text: ['Description 1', 'Description 2', 'Description 3'], debit: 'Debit', credit: 'Credit' },
+    { bank: 'UBS', sig: ['Bankbeziehung', 'Transaktions-Nr.', 'Beschreibung 1', 'Belastung', 'Gutschrift'], date: ['Buchungsdatum', 'Abschluss'], text: ['Beschreibung 1', 'Beschreibung 2', 'Beschreibung 3'], debit: 'Belastung', credit: 'Gutschrift' },
+    { bank: 'UBS', sig: ['Kontonummer', 'Valuta', 'Buchungsdatum', 'Währung', 'Betrag', 'Buchungstext'], date: ['Buchungsdatum'], text: ['Buchungstext'], amount: 'Betrag', spending: 'negative' },
+    { bank: 'Credit Suisse', sig: ['Buchungsdatum', 'Text', 'Belastung', 'Gutschrift', 'Valutadatum'], date: ['Buchungsdatum'], text: ['Text'], debit: 'Belastung', credit: 'Gutschrift' },
+    { bank: 'PostFinance', sig: ['Avisierungstext', 'Gutschrift in {CCY}', 'Lastschrift in {CCY}'], date: ['Datum'], text: ['Avisierungstext'], debit: 'Lastschrift in {CCY}', credit: 'Gutschrift in {CCY}', type: 'Bewegungstyp' },
+    { bank: 'PostFinance', sig: ['Notification text', 'Credit in {CCY}', 'Debit in {CCY}'], date: ['Date'], text: ['Notification text'], debit: 'Debit in {CCY}', credit: 'Credit in {CCY}', type: 'Booking type' },
+    { bank: 'PostFinance', sig: ['Texte de notification', 'Crédit en {CCY}', 'Débit en {CCY}'], date: ['Date'], text: ['Texte de notification'], debit: 'Débit en {CCY}', credit: 'Crédit en {CCY}', type: 'Type de transaction' },
+    { bank: 'PostFinance', sig: ['Testo di avviso', 'Accredito in {CCY}', 'Addebito in {CCY}'], date: ['Data'], text: ['Testo di avviso'], debit: 'Addebito in {CCY}', credit: 'Accredito in {CCY}', type: 'Tipo di movimento' },
+    { bank: 'ZKB', sig: ['ZKB-Referenz', 'Buchungstext', 'Belastung {CCY}', 'Gutschrift {CCY}'], date: ['Datum'], text: ['Buchungstext'], debit: 'Belastung {CCY}', credit: 'Gutschrift {CCY}' },
+    { bank: 'Raiffeisen', sig: ['Booked At', 'Text', 'Credit/Debit Amount'], date: ['Booked At'], text: ['Text'], amount: 'Credit/Debit Amount', spending: 'negative' },
+    { bank: 'Revolut', sig: ['Type', 'Started Date', 'Completed Date', 'Description', 'Amount', 'State'], date: ['Started Date', 'Completed Date'], text: ['Description'], amount: 'Amount', type: 'Type', spending: 'negative' },
+    { bank: 'Neon', sig: ['Date', 'Amount', 'Original amount', 'Original currency', 'Description', 'Subject', 'Spaces'], date: ['Date'], text: ['Description'], amount: 'Amount', spending: 'negative' },
+    { bank: 'Yuh', sig: ['DATE', 'ACTIVITY TYPE', 'ACTIVITY NAME', 'DEBIT', 'DEBIT CURRENCY', 'CREDIT'], date: ['DATE'], text: ['ACTIVITY NAME'], debit: 'DEBIT', credit: 'CREDIT', type: 'ACTIVITY TYPE' },
+  ];
+  const titleKey = (s) => String(s == null ? '' : s).normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  function titleAt(names, title) {
+    if (!title) return -1;
+    const want = titleKey(title), cur = want.indexOf('{ccy}');
+    return names.findIndex((n) => { const k = titleKey(n); return cur < 0 ? k === want : k.length === want.length - 2 && k.startsWith(want.slice(0, cur)) && k.endsWith(want.slice(cur + 5)) && /^[a-z]{3}$/.test(k.slice(cur, cur + 3)); });
+  }
+  const presetFor = (names) => BANK_PRESETS.find((p) => p.sig.every((t) => titleAt(names, t) >= 0)) || null;
+
   /** One transaction table: rows, with the header row at index hi (null: no header row, the columns are guessed from the values). */
   function readTable(rows, sep, hi, preRows) {
     let header, names, roles, start, pre;
@@ -338,6 +368,17 @@
       if ((r === 'other' || r === 'type') && vals.filter((v) => /^[A-Z]{3}$/.test(v)).length > vals.length * 0.8 && /cur|w|dev|valuta|ccy|munt/i.test(fold(names[i]))) return 'currency';
       return r;
     });
+    const preset = hi != null ? presetFor(names) : null;
+    if (preset) {
+      const at = (t) => titleAt(names, t);
+      const d = (preset.date || []).map(at).find((i) => i >= 0 && data.slice(0, 40).some((r) => parseDateParts(r[i] || '', 'dmy')));
+      if (d != null) { roles = roles.map((r) => (r === 'date' ? 'other' : r)); roles[d] = 'date'; }
+      const ts = (preset.text || []).map(at).filter((i) => i >= 0);
+      if (ts.length) { roles = roles.map((r) => (r === 'text' || r === 'merchant' ? 'other' : r)); for (const i of ts) roles[i] = 'text'; }
+      const money = [[preset.debit, 'debit'], [preset.credit, 'credit'], [preset.amount, 'amount']].map(([t, role]) => [at(t), role]).filter(([i]) => i >= 0);
+      if (money.length) { roles = roles.map((r) => (/^(?:amount|debit|credit|indicator\??)$/.test(r) ? 'other' : r)); for (const [i, role] of money) roles[i] = role; }
+      const ty = at(preset.type); if (ty >= 0) roles[ty] = 'type';
+    }
     const pick = (role) => roles.map((r, i) => (r === role ? i : -1)).filter((i) => i >= 0);
     const dateCols = pick('date');
     const di = dateCols.sort((a, b) => dateRank(names[b]) - dateRank(names[a]))[0];
@@ -375,7 +416,7 @@
       if (!date || !Number.isFinite(amount) || !text) { if (r.some((c) => c)) unreadable++; continue; }
       tx.push({ date, text, full, amount, currency: ci != null ? String(r[ci] || '').toUpperCase().slice(0, 3) : '', type: ti != null ? r[ti] : '', state: si != null ? r[si] : '', side, plus });
     }
-    return { format: 'csv', sep, tx, unreadable, headerLines: pre.length, droppedColumns: dropped, names: [...namePhrases(pre), ...owners], columns: { date: names[di], text: textCols.map((i) => names[i]), amount: ai != null ? names[ai] : null, debit: debitCol != null ? names[debitCol] : null, credit: creditCol != null ? names[creditCol] : null } };
+    return { format: 'csv', sep, tx, unreadable, bank: preset ? preset.bank : null, spending: preset ? preset.spending || null : null, headerLines: pre.length, droppedColumns: dropped, names: [...namePhrases(pre), ...owners], columns: { date: names[di], text: textCols.map((i) => names[i]), amount: ai != null ? names[ai] : null, debit: debitCol != null ? names[debitCol] : null, credit: creditCol != null ? names[creditCol] : null } };
   }
   const dateRank = (n) => { const f = fold(n); return R.dateGood.test(f) && !/valu|wertstell|interest|rente|completed|process/.test(f) ? 3 : /completed|process/.test(f) ? 2 : 1; };
   const fillRate = (data, i) => data.filter((r) => Number.isFinite(parseAmount(r[i]))).length;
@@ -711,7 +752,7 @@
       try {
         const r = f.lines ? readPdfLines(f.lines) : readCsv(f.text);
         // Settle the direction per file (so a question can name it), then make spending negative everywhere.
-        const sign = direction(r.tx) || (opts.spending ? (opts.spending === 'positive' ? 1 : -1) : fail(AMBIGUOUS));
+        const sign = direction(r.tx) || (r.spending === 'negative' ? -1 : 0) || (opts.spending ? (opts.spending === 'positive' ? 1 : -1) : fail(AMBIGUOUS));   // r.spending: a bank preset that says it
         return sign === 1 ? { ...r, tx: r.tx.map((t) => ({ ...t, amount: -t.amount })) } : r;
       }
       catch (e) { const err = new Error((files.length > 1 ? (f.name || 'File ' + (i + 1)) + ': ' : '') + e.message); err.file = i; if (e.code) err.code = e.code; throw err; }
@@ -775,6 +816,6 @@
     return out;
   }
 
-  const api = { decode, parseAmount, parseDateParts, toIsoDate, parseCsv, detectSep, readCsv, groupPdfItems, readPdfLines, scrub, merchantKey, minimise, anonymise, toCsv, findSubscriptions, describeRemoved, rhythm };
+  const api = { BANK_PRESETS, presetFor, decode, parseAmount, parseDateParts, toIsoDate, parseCsv, detectSep, readCsv, groupPdfItems, readPdfLines, scrub, merchantKey, minimise, anonymise, toCsv, findSubscriptions, describeRemoved, rhythm };
   root.SZAnon = api;
 })(typeof window !== 'undefined' ? window : globalThis);
