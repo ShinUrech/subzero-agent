@@ -141,6 +141,17 @@ describe('study numbers', () => {
     expect(row('What the redactor removed')[2]).toBe('statements with each kind removed · nothing removed: 1 · typed name found in the text: 3 · holder found by the rules alone: 1');
     expect(sec.some((r) => /unticked|rows that would leave/.test(String(r[0]) + String(r[2])))).toBe(false);
   });
+  it('"What the redactor removed" counts only statements that went through the redactor, not product statements sent as they are', () => {
+    const own = (i: number, extra: Record<string, unknown>) => person(i, true, { t1_rows_read: 100, t1_redacted: '', t1_name_in_text: false, ...extra });
+    const rows = [own(1, { t1_redacted: 'name 1' }),
+      own(2, { source: 'mvp', mvp_own_reads: 1, mvp_anon_mode: 'raw', t1_privacy: '' }),                    // sent as it is: nothing was run
+      own(3, { source: 'mvp', mvp_own_reads: 1, mvp_anon_mode: 'clean', t1_privacy: 'continued', t1_redacted: 'iban 1' }),
+      own(4, { source: 'mvp', mvp_own_reads: 1, mvp_anon_mode: 'clean', t1_privacy: 'continued' })];       // redacted, nothing found
+    const sec = studyMetrics(rows).sections.find((s) => s.title.startsWith('Privacy screen'))!.rows;
+    const r = sec.find((x) => String(x[0]).startsWith('What the redactor removed'))!;
+    expect(r[1]).toBe('iban 1, name 1');
+    expect(r[2]).toMatch(/nothing removed: 1 ·/);
+  });
   it('says inconclusive with too few people', () => {
     const m = studyMetrics([person(1, true), person(2, false)]);
     expect(m.sections.find((s) => s.title.startsWith('Decisions'))!.rows[0]![2]).toMatch(/^INCONCLUSIVE \(only 2/);

@@ -62,6 +62,8 @@ function studyMetrics(rows) {
   // (product: an own statement was read; for reads from before Dec 2026, which do not say whose statement it was, the opt-in privacy screen's choice)
   var ownOk = function (r) { return r.source === 'mvp' ? num(r.mvp_own_reads) > 0 || (r.t1_choice === 'own' && yes(r.t1_read_ok) && r.t1_privacy === 'continued') : r.t1_choice === 'own' && yes(r.t1_read_ok) && r.t1_privacy === 'continued'; };
   var own = t1.filter(ownOk);
+  // own statements that went through the redactor (pilot rows, and product rows of the opt-in way): a statement sent as it is (mvp_anon_mode raw) removed nothing because nothing was run
+  var redacted = own.filter(function (r) { return r.mvp_anon_mode !== 'raw' && (r.source !== 'mvp' || r.mvp_anon_mode === 'clean' || r.t1_privacy === 'continued' || r.t1_privacy === 'stopped'); });
   var tried = pilot.concat(prod).filter(function (r) { return num(r.t1_attempts) > 0; });
   var readOk = tried.filter(function (r) { return yes(r.t1_read_ok); });
   var real = t1.filter(function (r) { return ownOk(r) && num(r.t2_found) != null; });
@@ -115,7 +117,7 @@ function studyMetrics(rows) {
     ['Why the sample statement', tally(all.filter(function (r) { return r.t1_sample_reason; }), 't1_sample_reason'), ''],
     ['Banks of the statements', tally(tried, 't1_bank'), 'file types (pilot and opt-in way): ' + tally(tried, 't1_kind')],
     ['Rows read (median), own statements', f1(median(own.map(function (r) { return num(r.t1_rows_read); }))), own.length + ' statements \u00b7 the whole redacted statement leaves, so rows sent = rows read'],
-    ['What the redactor removed (own statements)', removedKinds(own), 'statements with each kind removed \u00b7 nothing removed: ' + own.filter(function (r) { return String(r.t1_redacted || '') === ''; }).length + ' \u00b7 typed name found in the text: ' + own.filter(function (r) { return yes(r.t1_name_in_text); }).length + ' \u00b7 holder found by the rules alone: ' + own.filter(function (r) { return yes(r.t1_holder_auto); }).length],
+    ['What the redactor removed (own statements that went through it)', removedKinds(redacted), 'statements with each kind removed \u00b7 nothing removed: ' + redacted.filter(function (r) { return String(r.t1_redacted || '') === ''; }).length + ' \u00b7 typed name found in the text: ' + redacted.filter(function (r) { return yes(r.t1_name_in_text); }).length + ' \u00b7 holder found by the rules alone: ' + redacted.filter(function (r) { return yes(r.t1_holder_auto); }).length],
     ['Reading errors', tally(tried.filter(function (r) { return !yes(r.t1_read_ok); }), 't1_error'), ''],
   ]) });
   var Q = [['l_easy', 'Easy to use'], ['l_understand', 'Understood each step'], ['l_accurate', 'Found the right subscriptions (pilot)'], ['l_needs', 'Does what I need'], ['l_again', 'Would use it again'],
@@ -142,7 +144,7 @@ function studyMetrics(rows) {
     return ['CHF ' + p.toFixed(2) + ' / month', g.length + ' accounts', 'saw the offer ' + saw.length + ' \u2192 clicked ' + share(clicked.length, saw.length) + ' \u2192 opened checkout ' + checkout.length + ' \u2192 paid (test) ' + share(paid.length, saw.length) + ' \u00b7 bargain at ' + f1(median(g.map(function (r) { return num(r.price_bargain); }))) + ', too expensive at ' + f1(median(g.map(function (r) { return num(r.price_too_much); })))];
   });
   sections.push({ title: 'Pricing behaviour (product, by price group; simulated purchase, nothing is charged)', rows: groupRows.concat([
-    ['What happened at the offer', tally(prod, 'mvp_decision'), 'paid, checkout_cancelled (left the checkout) or ad_continue (went on with ads)'],
+    ['What happened at the offer', tally(prod, 'mvp_decision'), 'paid (confirmed by Stripe), paid_pending (back from checkout, not yet confirmed), checkout_cancelled (left the checkout), checkout_unavailable (the checkout did not open) or ad_continue (went on with ads)'],
     ['Ads per account (median started / watched to the end)', f1(median(prod.map(function (r) { return num(r.mvp_ads_started); }))) + ' / ' + f1(median(prod.map(function (r) { return num(r.mvp_ads_finished); }))), prod.length + ' accounts'],
   ]) });
   // Value: what Subzero is worth to someone (money in unused subscriptions, surprise charges, time), and what it costs us to run.

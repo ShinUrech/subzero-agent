@@ -1,6 +1,8 @@
 /**
- * Deletes everything the experiment stored: all Firebase accounts, and the Firestore collections users, subs, events, meta.
- * Run it when the experiment is over (the consent text promises deletion 30 days after).  Dry run by default:
+ * Deletes everything the experiment stored: all Firebase accounts, and every Firestore collection the product writes: users, subs, events, meta,
+ * deletionRequests, contactMessages, limits (the daily counts per IP and account), agentRuns and agentDays (the cancel agent's runs and counts).
+ * NOT run automatically and never by a job: nothing in Subzero is deleted on a timer. Run it by hand, only when the owner has decided to wipe
+ * (the team asks the owner again first). Dry run by default:
  *   FIREBASE_SERVICE_ACCOUNT='{...}' node --import tsx scripts/wipe-experiment.mts          (counts only)
  *   FIREBASE_SERVICE_ACCOUNT='{...}' node --import tsx scripts/wipe-experiment.mts --yes    (deletes)
  */
@@ -13,7 +15,8 @@ if (!raw) { console.error('Set FIREBASE_SERVICE_ACCOUNT.'); process.exit(1); }
 const app = initializeApp({ credential: cert(JSON.parse(raw)) });
 const yes = process.argv.includes('--yes');
 const db = getFirestore(app);
-for (const name of ['users', 'subs', 'events', 'meta']) {
+const COLLECTIONS = ['users', 'subs', 'events', 'meta', 'deletionRequests', 'contactMessages', 'limits', 'agentRuns', 'agentDays'];
+for (const name of COLLECTIONS) {
   const n = (await db.collection(name).count().get()).data().count;
   console.log(`${name}: ${n} documents${yes ? ' -> deleting' : ''}`);
   if (yes) await db.recursiveDelete(db.collection(name));

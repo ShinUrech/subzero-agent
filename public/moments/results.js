@@ -108,7 +108,7 @@
       h('div', { class: 'btns' }, h('button', { onclick: () => open(ctx) }, 'Answer'), h('button', { class: 'ghost', onclick: () => { hiddenFor = ctx.me.email; card(ctx); } }, 'Not now'))] : []));
   }
   function open(ctx) {
-    const active = ctx.subs.filter((s) => !s.cancelled), { money, monthly } = ctx;
+    const active = ctx.subs.filter((s) => !s.cancelled || s.stillCharged), { money, monthly } = ctx;
     const amount = input('h-amount', 'Amount of the last surprise charge in CHF', 'CHF');
     const radios = (name, opts) => h('div', { class: 'opts grid' }, ...opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value: v }), h('span', {}, l))));
     const err = h('div', { class: 'err', role: 'alert', id: 'h-err' });
