@@ -49,20 +49,20 @@
         { "id": "l_priv_trust", "type": "likert", "text": "I trust that my name, IBAN and other private details stay on my device." },
         { "id": "l_priv_see", "type": "likert", "text": "Seeing exactly what is shared makes me more comfortable using Subzero." },
         { "id": "l_keep_list", "type": "likert", "text": "I'm fine with Subzero keeping the cleaned-up list (names, prices, dates) to remind me before renewals." },
-        { "id": "data_pref", "type": "single", "text": "How would you prefer to give Subzero your payments?", "options": [["statement", "Upload a statement, cleaned on my device (as now)"], ["bank_link", "Connect my bank account directly"], ["email", "Forward my receipt e-mails"], ["manual", "Type my subscriptions in myself"], ["none", "I would not share this at all"]] }
+        { "id": "data_pref", "type": "single", "text": "How would you prefer to give Subzero your payments?", "options": [["statement", "Upload a statement, with my personal details removed on my device first"], ["statement_raw", "Upload a statement as it is"], ["bank_link", "Connect my bank account directly (does not exist yet)"], ["email", "Forward my receipt e-mails (does not exist yet)"], ["manual", "Type my subscriptions in myself"], ["none", "I would not share this at all"]] }
       ]
     },
     {
       "id": "price",
       "title": "Price, free version and ads",
-      "intro": "Subzero is free with ads. Premium removes the ads and lets Subzero cancel for you.",
+      "intro": "Subzero is free with ads. Premium removes the ads. Everything else, cancelling included, is the same for everyone.",
       "questions": [
-        { "id": "plan_choice", "type": "single", "text": "If Subzero launched today, what would you pick?", "options": [["free_ads", "Free, with ads"], ["premium_290", "Premium, a monthly subscription (no ads, Subzero cancels for you)"], ["one_time", "A one-time clean-up, paid once"], ["none", "I would not use it"]] },
+        { "id": "plan_choice", "type": "single", "text": "If Subzero launched today, what would you pick?", "options": [["free_ads", "Free, with ads"], ["premium_290", "Premium, a monthly subscription (no ads)"], ["one_time", "A one-time clean-up, paid once (does not exist yet)"], ["none", "I would not use it"]] },
         { "id": "price_bargain", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would Premium be a bargain?" },
         { "id": "price_too_much", "type": "number", "unit": "CHF / month", "min": 0, "max": 100, "text": "At what monthly price would Premium be too expensive to consider?" },
         { "id": "ads_ok", "type": "single", "text": "In the free version, how many short (15 s) ads per visit would you accept?", "options": [["0", "None, I'd rather pay"], ["1", "1"], ["2", "2"], ["3p", "3 or more"], ["never_ads", "I would not use an app with ads"]] },
         { "id": "ad_format", "type": "multi", "text": "Which kinds of ads are acceptable to you? (all that apply)", "options": [["video", "A short video before results"], ["banner", "A banner on the page"], ["offers", "Offers for cheaper plans of services I use"], ["none", "None"]] },
-        { "id": "premium_features", "type": "multi", "max": 3, "text": "Which would you pay for? (up to 3)", "options": [["agent", "Subzero cancels for me"], ["no_ads", "No ads"], ["reminders", "Reminders before renewals and trial ends"], ["price_alerts", "Alerts when a price goes up"], ["multi_bank", "Several banks and cards at once"], ["family", "Shared and family subscriptions"], ["none", "None of these"]] }
+        { "id": "premium_features", "type": "multi", "max": 3, "text": "Which would you pay for? Some of these do not exist yet: we ask whether you would pay if they did. (up to 3)", "options": [["agent", "Subzero cancels for me (included for everyone today)"], ["no_ads", "No ads"], ["reminders", "Reminders before renewals and trial ends (does not exist yet)"], ["price_alerts", "Alerts when a price goes up (does not exist yet)"], ["multi_bank", "Several banks and cards at once"], ["family", "Shared and family subscriptions (does not exist yet)"], ["none", "None of these"]] }
       ]
     },
     {

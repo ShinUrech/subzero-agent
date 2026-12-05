@@ -64,7 +64,7 @@ describe('moment price: questions after the offer', () => {
     await pick('ad_format', 'A short video before results'); await pick('ad_format', 'A banner on the page');
     expect(await p.locator('#modal .mm-stepno').textContent()).toBe('1 of 2');        // two steps: plan, ads, ad format | premium features, then the price
     await gotoStep(p, 2);
-    for (const l of ['Subzero cancels for me', 'No ads', 'Reminders before renewals and trial ends', 'Alerts when a price goes up']) await pick('premium_features', l);   // max 3: the first is dropped
+    for (const l of ['Subzero cancels for me (included for everyone today)', 'No ads', 'Reminders before renewals and trial ends (does not exist yet)', 'Alerts when a price goes up (does not exist yet)']) await pick('premium_features', l);   // max 3: the first is dropped
     await p.locator('#mm-n-price_bargain').fill('2,5'); await p.locator('#mm-n-price_too_much').fill('5.50');
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => prices(events)).toEqual([{ plan_choice: 'premium_290', ads_ok: '2', ad_format: 'video, banner', premium_features: 'no_ads, reminders, price_alerts', price_bargain: 2.5, price_too_much: 5.5, decision: 'checkout_cancelled', paid: false }]);
