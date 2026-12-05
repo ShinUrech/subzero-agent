@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Subzero app icon ("any"): the header mark of the site (index.html .mark, 24-unit snowflake) in white on brand blue (#0a64a8, tokens.css), rounded square, transparent corners. Source of icon-192.png, icon-512.png, favicon-32.png (scripts/render-icons.mts). -->
+  <rect width="512" height="512" rx="112" fill="#0a64a8"/>
+  <g transform="translate(256 256) scale(13.3) translate(-12 -12)"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M12 2l-2.5 2.5M12 2l2.5 2.5M12 22l-2.5-2.5M12 22l2.5-2.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

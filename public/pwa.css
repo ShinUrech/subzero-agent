@@ -1,0 +1,23 @@
+/* The installed app (PWA): the install line in the footer and the account sheet (pwa.js), and the safe areas of phones with a notch or a home indicator.
+   Same for every price group. Reads tokens.css when it is there (index, install); pilot and survey use only the safe-area rule. */
+
+/* index.html and the study pages set viewport-fit=cover, so in landscape the page may reach under the rounded corners and the camera housing:
+   keep the content at least 20px in and clear of them (env() is 0 where there is nothing to avoid). The login screen (auth.css) has its own wider padding. */
+.wrap { padding-left:max(20px, env(safe-area-inset-left, 0px)); padding-right:max(20px, env(safe-area-inset-right, 0px)); }
+
+/* footer line under #foot: the guide link and, while the browser offers it, "Install Subzero" with an "x" that hides it */
+.pwa-foot { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2,8px) var(--s4,16px); margin:0; padding:0 0 max(var(--s5,24px), env(safe-area-inset-bottom, 0px)); color:var(--ink2); font-size:var(--fs-s,15px); }
+.pwa-foot a { display:inline-flex; align-items:center; min-height:var(--tap,44px); }
+.pwa-offer { display:inline-flex; align-items:center; gap:var(--s1,4px); }
+.pwa-offer[hidden] { display:none; }
+.pwa-go { display:inline-flex; align-items:center; min-height:var(--tap,44px); padding:0 var(--s4,16px); border:1px solid var(--line-strong,#c9d8e6); border-radius:var(--r-s,2px); background:var(--ground,#fff); color:var(--ink); font-weight:var(--fw-ui,500); }
+.pwa-x { display:inline-grid; place-items:center; width:var(--tap,44px); height:var(--tap,44px); border:0; background:none; color:var(--ink3); font-size:1.25rem; line-height:1; }
+@media (hover:hover) { .pwa-go:hover { background:var(--ghost-hover,#e8f2fb); border-color:var(--brand); } .pwa-x:hover { color:var(--ink); } }
+
+/* account sheet: a quiet line under the buttons */
+.modal .acct-app { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2,8px) var(--s4,16px); margin:var(--s4,16px) 0 0; font-size:var(--fs-s,15px); }
+.acct-app a { display:inline-flex; align-items:center; min-height:var(--tap,44px); }
+.acct-app .pwa-go[hidden] { display:none; }
+
+/* inside the installed app there is nothing to install */
+.pwa-standalone .pwa-foot, .pwa-standalone .acct-app { display:none; }

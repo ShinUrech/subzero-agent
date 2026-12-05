@@ -68,7 +68,8 @@
       h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.email), me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : false),
       h('div', { class: 'btns' },
         final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
-        h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')));
+        h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')),
+      window.SZPwa ? SZPwa.acctItems() : false);   // "Install Subzero" (Android/Chromium) and the link to /install; nothing inside the installed app (pwa.js)
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
   function signOut() { SZAuth.signOut(); me = null; subs = []; picked = []; holderName = ''; anon = false; }
@@ -217,7 +218,25 @@
       return;
     }
     await api('/api/event', 'POST', { type: 'checkout_started', props: {} });
+    if (window.SZPwa && SZPwa.standalone()) checkoutFromApp(back);
     location.href = r.data.url;
+  }
+  // Inside the installed app (pwa.js) Stripe's page is outside the app: iPhone/iPad show it in a Safari window on top of the app, Android in the app
+  // window with a browser bar (https://developer.apple.com/videos/play/wwdc2023/10120/ ; https://developer.mozilla.org/docs/Web/Progressive_web_apps/Manifest/Reference/scope).
+  // Stripe's return to /?checkout=... normally brings the app back; if the user closes that window first, this sheet is what they find, with a
+  // way to check the payment (the same session call as afterCheckout): once paid, the page loads /?checkout=success, exactly as Stripe's own return does.
+  // Close goes back like the "Checkout is not available" OK (to the ad that offered it, if any). Same words for every price group; nothing is tracked here.
+  function checkoutFromApp(back, note) {
+    const check = async () => {
+      const r = await api('/api/session', 'POST', {});
+      if (r.ok && r.data.adFree) { location.replace('/?checkout=success'); return; }
+      checkoutFromApp(back, 'No payment has arrived yet. If you have just paid, wait a moment and check again.');
+    };
+    show(h('h2', {}, 'Finish in the payment window'),
+      h('p', {}, 'The payment page opens in a browser window on top of Subzero. When you pay or cancel there, it should bring you back here.'),
+      h('p', {}, 'If you closed it before that, you are back in Subzero: check your payment below, or close this.'),
+      note ? h('p', { class: 'note', role: 'status' }, note) : false,
+      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: check }, 'Check my payment'), h('button', { type: 'button', class: 'ghost', onclick: () => { if (back) back(); else close(); } }, 'Close')));
   }
 
   // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout, back from a cancelled one,
