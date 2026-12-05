@@ -62,6 +62,10 @@ describe('/privacy', () => {
     const text = await p.locator('.legal-text').innerText();
     for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
+    // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
+    // files turned into rows on the device, and the agent's page text and choices (never field values)
+    for (const w of ['Stripe customer and subscription codes', 'prices and their currency', 'came from the example statement', 'still showed a charge after that day',
+      'text recognition that runs on your device', 'checkboxes and dropdown options', 'a little of the page\'s text', 'The value of a form field', 'Chose "Too expensive" in "Reason"']) expect(text).toContain(w);
     await p.locator('#agent-by', { hasText: 'Kernel' }).waitFor();
     expect(await p.locator('#agent-by').innerText()).toBe('on this site: Kernel');
     expect(errors).toEqual([]);

@@ -486,7 +486,7 @@
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
-    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + (agentOn ? 'Prototype: the agent asks you before every click that is not plain navigation.' : 'Prototype: Subzero does not cancel anything for you.') + ' Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
+    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Read in ' + seconds + ' s. ' : '') + (agentOn ? 'Prototype: the agent asks you before every click that is not plain navigation and before every choice.' : 'Prototype: Subzero does not cancel anything for you.') + ' Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
   }
 
   // input: the CSV texts as they are (default path), or ONE redacted statement as a string (the opt-in path, body { statement }).
