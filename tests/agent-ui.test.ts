@@ -245,7 +245,8 @@ describe('the hosted cancel agent in the page', () => {
     await toLogin(b.p);
     await b.p.getByRole('button', { name: 'Start the agent' }).click();
     await expect.poll(() => title(b.p).textContent(), { timeout: 15_000 }).toBe('The agent stopped working.');
-    expect(b.calls.map((c) => c.action)).toEqual(['start', 'go', 'step', 'step', 'step', 'step', 'stop']);
+    // the stop is sent without waiting (the page does not make the tester wait for it), so it reaches the server just after the dialog changes
+    await expect.poll(() => b.calls.map((c) => c.action)).toEqual(['start', 'go', 'step', 'step', 'step', 'step', 'stop']);
     await expect.poll(() => b.p.getByRole('button', { name: 'Show me how' }).count()).toBe(1);
     await b.p.context().close();
   });
