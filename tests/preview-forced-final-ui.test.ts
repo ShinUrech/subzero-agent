@@ -36,8 +36,7 @@ async function open(path: string): Promise<{ p: Page; errors: string[] }> {
 }
 const gate = (p: Page) => p.locator('#modal h2', { hasText: 'Final feedback' });
 async function login(p: Page) {
-  await p.getByRole('button', { name: 'Fill it in' }).click();
-  await p.getByRole('button', { name: 'Log in' }).click();
+  await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
 }
 /** The checkout page, paid, and back at /preview?checkout=success (what the offer does in the preview, minus the offer). */
 async function throughCheckout(p: Page) {
@@ -79,8 +78,8 @@ describe('preview: the forced final feedback survives the fake checkout', () => 
     await gate(p).waitFor();
     await throughCheckout(p);
     await gate(p).waitFor();
-    await p.getByRole('button', { name: 'Log out' }).click();
-    await p.locator('#a-email').waitFor();
+    await p.getByRole('button', { name: 'Leave' }).click();
+    await p.locator('#a-consent').waitFor();
     expect(await p.locator('#veil').isHidden()).toBe(true);
     await login(p);
     await gate(p).waitFor();

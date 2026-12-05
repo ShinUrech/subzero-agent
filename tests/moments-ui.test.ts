@@ -44,9 +44,10 @@ async function openApp(session: Record<string, unknown> = {}, loggedIn = true): 
 /** Registers a moment from the test, before the account opens. */
 const register = (p: Page, id: string, def: Record<string, unknown>) => p.evaluate(([i, d]) => (window as never as { SZMoments: { register(i: string, d: unknown): void } }).SZMoments.register(i as string, d), [id, def] as const);
 const run = (p: Page, id: string, ctx: Record<string, unknown> = {}) => p.evaluate(([i, c]) => (window as never as { SZMoments: { run(i: string, c: unknown): Promise<{ status: string }> } }).SZMoments.run(i as string, c), [id, ctx] as const);
+/** The start screen (Dec 2026: no account): the consent box and "Test the Subzero MVP". */
 const signUp = async (p: Page) => {
-  await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
-  await p.getByRole('button', { name: 'Create account' }).click();
+  await p.locator('#a-consent').check();
+  await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
 };
 /** Every moment except the given ones counts as done (the real moments in public/moments/ would otherwise open their own dialogs). */
 const REST = (...live: string[]) => ALL_MOMENTS.filter((i) => !live.includes(i));
@@ -165,16 +166,17 @@ describe('moments kit', () => {
     await p.getByRole('button', { name: 'Yes, show me how' }).click();
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await p.getByRole('button', { name: 'I cancelled it' }).click();
-    await expect.poll(() => p.evaluate(() => (window as never as { __runs: string[] }).__runs)).toEqual(['signup', 'guess', 'sample', 'results', 'cancel:cancelled', 'habits', 'price:ad_continue', 'final']);   // Dec 2026: sample; after the cancellation habits, price (the offer's decision kept), the final feedback offered once
+    await expect.poll(() => p.evaluate(() => (window as never as { __runs: string[] }).__runs)).toEqual(['signup', 'guess', 'sample', 'results', 'cancel:cancelled', 'habits', 'price:ad_continue', 'final', 'contact']);   // Dec 2026: sample; after the cancellation habits, price (the offer's decision kept), the final feedback offered once
     await p.context().close();
   });
 
-  it('the final feedback: an entry link for early answers (closing it is not an answer), and a blocking screen when mandatory, where Log out always works', async () => {
+  it('the final feedback: a dashboard card for early answers (closing it is not an answer), and a blocking screen when mandatory, where Leave always works', async () => {
     const FINAL = { event: 'm_final', title: 'Final feedback', questions: ['l_easy', 'nps'], recordSkip: false };
     const { p, events } = await openApp({ done: REST('final') }, false);
     await register(p, 'final', FINAL);
+    await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', currency: 'CHF', lastCharge: '2026-10-14', sample: false }] })));   // the card is on the dashboard
     await signUp(p);
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('.row').first().waitFor();
     await openFinalEntry(p);
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
     await p.getByRole('button', { name: 'Skip' }).click();
@@ -194,8 +196,8 @@ describe('moments kit', () => {
     expect(await gate.p.getByRole('button', { name: 'Skip' }).count()).toBe(0);   // mandatory: no skip
     await gate.p.keyboard.press('Escape'); await gate.p.mouse.click(5, 5);
     expect(await gate.p.locator('#modal h2', { hasText: 'Final feedback' }).isVisible()).toBe(true);
-    await gate.p.getByRole('button', { name: 'Log out' }).click();         // leaving is always possible
-    await gate.p.locator('#a-email').waitFor();
+    await gate.p.getByRole('button', { name: 'Leave' }).click();           // leaving is always possible: back to the start screen
+    await gate.p.locator('#a-consent').waitFor();
     expect(await gate.p.locator('#veil').isHidden()).toBe(true);
     await gate.p.context().close();
   });

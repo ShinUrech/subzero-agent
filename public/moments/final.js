@@ -4,7 +4,7 @@
 // Event m_final: { l_easy?, l_understand?, l_needs?, l_again?: 1..5, pmf?, nps?: 0..10, data_pref?, open_one_thing?, open_worry?, followup_ok?, launch_ok?, forced: boolean }
 // (11 answers + forced = the 12 properties the server allows). An answered m_final sets finalAt on the account (server side); that lifts the gate and removes the entry.
 // Early: Send with nothing, Not now and Escape close it and record nothing (recordSkip false: the entry stays). Forced: no Skip, no Escape, Send needs at least one answer,
-// and Log out is always there. A failed send keeps the screen open with a message. If the questions cannot load the moment answers 'unavailable' (the app is never locked out).
+// and Leave (it ends this session) is always there. A failed send keeps the screen open with a message. If the questions cannot load the moment answers 'unavailable' (the app is never locked out).
 // Custom run (not the generic form) because the generic form lets a blank Send close the mandatory screen and closes on a failed send.
 // DEBRIEF: once the answers are sent, the same dialog shows "About this test" (what was tested, debrief()) with one Close button; the moment resolves
 // 'answered' only when it is closed. Since the final feedback is answered once per account, the debrief shows up on its own once. Afterwards the account
@@ -81,7 +81,7 @@
         const stop = () => { document.removeEventListener('focusin', trap); document.removeEventListener('keydown', wrap); };
         const finish = (out) => { if (ended) return; ended = true; stop(); closeDialog(); resolve(out); };
         let answered = null;                       // set once the answers are sent: every way out then closes the debrief
-        const leave = () => {                      // early: closing is not an answer. forced: Log out.
+        const leave = () => {                      // early: closing is not an answer. forced: Leave.
           if (answered) return answered();
           if (busy) return;
           if (forced) { ended = true; stop(); closeDialog(); if (ctx.logout) ctx.logout(); resolve({ status: 'dismissed' }); } else finish({ status: 'skipped' });
@@ -116,7 +116,7 @@
           h('h2', { id: 'fin-title', tabindex: '-1' }, 'Final feedback'),
           h('p', { class: 'mm-intro' }, forced ? 'Before you go on, please answer a few. Only your answers are sent here, not your statement.' : 'Done testing? These questions are about Subzero as a whole.'),
           st.head, st.body, h('p', { class: 'note' }, forced ? 'Each question is optional, but we need at least one answer.' : 'Every question is optional.'),
-          SZMoments.foot(err, h('div', { class: 'btns' }, sendBtn, h('button', { type: 'button', class: 'ghost', onclick: leave }, forced ? 'Log out' : 'Not now'))));
+          SZMoments.foot(err, h('div', { class: 'btns' }, sendBtn, h('button', { type: 'button', class: 'ghost', onclick: leave }, forced ? 'Leave' : 'Not now'))));
         closeDialog = SZMoments.dialog(node, { wide: true, onEsc: forced ? null : leave });
       });
     },

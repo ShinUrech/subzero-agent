@@ -59,7 +59,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   const done = doneMoments(await d.store.userEvents(who.uid), user), { forceFromMs } = finalSurveyConfig(d.env);
   // Accounts from before the privacy screens were tested have no variant yet: a stable one from the account id (not stored, not counted in the balance).
   const variant = user.variant ?? pickVariant(Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Record<(typeof VARIANTS)[number], number>, who.uid);
-  return json({ email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs,
+  return json({ id: who.uid, email: user.email, arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs,
     emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null });
 }
 
@@ -213,7 +213,7 @@ export async function handleCheckout(request: Request, d: Deps): Promise<Respons
   if (key.startsWith('sk_live') && d.env.ALLOW_LIVE_PAYMENTS !== 'yes') return json({ error: 'Live payments are switched off for this experiment.' }, 503);
   const origin = d.env.SITE_URL || new URL(request.url).origin;
   const form = new URLSearchParams({
-    mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, customer_email: user.email,
+    mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, ...(user.contactEmail || user.email ? { customer_email: user.contactEmail || user.email } : {}),
     success_url: `${origin}/?checkout=success`, cancel_url: `${origin}/?checkout=cancel`, 'metadata[uid]': who.uid, 'metadata[arm]': user.arm,
     // The subscription carries the account too, so its end (customer.subscription.deleted / .updated) finds the account even if the paid checkout's webhook was lost.
     'subscription_data[metadata][uid]': who.uid, 'subscription_data[metadata][arm]': user.arm,
@@ -436,16 +436,17 @@ export function momentsSummary(users: readonly UserDoc[], events: Ev[], forceFro
 }
 
 /**
- * Who may be e-mailed about Subzero: ticked "You may e-mail me about Subzero later" at sign-up, confirmed the address (Firebase's verification link),
- * and has not asked for deletion. Newest first.
+ * Who may be e-mailed about Subzero: ticked "You may e-mail me about Subzero later" and has not asked for deletion. Newest first. Since Dec 2026 the address
+ * is the one typed at the end of the questions (contactEmail; the test has no accounts): listed as given. Older accounts: the login address, listed once
+ * confirmed with Firebase's verification link (else under unconfirmed).
  */
-const contactRows = (users: readonly UserDoc[], confirmed: boolean) => users.filter((u) => u.contactOk && (u.emailVerified === true) === confirmed && u.deletionRequestedAt == null)
-  .map((u) => ({ email: u.email, at: u.contactAt ?? u.consentAt, confirmed })).sort((a, b) => b.at - a.at);
+const contactRows = (users: readonly UserDoc[], confirmed: boolean) => users.filter((u) => u.contactOk && (!!u.contactEmail || u.emailVerified === true) === confirmed && u.deletionRequestedAt == null)
+  .map((u) => ({ email: u.contactEmail || u.email, at: u.contactAt ?? u.consentAt, confirmed })).sort((a, b) => b.at - a.at);
 const contactList = (users: readonly UserDoc[]) => contactRows(users, true);
 /** `unconfirmed`: opted in but never confirmed the address (all accounts from before the confirmation e-mail existed), without a deletion request; the team decides. */
 const contactCounts = (users: readonly UserDoc[]) => {
   const optedIn = users.filter((u) => u.contactOk);
-  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, unconfirmed: contactRows(users, false).length };
+  return { optedIn: optedIn.length, unverified: optedIn.filter((u) => !u.contactEmail && u.emailVerified !== true).length, deletionRequested: optedIn.filter((u) => u.deletionRequestedAt != null).length, unconfirmed: contactRows(users, false).length };
 };
 /** How many tries (right or wrong code) one IP gets at GET /api/results per UTC day. Counted before the code is compared, so parallel tries cannot get past it. */
 export const ADMIN_TRIES_PER_DAY = 50;
@@ -541,6 +542,8 @@ const EMAIL = /^[^\s@<>()]{1,64}@[^\s@<>()]{1,180}\.[^\s@<>()]{2,}$/;
 
 /**
  * POST /api/contact: writing to the team. Nothing here deletes anything.
+ *  - { kind: 'email', email, contactOk } (a visitor's session): the address typed at the end of the questions (the "contact" moment) and the box next to it,
+ *    kept on the account (contactEmail, contactOk). At most CONTACT_PER_DAY a day per account.
  *  - { kind: 'deletion' } (logged in): "Delete my data" records one request per account (deletionRequests/{uid}); the team deletes the account and its data by hand.
  *    A second call answers with the first request (`already: true`).
  *  - { kind: 'message', message, replyTo? } (login optional): a message from /contact (contactMessages). At most CONTACT_PER_DAY a day per IP, and per account when
@@ -556,6 +559,15 @@ export async function handleContact(request: Request, d: Deps): Promise<Response
     const user = await d.store.getUser(who.uid);
     const r = await d.store.requestDeletion({ uid: who.uid, email: user?.email || who.email, at: now });
     return json({ ok: true, requestedAt: r.at, already: !r.created });
+  }
+  if (b.kind === 'email') {
+    if (!who) return json({ error: 'Please start the test again.' }, 401);
+    const email = typeof b.email === 'string' ? b.email.trim() : '';
+    if (!email || email.length > 254 || !EMAIL.test(email)) return json({ error: 'Enter a valid e-mail address.' }, 400);
+    if (!(await d.store.getUser(who.uid))) return json({ error: 'Please start the test again.' }, 401);
+    if (!(await d.store.bumpLimit('email-uid-' + who.uid, day, CONTACT_PER_DAY))) return json({ error: 'Too many tries today. Try again tomorrow.' }, 429);
+    await d.store.setContactEmail(who.uid, email, b.contactOk === true, now);
+    return json({ ok: true });
   }
   if (b.kind !== 'message') return json({ error: 'Bad request.' }, 400);
   const message = typeof b.message === 'string' ? b.message.trim() : '';

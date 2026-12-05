@@ -40,8 +40,7 @@ async function open(path: string, live: string[]): Promise<{ p: Page; errors: st
   return { p, errors };
 }
 async function login(p: Page) {
-  await p.getByRole('button', { name: 'Fill it in' }).click();
-  await p.getByRole('button', { name: 'Log in' }).click();
+  await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
 }
 /** Log in, upload the fake statement and read it (the free-tier ad is skipped): ends on the dashboard, no sheet open. */
 async function toDashboard(p: Page) {
@@ -154,9 +153,9 @@ describe('the bottom sheet in the product, with real motion (390x844)', () => {
     expect(await p.getByRole('button', { name: 'Skip' }).count()).toBe(0);
     for (let i = 0; i < 12; i++) await p.keyboard.press('Tab');               // Tab stays in the dialog
     expect(await p.evaluate(() => document.activeElement?.closest('#modal') !== null)).toBe(true);
-    await p.getByRole('button', { name: 'Log out' }).click();
+    await p.getByRole('button', { name: 'Leave' }).click();
     await veil(p).waitFor({ state: 'hidden' });
-    await p.locator('#a-email').waitFor();
+    await p.locator('#a-consent').waitFor();
     expect(await inertMain(p)).toBe(false);
     expect(errors).toEqual([]);
     await p.context().close();

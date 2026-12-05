@@ -58,6 +58,7 @@ describe('product row: behaviour', () => {
     expect(mvpRow({ ...user, emailInSheet: true }, [])).toMatchObject({ email: 'x@example.org', mvp_contact_ok: false });
     expect(mvpRow(user, []).email).toBe('');                              // signed up under 'without my e-mail address'
     expect(mvpRow(user, [e('visit', { ref: 'testing' })]).email).toBe('x@example.org');   // a made-up /testing account
+    expect(mvpRow({ ...user, contactEmail: 'typed@example.net', contactOk: false }, [])).toMatchObject({ email: 'typed@example.net', mvp_contact_ok: false });   // Dec 2026: typed at the end, kept whatever the box says
     expect(mvpRow({ ...user, contactOk: true }, [])).toMatchObject({ mvp_contact_ok: true });
     expect(mvpRow(user, [e('m_final', { launch_ok: true })])).toMatchObject({ mvp_contact_ok: true });
   });

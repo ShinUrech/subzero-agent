@@ -5,10 +5,10 @@ import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { momentsSession, preMarkPreview } from './helpers/moments.js';
-import { openAccount } from './helpers/account.js';
+import { startTest } from './helpers/account.js';
 
 // Accounts and privacy in the browser: the footer links, /privacy, the /contact form, Firebase's confirmation e-mail after sign-up,
-// "Delete my data" (a request, on / and in the /preview simulation) and the team's lists on the results page. Static files only; every API call is answered here.
+// deletion requests (through /contact since Dec 2026: the test has no account menu) and the team's lists on the results page. Static files only; every API call is answered here.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 beforeAll(async () => {
@@ -58,9 +58,9 @@ describe('/privacy', () => {
     await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'k', agent: true, agentBy: 'Kernel' })));
     await p.goto(base + '/privacy');
     const heads = await p.locator('h2').allInnerTexts();
-    expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored with your account', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
+    expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored about your test', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'contact form from the browser you tested in', 'anonymous session', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'notes of which questions you already answered']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
     // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
     // files turned into rows on the device, and the agent's page text and choices (never field values)
@@ -142,85 +142,23 @@ describe('the product page /', () => {
     return { p, errors, firebase, contact, setContactReply: (x: ReturnType<typeof ok>) => { contactReply = x; } };
   }
 
-  it('sign-up asks Firebase to send its confirmation e-mail and does not wait for it; the account menu can send it again', async () => {
-    const { p, errors, firebase } = await openApp({ emailVerified: false, contactOk: true });
+  it('the start screen: a short consent without tool names; the test opens an anonymous session, and no confirmation e-mail is sent', async () => {
+    const { p, errors, firebase } = await openApp({});
     const consent = await p.locator('label[for=a-consent]').innerText();   // the real product (not /preview): short, the details are on /privacy (Dec 2026)
-    for (const w of ['student experiment', 'not stored', 'can miss some', 'AI model', 'keeps my e-mail address with my answers', 'ask for deletion in the account menu']) expect(consent).toContain(w);
+    for (const w of ['student experiment', 'not stored', 'can miss some', 'AI model', 'my e-mail address if I give it at the end', 'ask for deletion through the contact page']) expect(consent).toContain(w);
     for (const w of ['Google Sheet', 'Anthropic', 'HTTPS']) expect(consent).not.toContain(w);   // no tool names
-    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
-    await p.getByRole('button', { name: 'Create account' }).click();
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // not blocked
-    expect(firebase.map((x) => x.path)).toEqual(['/v1/accounts:signUp', '/v1/accounts:sendOobCode']);
-    expect(firebase[1]).toMatchObject({ requestType: 'VERIFY_EMAIL', idToken: 'tok-u1' });
-    await openAccount(p);
-    const sheet = p.locator('#modal');
-    expect(await sheet.innerText()).toContain('Your e-mail address is not confirmed yet. Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.');
-    await sheet.getByRole('button', { name: 'Send a confirmation link' }).click();
-    await p.locator('#acct-sent', { hasText: 'Sent to ada@example.org' }).waitFor();
-    expect(firebase.filter((x) => x.requestType === 'VERIFY_EMAIL')).toHaveLength(2);
+    await startTest(p);
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    expect(firebase.map((x) => x.path)).toEqual(['/v1/accounts:signUp']);
+    expect(firebase[0]).toEqual(expect.not.objectContaining({ email: expect.anything() }));
     expect(errors).toEqual([]);
     await p.context().close();
   });
 
-  it('a confirmed account sees no confirmation line', async () => {
-    const { p } = await openApp({ emailVerified: true, contactOk: true });
-    await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
-    await openAccount(p);
-    expect(await p.locator('#modal').innerText()).not.toContain('not confirmed');
-    await p.context().close();
-  });
 
-  it('"Delete my data" sends a request after a second step, says the team deletes by hand, and is not offered again', async () => {
-    const { p, errors, contact, setContactReply } = await openApp({ emailVerified: true, deletionRequestedAt: null });
-    await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
-    await openAccount(p);
-    const sheet = p.locator('#modal');
-    await sheet.getByRole('button', { name: 'Delete my data' }).click();
-    await sheet.getByRole('heading', { name: 'Delete my data' }).waitFor();
-    expect(contact).toHaveLength(0);                                          // nothing is sent before the second step
-    await sheet.getByRole('button', { name: 'Back' }).click();
-    await sheet.getByRole('heading', { name: 'Account' }).waitFor();
-    await sheet.getByRole('button', { name: 'Delete my data' }).click();
-    setContactReply(ok({ error: 'x' }, 500));
-    await sheet.getByRole('button', { name: 'Send the request' }).click();
-    await sheet.locator('.err', { hasText: 'Could not send the request' }).waitFor();
-    setContactReply(ok({ ok: true, requestedAt: Date.UTC(2026, 11, 5), already: false }));
-    await sheet.getByRole('button', { name: 'Send the request' }).click();
-    await sheet.getByRole('heading', { name: 'Request received' }).waitFor();
-    expect(await sheet.innerText()).toContain('The team has your request and will delete your account and data by hand.');
-    expect(contact.at(-1)).toEqual({ kind: 'deletion' });
-    await sheet.getByRole('button', { name: 'OK' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    await openAccount(p);
-    expect(await sheet.getByRole('button', { name: 'Delete my data' }).count()).toBe(0);
-    expect(await p.locator('#acct-deletion').innerText()).toBe('You asked for deletion on 5 December 2026. The team has your request and will delete your account and data by hand.');
-    expect(errors).toEqual([]);
-    await p.context().close();
-  });
 });
 
 describe('/preview simulates the same', () => {
-  it('the test account can ask for deletion (kept in this browser), and the confirmation link says the preview sends nothing', async () => {
-    const { p, errors } = await page();
-    await preMarkPreview(p);
-    await p.goto(base + '/preview');
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
-    await p.locator('.drop').waitFor();
-    await openAccount(p);
-    const sheet = p.locator('#modal');
-    await sheet.getByRole('button', { name: 'Send a confirmation link' }).click();
-    await p.locator('#acct-sent', { hasText: 'Preview: no e-mail is sent from here.' }).waitFor();
-    await sheet.getByRole('button', { name: 'Delete my data' }).click();
-    await sheet.getByRole('button', { name: 'Send the request' }).click();
-    await sheet.getByRole('heading', { name: 'Request received' }).waitFor();
-    await p.reload();
-    await p.locator('.drop').waitFor();
-    await openAccount(p);
-    expect(await p.locator('#acct-deletion').innerText()).toContain('You asked for deletion on');
-    expect(errors).toEqual([]);
-    await p.context().close();
-  });
 
   it('the team page shows the contact list, the deletion requests and the messages', async () => {
     const { p, errors } = await page();

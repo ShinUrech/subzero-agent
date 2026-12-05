@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lastStep } from './helpers/steps.js';
 import { anonCalls, spyAnon } from './helpers/anon.js';
 import { preMarkPreview } from './helpers/moments.js';
-import { accountText, logOutViaChip } from './helpers/account.js';
 import { vercelHeaders } from './helpers/vercel.js';
 
 // The preview pages (public/preview*.html) must work with NO server behind them: only static files, as on a Vercel deployment without any keys.
@@ -48,8 +47,7 @@ const TEST = { email: 'test@subzero.demo', pw: 'Subzero-test1' };
 const optIn = async (p: Page, name = 'Laura Meier') => { await p.locator('#f-anon').check(); await p.locator('#f-name').fill(name); };
 /** Log in with the test account, download the fake bank statement, upload it and read it. Ends on the dashboard. By default the statement is sent as it is (no review screen); `clean` ticks "Remove my personal details on my device first", types the holder's name (needed for an own file) and goes through the review. */
 async function toDashboard(p: Page, guess = false, clean = false): Promise<void> {
-  await p.getByRole('button', { name: 'Fill it in' }).click();
-  await p.getByRole('button', { name: 'Log in' }).click();
+  await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
   await p.locator('.drop').waitFor();
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
   const file = join(tmpdir(), `fake-${Date.now()}.csv`);
@@ -66,47 +64,17 @@ async function toDashboard(p: Page, guess = false, clean = false): Promise<void>
 }
 
 describe('preview mode: the whole site, with a test account and a fake bank statement, no backend', () => {
-  it('starts at the login screen and shows the test account; sign-up works and refuses a taken email', async () => {
+  it('starts at the start screen (no account, Dec 2026); "Test the Subzero MVP" opens the demo session on the upload screen', async () => {
     const { p, errors } = await open();
-    await p.locator('#a-email').waitFor();
-    expect(await p.locator('#test-acct').innerText()).toContain(TEST.email);
-    await p.locator('#a-email').fill(TEST.email); await p.locator('#a-pw').fill('another password'); await p.locator('#a-consent').check();
-    await p.getByRole('button', { name: 'Create account' }).click();
-    expect(await p.locator('.err').innerText()).toContain('already exists');
-    await p.locator('#a-email').fill('ada@example.org');
-    await p.getByRole('button', { name: 'Create account' }).click();
-    await p.locator('.drop').waitFor();                         // new account lands on the upload screen
-    expect(await accountText(p)).toContain('ada@example.org');
+    await p.locator('#a-consent').waitFor();
+    expect(await p.locator('#a-email, #test-acct').count()).toBe(0);
+    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
+    await p.locator('.drop').waitFor();
+    expect(await p.locator('#acct').innerHTML()).toBe('');
     expect(errors).toEqual([]);
   });
 
-  it('"Delete my data" in the preview says that nothing was sent', async () => {
-    const { p } = await open();
-    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
-    await p.getByRole('button', { name: 'Create account' }).click();
-    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await p.locator('#acct .acct-chip').click();
-    await p.getByRole('button', { name: 'Delete my data' }).click();
-    await p.locator('#modal').getByRole('button', { name: /Send|Request|Yes/ }).first().click();
-    await p.locator('#modal h2', { hasText: 'Request received' }).waitFor();
-    const t = await p.locator('#modal').innerText();
-    expect(t).toContain('Preview: nothing was sent');
-    expect(t).not.toContain('The team has your request');
-    await p.context().close();
-  });
 
-  it('login checks the password; log out returns to the login screen', async () => {
-    const { p } = await open();
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.locator('#a-pw').fill('wrong password');
-    await p.getByRole('button', { name: 'Log in' }).click();
-    expect(await p.locator('.err').innerText()).toContain('Wrong email or password');
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
-    await p.locator('.drop').waitFor();
-    await logOutViaChip(p);
-    await p.locator('#a-email').waitFor();
-  });
 
   it('the fake statement is really read: 8 subscriptions found, rent, insurance, salary and shopping left out', async () => {
     const { p, errors } = await open();
@@ -142,8 +110,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
 
   it('a file that is not a statement (sent as it is) is refused by the server after the ad, with a readable error', async () => {
     const { p } = await open();
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
     await p.locator('.drop').waitFor();
     await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
     await p.getByRole('button', { name: 'Read my statement' }).click();
@@ -156,8 +123,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
 
   it('opt-in: a file with no statement text is refused on the device, and a bad upload does not crash', async () => {
     const { p, errors } = await open();
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
     await p.locator('.drop').waitFor();
     await p.locator('#f-anon').check();
     await p.locator('#f-file').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('hello,world\n1,2\n') });
@@ -329,12 +295,10 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.getByRole('button', { name: 'Pay (test)' }).click();
     await p.waitForURL(/\/preview/);
     await p.clock.runFor(2000);
-    await p.locator('#acct .acct-chip').waitFor();
     await p.locator('#modal h2', { hasText: 'Thank you, ads are off' }).waitFor();
     expect(await p.locator('#modal [data-q]').count()).toBe(0);   // asked before: never again (only the thanks)
     await p.getByRole('button', { name: 'Continue' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await accountText(p)).toMatch(/ad-free/i);              // the badge is in the account sheet
     expect(errors).toEqual([]);
   });
 
@@ -501,13 +465,12 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
 
   it('the mocked session carries what the feedback moments need, and events finish moments like on the server', async () => {
     const { p, errors } = await open('/preview', ['signup', 'final']);
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
     await p.locator('.drop').waitFor();
     const call = (path: string, body?: unknown) => p.evaluate(async ([u, b]) => (await fetch(u as string, { method: 'POST', body: JSON.stringify(b ?? {}) })).json(), [path, body] as const) as Promise<{ variant: string; done: string[]; finalAt: number | null; finalRequired: boolean }>;
     const a = await call('/api/session');
     expect(['review', 'summary']).toContain(a.variant);
-    expect(a.done.sort()).toEqual(['cancel', 'guess', 'habits', 'price', 'privacy', 'results', 'sample']);   // the pre-marked ones; signup and final are live
+    expect(a.done.sort()).toEqual(['cancel', 'contact', 'guess', 'habits', 'price', 'privacy', 'results', 'sample']);   // the pre-marked ones; signup and final are live
     expect(a).toMatchObject({ finalAt: null, finalRequired: false });
     await call('/api/event', { type: 'm_signup', props: { skipped: true } }); await call('/api/event', { type: 'm_final', props: { skipped: true } });
     const b = await call('/api/session');
@@ -522,8 +485,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     const { p } = await open();
     await p.getByRole('button', { name: 'Preview tools' }).click();                 // the tools start collapsed behind the round button
     expect(await p.locator('[aria-label="Price group"]').isDisabled()).toBe(true);   // nobody logged in yet
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
     await p.locator('.drop').waitFor();
     await p.getByRole('button', { name: 'Preview tools' }).click();                 // a tap outside the bar had closed it
     await p.locator('[aria-label="Price group"]').selectOption('p590');
@@ -531,6 +493,6 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     expect(await p.getByRole('button', { name: 'Reset preview' }).isVisible()).toBe(true);   // the open bar is remembered for this tab, also across the reload
     expect(await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2')!); return d.accounts[d.current].arm; })).toBe('p590');
     await p.getByRole('button', { name: 'Reset preview' }).click();
-    await p.locator('#a-email').waitFor();
+    await p.locator('#a-consent').waitFor();
   });
 });

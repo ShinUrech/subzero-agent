@@ -5,7 +5,7 @@
 // run() and mount() always settle, with { status, props? }: 'answered' | 'skipped' | 'done' (asked before) | 'unavailable' (nothing registered, no questions,
 // questions failed to load, an error) | 'dismissed' (inline only: the host left the page without an answer).
 // REMEMBERING: the server derives the finished moments from the account's own events and returns them as `done` in the session response, so it survives
-// devices. A local mirror in localStorage ("sz-<moment>-<email>") covers a send that failed. Nothing is stored for a moment that is only dismissed.
+// devices. A local mirror in localStorage ("sz-<moment>-<key>", the session's id) covers a send that failed. Nothing is stored for a moment that is only dismissed.
 (() => {
   const h = (tag, props = {}, ...kids) => {
     const e = document.createElement(tag);
@@ -14,7 +14,7 @@
     return e;
   };
   // Which event types mean "answered or skipped". Same table as src/experiment/moments.ts (tests/moments-contract.test.ts keeps them equal).
-  const DONE_EVENT = { signup: ['m_signup'], guess: ['guess'], privacy: ['m_privacy'], results: ['m_results'], habits: ['habits'], cancel: ['m_cancel'], sample: ['m_sample'], price: ['m_price', 'survey'], final: ['m_final'] };
+  const DONE_EVENT = { signup: ['m_signup'], guess: ['guess'], privacy: ['m_privacy'], results: ['m_results'], habits: ['habits'], cancel: ['m_cancel'], sample: ['m_sample'], price: ['m_price', 'survey'], final: ['m_final'], contact: ['m_contact'] };
   const NONE = /^(none|nothing)$/;
   // A chip must not break at the hyphen of "Employed part-time": a non-breaking hyphen (U+2011) between letters. Display only; the option id (the stored value) is untouched.
   const noBreak = (t) => String(t).replace(/(?<=\p{L})-(?=\p{L})/gu, '\u2011');
@@ -25,7 +25,7 @@
   let done = new Set(), sess = {}, registry = {}, listeners = [], chain = Promise.resolve(), modalToken = null, seq = 0, qsPromise = null;
 
   // ---- remembering ----
-  const mirror = (id) => 'sz-' + id + '-' + ((env.me() || {}).email || '');
+  const mirror = (id) => { const m = env.me() || {}; return 'sz-' + id + '-' + (m.id || m.email || ''); };
   const local = (id) => { try { return localStorage.getItem(mirror(id)) === '1'; } catch { return false; } };
   const isDone = (id) => done.has(id) || local(id);
   const markDone = (id) => { done.add(id); try { localStorage.setItem(mirror(id), '1'); } catch { /* blocked storage: remembered for this page only */ } };
@@ -151,10 +151,10 @@
     return new Promise((resolve) => {
       const answers = {}, bad = new Set(), n = ++seq, tid = 'mm-title-' + n, inline = !!host, recordSkip = def.recordSkip !== false, forced = !!ctx.forced;
       const err = h('div', { class: 'mm-err', role: 'alert' });
-      // ctx.forced (a mandatory screen): no Skip, Escape does nothing, and a Log out button instead, so leaving is always possible.
+      // ctx.forced (a mandatory screen): no Skip, Escape does nothing, and a Leave button instead (it ends this session), so leaving is always possible.
       const sendBtn = h('button', { type: 'submit' }, def.send || 'Send');
       let st = null;   // the steps (def.steps: arrays of question ids), when this moment has them
-      const skipBtn = forced ? h('button', { type: 'button', class: 'ghost', onclick: () => { ended = true; sendBtn.disabled = true; closeDialog(); if (ctx.logout) ctx.logout(); resolve({ status: 'dismissed' }); } }, 'Log out')
+      const skipBtn = forced ? h('button', { type: 'button', class: 'ghost', onclick: () => { ended = true; sendBtn.disabled = true; closeDialog(); if (ctx.logout) ctx.logout(); resolve({ status: 'dismissed' }); } }, 'Leave')
         : h('button', { type: 'button', class: 'ghost', onclick: () => end('skipped') }, def.skip || 'Skip');
       const extra = () => (def.extra ? def.extra(ctx) || {} : {});
       let ended = false, closeDialog = () => {};

@@ -25,6 +25,8 @@
   const emailOk = (e) => { if (!/^\S+@\S+\.\S+$/.test(e)) bad('Enter a valid email address.'); };
   window.SZAuth = {
     init() {},
+    // "Test the Subzero MVP" (Dec 2026: no accounts): the preview opens its one demo account, as "Fill it in" + "Log in" did
+    async guest() { const d = open(); d.current = TEST.email; put(d); },
     async signUp(email, pw) {
       emailOk(email); if (String(pw).length < 8) bad('Choose a longer password (at least 8 characters).');
       const d = open(), k = email.toLowerCase(); if (d.accounts[k]) bad('An account with this email already exists. Log in instead.');
@@ -287,9 +289,10 @@
     if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview' });   // agentBy: the page says the agent is simulated
     if (path === '/api/results') return json(url.includes('lists=1') ? lists() : results());
     if (!a) return json({ error: 'Please log in.' }, 401);
-    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a), emailVerified: !!a.emailVerified, contactOk: !!a.contactOk, deletionRequestedAt: a.deletionRequestedAt || null }); }
+    if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ id: a.email, email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a), emailVerified: !!a.emailVerified, contactOk: !!a.contactOk, deletionRequestedAt: a.deletionRequestedAt || null }); }
     // "Delete my data" (one request per account, kept here) and the /contact form's shape; nothing is sent or deleted
     if (path === '/api/contact') {
+      if (body && body.kind === 'email') { const e = String(body.email || '').trim(); if (!/^\S+@\S+\.\S{2,}$/.test(e)) return json({ error: 'Enter a valid e-mail address.' }, 400); a.contactEmail = e; a.contactOk = body.contactOk === true; saveCur(a); return json({ ok: true }); }
       if (body && body.kind === 'deletion') { const already = !!a.deletionRequestedAt; if (!already) { a.deletionRequestedAt = Date.now(); saveCur(a); } return json({ ok: true, requestedAt: a.deletionRequestedAt, already }); }
       return body && body.kind === 'message' && typeof body.message === 'string' && body.message.trim() ? json({ ok: true }) : json({ error: 'Write a message first.' }, 400);
     }

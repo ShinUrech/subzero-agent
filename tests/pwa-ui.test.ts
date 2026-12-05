@@ -6,7 +6,6 @@ import { extname, join } from 'node:path';
 import { chromium, devices, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { preMarkPreview } from './helpers/moments.js';
-import { openAccount } from './helpers/account.js';
 import { vercelHeaders } from './helpers/vercel.js';
 
 // The installed app (PWA) in a real Chrome: install criteria, the service worker and its offline page, the guide /install, the "Install Subzero"
@@ -50,7 +49,7 @@ const fakeInstallPrompt = (p: Page) => p.evaluate(() => {
   dispatchEvent(e);
   return e.defaultPrevented;
 });
-const login = async (p: Page) => { await p.getByRole('button', { name: 'Fill it in' }).click(); await p.getByRole('button', { name: 'Log in' }).click(); await p.locator('.drop').waitFor(); };
+const login = async (p: Page) => { await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click(); await p.locator('.drop').waitFor(); };
 
 describe('installable: Chrome finds the manifest and has nothing against installing', () => {
   it('the manifest parses without errors and Chrome reports no installability error', async () => {
@@ -180,21 +179,15 @@ describe('/install: the visitor sees their own steps first', () => {
 });
 
 describe('the product: install entry points, and the checkout from inside the installed app', () => {
-  it('footer and account sheet link the guide; "Install Subzero" shows only while the browser offers it; the footer one can be hidden', async () => {
+  it('the footer links the guide (Dec 2026: no account sheet); "Install Subzero" shows only while the browser offers it, and can be hidden', async () => {
     const { p, errors } = await open('/preview');
     await login(p);
     expect(await p.locator('#pwa-foot a').getAttribute('href')).toBe('/install');
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);
-    await openAccount(p);
-    expect(await p.locator('#modal').getByRole('link', { name: 'How to install the app on your phone' }).getAttribute('href')).toBe('/install');
-    expect(await p.locator('#modal').getByRole('button', { name: 'Install Subzero' }).isVisible()).toBe(false);
-    await p.keyboard.press('Escape');
     await fakeInstallPrompt(p);
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(true);
-    await openAccount(p);
-    await p.locator('#modal').getByRole('button', { name: 'Install Subzero' }).click();
+    await p.locator('#pwa-foot').getByRole('button', { name: 'Install Subzero' }).click();
     expect(await p.evaluate(() => (window as unknown as { __prompted: number }).__prompted)).toBe(1);
-    await p.keyboard.press('Escape');
     await fakeInstallPrompt(p);
     await p.getByRole('button', { name: 'Hide the install button' }).click();
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);
@@ -211,9 +204,6 @@ describe('the product: install entry points, and the checkout from inside the in
     await p.route('**/preview-checkout', (r) => { seen.left++; return r.abort('aborted'); });   // the fake Stripe page: an aborted load keeps this page, as the window on top of the app does
     await login(p);
     expect(await p.locator('#pwa-foot').isVisible()).toBe(false);   // no install links inside the installed app
-    await openAccount(p);
-    expect(await p.locator('#modal .acct-app').count()).toBe(0);
-    await p.keyboard.press('Escape');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
     const file = join(tmpdir(), `fake-pwa-${Date.now()}-${Math.random()}.csv`);
     await dl.saveAs(file);
@@ -281,10 +271,6 @@ describe('iPad and split-screen sizes: nothing runs off the side', () => {
       expect(await fits(p)).toBe(true);
       await login(p);
       expect(await fits(p)).toBe(true);
-      await openAccount(p);
-      const box = await p.locator('#modal').boundingBox();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       const g = await open('/install', { ctx });
       expect(await fits(g.p)).toBe(true);
       expect(errors).toEqual([]);

@@ -87,13 +87,13 @@ describe('look "Day" on the preview tools and the stand-in checkout', () => {
 
 describe('preview checkout page', () => {
   for (const vp of VIEWPORTS) {
-    it(`${vp.name}: the product header (snowflake mark, account chip, Preview checkout pill) and a card that is not stuck to the top of an empty page`, async () => {
+    it(`${vp.name}: the product header (snowflake mark, no account area, Preview checkout pill) and a card that is not stuck to the top of an empty page`, async () => {
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
       const p = await ctx.newPage();
       await p.addInitScript(() => localStorage.setItem('sz-preview-v2', JSON.stringify({ current: 'a@b.ch', accounts: { 'a@b.ch': { email: 'a@b.ch', arm: 'p590', adFree: false } } })));
       await p.goto(base + '/preview-checkout');
       expect(await p.locator('header.top .logo .mark svg').isVisible()).toBe(true);
-      expect(await p.locator('header.top .acct .acct-chip').innerText()).toBe('A');
+      expect(await p.locator('header.top .acct').innerHTML()).toBe('');
       const pill = p.locator('header.top .pill');
       expect(await pill.isVisible()).toBe(true);
       expect(await pill.innerText()).toMatch(/preview checkout/i);

@@ -42,9 +42,10 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[] }> {
   if (o.loggedIn) { await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload(); }
   return { p, events };
 }
+/** The start screen (Dec 2026: no account): the consent box and "Test the Subzero MVP". */
 const signUp = async (p: Page) => {
-  await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
-  await p.getByRole('button', { name: 'Create account' }).click();
+  await p.locator('#a-consent').check();
+  await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
 };
 const signups = (events: Ev[]) => events.filter((e) => e.type === 'm_signup').map((e) => e.props);
 const opened = (p: Page) => p.locator('#modal h2', { hasText: 'About you' }).waitFor();

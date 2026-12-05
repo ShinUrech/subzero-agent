@@ -38,7 +38,7 @@ describe('moments: what the session tells the page', () => {
     runInNewContext(readFileSync('public/moments.js', 'utf8'), { window: win, document: {} });
     expect(win.SZMoments!.DONE_EVENT).toEqual(MOMENT_EVENTS);
     expect(doneMoments([], {})).toEqual([]);
-    expect(MOMENT_IDS).toEqual(['signup', 'guess', 'privacy', 'results', 'habits', 'cancel', 'sample', 'price', 'final']);
+    expect(MOMENT_IDS).toEqual(['signup', 'guess', 'privacy', 'results', 'habits', 'cancel', 'sample', 'price', 'final', 'contact']);
   });
 });
 

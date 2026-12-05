@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lastStep } from './helpers/steps.js';
 import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
 import { momentsSession } from './helpers/moments.js';
-import { accountText, logOutViaChip } from './helpers/account.js';
 
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
@@ -50,11 +49,10 @@ async function openApp(opts: { adFree?: boolean; auditStatus?: number; loggedIn?
   if (opts.loggedIn) await p.evaluate(() => { localStorage.setItem('sz-rt', 'rt-1'); }), await p.reload();
   return { p, m };
 }
-const signUp = async (p: Page, opts: { consent?: boolean; contact?: boolean } = {}) => {
-  await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');
+/** The start screen (Dec 2026: no account): tick the consent box (unless consent: false) and press "Test the Subzero MVP". */
+const signUp = async (p: Page, opts: { consent?: boolean } = {}) => {
   if (opts.consent !== false) await p.locator('#a-consent').check();
-  if (opts.contact) await p.locator('#a-contact').check();
-  await p.getByRole('button', { name: 'Create account' }).click();
+  await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
 };
 const types = (m: Mock) => m.events.map((e) => e.type);
 /** Opt in for an own file: tick "Remove my personal details on my device first" and type the holder's name (needed for an own file, removed on the device, never sent). */
@@ -75,28 +73,37 @@ const sample = async (p: Page, clean = false) => {
   await p.getByRole('button', { name: 'Find my subscriptions' }).click();
 };
 
-describe('experiment page: account, ads, offer, cancel', () => {
-  it('needs an account first: consent is required, contact is optional and passed on', async () => {
+describe('experiment page: start, ads, offer, cancel', () => {
+  it('needs only the consent: no account, an anonymous session is opened, and there is no account area', async () => {
     const { p, m } = await openApp();
-    await p.locator('#a-email').waitFor();
-    expect(await p.locator('h2').first().innerText()).toBe('Create your account');
+    await p.locator('#a-consent').waitFor();
+    expect(await p.locator('h2').first().innerText()).toBe('Test Subzero');
+    expect(await p.locator('#a-email, #a-pw, #a-contact').count()).toBe(0);   // nothing asked about an e-mail address or a password
     await signUp(p, { consent: false });
     expect(await p.locator('#e-consent').innerText()).toContain('tick the box');   // under its field, which is marked invalid (no colour needed)
     expect(await p.locator('#a-consent').getAttribute('aria-invalid')).toBe('true');
     expect(m.signups).toHaveLength(0);                       // nothing is sent before consent
-    await p.locator('#a-pw').fill('short'); await p.getByRole('button', { name: 'Create account' }).click();
-    expect(await p.locator('#e-pw').innerText()).toContain('8 characters');
-    expect(await p.locator('#a-pw').getAttribute('aria-invalid')).toBe('true');
-    await p.locator('#a-pw').fill('longer than eight');
-    expect(await p.locator('#a-pw').getAttribute('aria-invalid')).toBeNull();   // typing clears the mark
-    await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
-    await p.getByRole('button', { name: 'Create account' }).click();
+    await signUp(p);
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    expect(m.signups[0]).toMatchObject({ email: 'ada@example.org', returnSecureToken: true });
-    expect(m.sessionBodies[0]).toEqual({ contactOk: true, emailInSheet: true });   // the sign-up text says the sheet copy has the e-mail address
-    const acc = await accountText(p);
-    expect(acc).toContain('ada@example.org');
-    expect(acc).not.toMatch(/ad-free|false/i);   // no badge, and no stray text
+    expect(m.signups).toEqual([{ returnSecureToken: true }]);   // an anonymous Firebase user: no e-mail, no password
+    expect(m.sessionBodies[0]).toEqual({});
+    expect(await p.locator('#acct').innerHTML()).toBe('');   // no account chip
+    await p.context().close();
+  });
+
+  it('where anonymous sign-in is not switched on in Firebase, a made-up login stands in (nothing to type, no e-mail sent)', async () => {
+    const { p, m } = await openApp();
+    let first = true;
+    await p.route('https://identitytoolkit.googleapis.com/**', async (r) => {
+      m.signups.push(JSON.parse(r.request().postData() ?? '{}'));
+      if (first) { first = false; return r.fulfill(ok({ error: { code: 400, message: 'ADMIN_ONLY_OPERATION' } }, 400)); }
+      return r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' }));
+    });
+    await signUp(p);
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    expect(m.signups).toHaveLength(2);
+    expect(m.signups[1]).toMatchObject({ email: expect.stringMatching(/^guest-[a-z0-9]{12}@example\.com$/), password: expect.stringMatching(/^[a-z0-9]{24}$/), returnSecureToken: true });
+    expect(await p.evaluate(() => Object.values(localStorage).join(' '))).not.toContain(m.signups[1]!.password as string);   // the password is not kept
     await p.context().close();
   });
 
@@ -143,7 +150,6 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => m.events.find((e) => e.type === 'm_price')?.props).toEqual({ ads_ok: '1', price_bargain: 2.5, price_too_much: 5.5, decision: 'paid', paid: true });
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await accountText(p)).toMatch(/ad-free/i);            // the badge is in the account sheet (the dialog was in the way before)
     await p.context().close();
   });
 
@@ -227,15 +233,16 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await p.context().close();
   });
 
-  it('logging out removes the notes that hold the e-mail address (offer mark, moment mirrors, visit mark) from this browser, and nothing else of the site', async () => {
-    const { p } = await openApp({ loggedIn: true });
+  it('a session that ended removes the notes kept for this visitor (offer mark, moment mirrors, visit mark) from this browser, and nothing else of the site', async () => {
+    const { p } = await openApp({ loggedIn: true, auditStatus: 401 });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     await p.evaluate(() => { localStorage.setItem('sz-offer-pending', '{"at":1,"email":"ada@example.org"}'); localStorage.setItem('sz-results-ada@example.org', '1'); localStorage.setItem('sz-results-bob@example.org', '1'); localStorage.setItem('sz-install-hidden', '1'); });
-    expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('ada@example.org')).length)).toBeGreaterThan(0);
-    await logOutViaChip(p);
+    await sample(p);
+    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
+    await p.locator('#a-consent').waitFor();                     // 401: back to the start screen
     const left = await p.evaluate(() => Object.keys(localStorage));
     expect(left.filter((k) => k.includes('ada@example.org') || k === 'sz-offer-pending' || k === 'sz-rt')).toEqual([]);
-    expect(left).toEqual(expect.arrayContaining(['sz-results-bob@example.org', 'sz-install-hidden']));   // another account's note and a setting without an e-mail address stay
+    expect(left).toEqual(expect.arrayContaining(['sz-results-bob@example.org', 'sz-install-hidden']));   // another visitor's note and a setting stay
     await p.context().close();
   });
 
@@ -441,7 +448,6 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await sample(free.p);
     await free.p.locator('.row').first().waitFor();              // no ad at all
     expect(await free.p.locator('.adframe').count()).toBe(0);
-    expect(await accountText(free.p)).toMatch(/ad-free/i);
     await free.p.getByRole('button', { name: 'Cancel' }).first().click();
     await free.p.getByRole('button', { name: 'Yes, show me how' }).click();
     await free.p.getByRole('button', { name: 'I cancelled it' }).waitFor();
@@ -449,20 +455,14 @@ describe('experiment page: account, ads, offer, cancel', () => {
     await free.p.context().close();
   });
 
-  it('an expired login sends the user back to log in; log out clears the saved login', async () => {
+  it('an expired session sends the visitor back to the start screen, with the saved session cleared', async () => {
     const { p } = await openApp({ loggedIn: true, auditStatus: 401 });
     await sample(p);
     await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
-    await p.locator('#a-email').waitFor();
+    await p.locator('#a-consent').waitFor();
     expect(await p.locator('.err').innerText()).toContain('session ended');
+    expect(await p.evaluate(() => localStorage.getItem('sz-rt'))).toBeNull();
     await p.context().close();
-
-    const b = await openApp({ loggedIn: true });
-    await b.p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await logOutViaChip(b.p);
-    await b.p.locator('#a-email').waitFor();
-    expect(await b.p.evaluate(() => localStorage.getItem('sz-rt'))).toBeNull();
-    await b.p.context().close();
   });
 
   it('manual entry still works and is saved', async () => {

@@ -1,4 +1,5 @@
-// Login for the experiment: Firebase Authentication through its public REST API (email + password). No SDK to load.
+// Login for the experiment: Firebase Authentication through its public REST API. No SDK to load. Since Dec 2026 the test needs no account: guest()
+// makes an anonymous Firebase user (the e-mail and password login below stays for the full web app, see the branch backup/with-accounts).
 // The refresh token stays in this browser; the short-lived ID token is sent to our API as "Authorization: Bearer ...".
 (() => {
   const RT = 'sz-rt';
@@ -16,12 +17,23 @@
   const call = async (path, body) => {
     const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:' + path + '?key=' + encodeURIComponent(apiKey), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(MSG[String((j.error && j.error.message) || '').split(' ')[0]] || 'Something went wrong. Try again.');
+    const code = String((j.error && j.error.message) || '').split(' ')[0];
+    if (!r.ok) throw Object.assign(new Error(MSG[code] || 'Something went wrong. Try again.'), { code });
     return j;
   };
   const take = (j) => { idToken = j.idToken; exp = Date.now() + Number(j.expiresIn || 3600) * 1000; ls.set(j.refreshToken || ls.get()); };
+  const rnd = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
   const auth = {
     init(key) { apiKey = key; },
+    // A visitor without an account: an anonymous Firebase user (needs "Anonymous" sign-in enabled in the Firebase console). Where it is not enabled,
+    // a made-up address and password stand in; the password is not kept (the refresh token keeps this browser logged in) and no e-mail is sent.
+    async guest() {
+      try { take(await call('signUp', { returnSecureToken: true })); }
+      catch (e) {
+        if (e.code !== 'OPERATION_NOT_ALLOWED' && e.code !== 'ADMIN_ONLY_OPERATION') throw e;
+        take(await call('signUp', { email: 'guest-' + rnd(12) + '@example.com', password: rnd(24), returnSecureToken: true }));
+      }
+    },
     // After sign-up Firebase sends its "confirm your e-mail address" message. Nothing waits for it and nothing is blocked: a confirmed address only
     // decides who the team may e-mail (the "You may e-mail me" box). A failure here is not shown at sign-up; the account menu can send it again.
     async signUp(email, password) { take(await call('signUp', { email, password, returnSecureToken: true })); auth.verifyEmail().catch(() => {}); },
