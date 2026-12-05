@@ -5,6 +5,7 @@ import { handleEvent, handleResults, handleSession, type Deps } from '../src/exp
 import finalSurveyConfig, { isFinalRequired, parseForceFrom } from '../src/experiment/final-survey.js';
 import { doneMoments, MOMENT_EVENTS, MOMENT_EVENT_TYPES, MOMENT_IDS } from '../src/experiment/moments.js';
 import { MemoryStore } from '../src/experiment/store.js';
+import { ARMS, PRICE_CHF } from '../src/experiment/plans.js';
 
 const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
 function mk(env: Deps['env'] = {}, now = NOW) {
@@ -72,6 +73,10 @@ describe('moments: the final feedback', () => {
     expect((await handleEvent(post({ type: 'm_final', props: { nps: 9 } }, null), deps)).status).toBe(401);
   });
 
+  it('the debrief after it names the real price groups (public/moments/final.js keeps a copy of src/experiment/plans.ts)', () => {
+    const m = /const PRICES = \[([^\]]*)\]/.exec(readFileSync('public/moments/final.js', 'utf8'));
+    expect(m![1]!.split(',').map(Number)).toEqual(ARMS.map((a) => PRICE_CHF[a]));
+  });
   it('is mandatory from FINAL_SURVEY_FORCE_FROM until answered; unset or invalid means never', async () => {
     const before = mk({ FINAL_SURVEY_FORCE_FROM: '2026-12-11' }), after = mk({ FINAL_SURVEY_FORCE_FROM: '2026-12-10' }), bad = mk({ FINAL_SURVEY_FORCE_FROM: 'soon' });
     expect((await session(before.deps)).finalRequired).toBe(false);

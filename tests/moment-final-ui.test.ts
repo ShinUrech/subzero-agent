@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { momentsSession } from './helpers/moments.js';
 import { gotoStep, lastStep } from './helpers/steps.js';
-import { hasFinalEntry, openFinalEntry } from './helpers/account.js';
+import { hasFinalEntry, openAccount, openFinalEntry } from './helpers/account.js';
 
 // Moment "final" (public/moments/final.js): the 11 final questions, opened early from the account area or forced (blocking) once the server says so.
 let server: Server, base: string, browser: Browser;
@@ -25,7 +25,7 @@ afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 interface Ev { type: string; props: Record<string, unknown> }
-interface Opts { required?: boolean; answered?: boolean; failSends?: number; viewport?: { width: number; height: number } }
+interface Opts { required?: boolean; answered?: boolean; failSends?: number; viewport?: { width: number; height: number }; priceChf?: number }
 /** The app with every call answered by us; only "final" is live. Like the server, the session says final is done (finalAt) once a non-skipped m_final was sent. */
 async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[]; state: { answered: boolean; failSends: number } }> {
   const events: Ev[] = [];
@@ -36,7 +36,8 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[]; state: { 
   await p.route('https://identitytoolkit.googleapis.com/**', (r) => r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })));
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9,
+  const priceChf = o.priceChf ?? 3.9, arm = 'p' + Math.round(priceChf * 100);
+  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm, priceChf,
     ...momentsSession(state.answered ? [] : ['final'], state.answered ? { finalAt: 1, finalRequired: false } : { finalRequired: !!o.required }) })));
   await p.route('**/api/event', (r) => {
     const ev = JSON.parse(r.request().postData() ?? '{}') as Ev;
@@ -52,6 +53,11 @@ async function openApp(o: Opts = {}): Promise<{ p: Page; events: Ev[]; state: { 
 }
 const final = (events: Ev[]) => events.filter((e) => e.type === 'm_final');
 const dlg = (p: Page) => p.locator('#modal h2', { hasText: 'Final feedback' });
+const debrief = (p: Page) => p.locator('#modal h2', { hasText: 'About this test' });
+/** After a sent final feedback the same dialog shows the debrief; Close ends it. */
+async function closeDebrief(p: Page) { await debrief(p).waitFor(); await p.locator('#modal').getByRole('button', { name: 'Close' }).click(); }
+/** The account sheet's "About this test" entry: whether it is there (opens the sheet, looks, closes it). */
+async function hasAboutEntry(p: Page) { await openAccount(p); const n = await p.locator('#modal').getByRole('button', { name: 'About this test' }).count(); await p.keyboard.press('Escape'); await p.locator('#veil').waitFor({ state: 'hidden' }); return n > 0; }
 const ALL = ['l_easy', 'l_understand', 'l_needs', 'l_again', 'pmf', 'nps', 'data_pref', 'open_one_thing', 'open_worry', 'followup_ok', 'launch_ok'];
 
 describe('moment final', () => {
@@ -81,7 +87,7 @@ describe('moment final', () => {
     await gotoStep(p, 2);
     await m.locator('[data-q=pmf]').getByLabel('Very disappointed').check();
     await m.locator('[data-q=nps]').getByRole('radio', { name: '9', exact: true }).check();
-    await m.locator('[data-q=data_pref]').getByLabel(/^Upload a statement/).check();
+    await m.locator('[data-q=data_pref]').getByLabel('Upload a statement, with my personal details removed on my device first').check();
     await gotoStep(p, 1); expect(await m.locator('[data-q=l_easy] input:checked').getAttribute('value')).toBe('5');   // answers are kept going back
     await gotoStep(p, 3);
     await m.locator('[data-q=open_one_thing]').locator('textarea').fill('  Auto-cancel  ');
@@ -91,6 +97,7 @@ describe('moment final', () => {
     await m.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => final(events).length).toBe(1);
     expect(final(events)[0]!.props).toEqual({ l_easy: 5, l_understand: 4, l_needs: 3, l_again: 2, pmf: 'very', nps: 9, data_pref: 'statement', open_one_thing: 'Auto-cancel', open_worry: 'Nothing', followup_ok: true, launch_ok: true, forced: false });
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(await hasFinalEntry(p)).toBe(false);
     await p.context().close();
@@ -142,8 +149,10 @@ describe('moment final', () => {
     await openFinalEntry(p); await dlg(p).waitFor();
     await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '7', exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    expect(await debrief(p).count()).toBe(0);                                // the debrief came once, after the answers; not again on a reload
     expect(await hasFinalEntry(p)).toBe(false);
     expect(final(events)).toHaveLength(1);
     await p.context().close();
@@ -160,6 +169,7 @@ describe('moment final', () => {
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => final(events).length).toBe(1);
     expect(final(events)[0]!.props).toEqual({ nps: 6, forced: false });
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.context().close();
   });
@@ -190,6 +200,10 @@ describe('moment final', () => {
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => final(events).length).toBe(1);
     expect(final(events)[0]!.props).toEqual({ l_again: 4, forced: true });
+    await debrief(p).waitFor();
+    await p.keyboard.press('Escape'); await p.mouse.click(4, 4);              // the mandatory screen's debrief closes with its button only
+    expect(await debrief(p).isVisible()).toBe(true);
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // the app works behind it
     expect(await dlg(p).isVisible()).toBe(false);
@@ -239,6 +253,7 @@ describe('moment final', () => {
     expect(await p.getByRole('button', { name: 'Log out' }).count()).toBe(1);
     await p.getByRole('button', { name: 'Send' }).click();
     await expect.poll(() => final(events).length).toBe(1);
+    await closeDebrief(p);
     await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.context().close();
   });
@@ -283,5 +298,49 @@ describe('moment final', () => {
       await expect.poll(() => final(events).length).toBe(1);
       await p.context().close();
     }
+  });
+
+  it('debrief: after the answers are sent, the same dialog says what was tested (the three prices and the account\'s own, simulated ads, test payments, the two privacy screens, features that do not exist); it sends nothing and can be read again from the account area', async () => {
+    const { p, events } = await openApp();
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    expect(await hasAboutEntry(p)).toBe(false);                              // nothing before the final feedback is answered
+    await openFinalEntry(p); await dlg(p).waitFor();
+    await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '8', exact: true }).check();
+    await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
+    await debrief(p).waitFor();
+    const t = await p.locator('#modal').innerText();
+    for (const s of ['CHF 2.90, CHF 3.90 or CHF 5.90', 'The price for your account was CHF 3.90.', 'Everything else was the same for every group.', 'The ads were not real advertising', 'Payments ran in test mode, so no money was taken from anyone.',
+      'Remove my personal details on my device first', 'features that do not exist yet', 'Please do not tell other testers about the price groups']) expect(t).toContain(s);
+    expect(await p.locator('#modal [data-q]').count()).toBe(0);              // the questions are gone
+    expect(await p.locator('#modal').getByRole('button', { name: 'Close' }).evaluate((b) => b === document.activeElement)).toBe(true);
+    await p.keyboard.press('Escape');                                         // early: Escape closes it like the button
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    expect(events.map((e) => e.type)).toEqual(['m_final']);
+    expect(await hasAboutEntry(p)).toBe(true);
+    await openAccount(p); await p.locator('#modal').getByRole('button', { name: 'About this test' }).click();
+    await debrief(p).waitFor();
+    expect(await p.locator('#modal').innerText()).toBe(t);
+    await closeDebrief(p); await p.locator('#veil').waitFor({ state: 'hidden' });
+    await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    expect(await debrief(p).count()).toBe(0);
+    expect(await hasAboutEntry(p)).toBe(true);                               // remembered with the final feedback
+    expect(events.map((e) => e.type)).toEqual(['m_final']);
+    await p.context().close();
+  });
+
+  it('debrief: the same text in every price group except the account\'s own price; an account that answered before gets the entry, not the screen', async () => {
+    const texts: string[] = [];
+    for (const price of [2.9, 3.9, 5.9]) {
+      const { p } = await openApp({ answered: true, priceChf: price });
+      await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+      expect(await debrief(p).count()).toBe(0);
+      await openAccount(p); await p.locator('#modal').getByRole('button', { name: 'About this test' }).click();
+      await debrief(p).waitFor();
+      const t = await p.locator('#modal').innerText();
+      expect(t).toContain(`The price for your account was CHF ${price.toFixed(2)}.`);
+      texts.push(t.replace(`The price for your account was CHF ${price.toFixed(2)}.`, 'The price for your account was X.'));
+      await p.context().close();
+    }
+    expect(texts[0]).toBe(texts[1]); expect(texts[1]).toBe(texts[2]);
   });
 });

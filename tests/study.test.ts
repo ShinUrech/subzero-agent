@@ -127,6 +127,20 @@ describe('study numbers', () => {
     expect(row('H3 Detection recall')[1]).toBe('80% (48/60)');
     expect(row('H4')[2]).toMatch(/^SUCCESS/);
   });
+  it('privacy screen numbers come from the fields /pilot really saves (t1_redacted, t1_name_in_text, t1_holder_auto), not the removed tick list', () => {
+    // what public/pilot.js saves on a read and on "Continue with this statement": no t1_unticked, and t1_rows_sent = t1_rows_read
+    const own = (i: number, redacted: string, extra: Record<string, unknown> = {}) => person(i, true, { t1_rows_read: 100 + i, t1_rows_sent: 100 + i, t1_redacted: redacted, t1_name_in_text: true, t1_holder_auto: i === 1, ...extra });
+    const rows = [own(1, 'name 2, iban 1'), own(2, 'name 1'), own(3, '', { t1_name_in_text: false }), own(4, 'iban 3, card no 1'), person(5, false)];
+    const sec = studyMetrics(rows).sections.find((s) => s.title.startsWith('Privacy screen'))!.rows;
+    const row = (p: string) => sec.find((r) => String(r[0]).startsWith(p))!;
+    // variant A = odd ids (1, 3), B = even ids (2, 4): 1 and 2 and 4 had something removed
+    expect(row('A:')[2]).toMatch(/had details removed 1$/);
+    expect(row('B:')[2]).toMatch(/had details removed 2$/);
+    expect(row('Rows read (median)')[1]).toBe('102.5');
+    expect(row('What the redactor removed')[1]).toBe('iban 2, name 2, card no 1');
+    expect(row('What the redactor removed')[2]).toBe('statements with each kind removed · nothing removed: 1 · typed name found in the text: 3 · holder found by the rules alone: 1');
+    expect(sec.some((r) => /unticked|rows that would leave/.test(String(r[0]) + String(r[2])))).toBe(false);
+  });
   it('says inconclusive with too few people', () => {
     const m = studyMetrics([person(1, true), person(2, false)]);
     expect(m.sections.find((s) => s.title.startsWith('Decisions'))!.rows[0]![2]).toMatch(/^INCONCLUSIVE \(only 2/);
