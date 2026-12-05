@@ -12,6 +12,7 @@ const PAGES: Record<string, string> = {
   '/': '<h1>Home</h1><a href="/account">Account</a>',
   '/account': '<h1>Your plan</h1><button onclick="location.href=\'/cancelled\'">Cancel subscription</button><a href="/">Home</a>',
   '/cancelled': '<h1>Your subscription is cancelled</h1><a href="/">Home</a>',
+  '/survey': '<h1>Why are you leaving?</h1><label><input type="radio" name="r"> Other</label><label>Reason <select id="s"><option>Pick one</option><option>Too expensive</option></select></label><div role="status">One more step.</div>',
 };
 beforeAll(async () => {
   server = createServer((req, res) => {
@@ -129,12 +130,12 @@ describe('hosted agent run: steps', () => {
     expect(page.url()).toBe(base + '/account');
     expect(fb.released).toEqual(['bb1']);
     expect(await get(v.id)).toMatchObject({ messages: '', connectUrl: '', lockUntil: 0, turns: 3 });
-    // the request: generic prompt plus the logged-in note, the four tools, wait says 10 seconds
+    // the request: generic prompt plus the logged-in note, the five tools, wait says 10 seconds
     const req = fc.requests[0]!;
     expect(req.system[0].text).toContain('THEIR OWN Streamy subscription');
     expect(req.system[0].text).toContain('normally logged in already');
-    expect(req.tools.map((t: { name: string }) => t.name)).toEqual(['look', 'click', 'wait', 'finish']);
-    expect(req.tools[2].description).toContain('10 seconds');
+    expect(req.tools.map((t: { name: string }) => t.name)).toEqual(['look', 'click', 'choose', 'wait', 'finish']);
+    expect(req.tools[3].description).toContain('10 seconds');
     expect(req.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
     expect(req.max_tokens).toBe(4096);
   });
@@ -176,6 +177,42 @@ describe('hosted agent run: steps', () => {
     expect((await step(kit, id)).status).toBe('declined');
     expect(hits).toBe(0);
     expect(fc.requests).toHaveLength(1);
+  });
+
+  it('a choice pauses for the tester like a risky click (kind choose); yes: the next step makes it; the step says what was chosen', async () => {
+    const fc = fakeClient([{ tool: 'choose', input: { name: 'Reason', option: 'Too expensive', why: 'a neutral reason' } }, { tool: 'choose', input: { name: 'Other', option: '', why: 'also asked' } }, { tool: 'finish', input: { why: 'done' } }]);
+    const kit = kitWith(fc.client);
+    const id = await running(kit, '/survey');
+    let v = await step(kit, id);
+    expect(v).toMatchObject({ status: 'awaiting_approval', pending: { name: 'Reason', option: 'Too expensive', kind: 'choose', why: 'a neutral reason', page: '/survey' } });
+    expect(await page.locator('#s').inputValue()).toBe('Pick one');
+    await decideRun(kit, await get(id), true, T0 + 2000);
+    v = await step(kit, id);
+    expect(await page.locator('#s').inputValue()).toBe('Too expensive');
+    expect(v).toMatchObject({ status: 'awaiting_approval', pending: { name: 'Other', option: '', kind: 'choose' } });   // the second choice is asked about too
+    expect(v.steps).toContain('Chose "Too expensive" in "Reason"');
+    expect(JSON.stringify(fc.requests[1]!.messages)).toContain('status: One more step.');   // the model reads the page text after the choice
+    v = await decideRun(kit, await get(id), false, T0 + 3000);
+    expect(v.status).toBe('declined');
+    expect(v.steps).toContain('Did not choose "Other" (you said no)');
+    expect(await page.getByRole('radio', { name: 'Other' }).isChecked()).toBe(false);
+  });
+
+  it("the agent's prompt carries the service's hint and way to cancel from cancel-pages.json (same matching as the page)", async () => {
+    const fc = fakeClient([{ tool: 'finish', input: { why: 'x' } }]);
+    const kit = kitWith(fc.client);
+    for (const [service, has] of [['AMAZON PRIME MEMBERSHIP', 'Amazon Prime is cancelled online. Expect several confirmation screens and retention offers.'],
+      ['SiriusXM radio', 'SiriusXM is cancelled by phone, not online. Cancel by phone and expect discount offers. If the pages offer no way to cancel online'],
+      ['Streamy', null]] as const) {
+      const v = await startRun(kit, 'u-' + service, { service, url: null }, T0);
+      fb.page = page; await page.goto(base + '/');
+      await goRun(kit, await get(v.id), T0);
+      await step(kit, v.id);
+      const sys = fc.requests.at(-1)!.system[0].text as string;
+      if (has) expect(sys).toContain('Hint from the service guide: ' + has); else expect(sys).not.toContain('Hint from the service guide');
+      fc.requests.length = 0;
+      fb.page = { goto: async () => null } as unknown as Page;
+    }
   });
 
   it('an allowed click is used up before it is made: if the step dies after the click, the retried step asks again', async () => {

@@ -1,8 +1,9 @@
 /**
  * The hosted cancel agent's run logic: one AgentRun (agent-types.ts) moved forward by short calls from the API, because a Vercel
- * function call is limited in time (STEP_MS below). Each step connects to the run's cloud browser (Kernel or Browserbase, see kernel.ts agentBrowser), runs the same guarded look / click / wait / finish
+ * function call is limited in time (STEP_MS below). Each step connects to the run's cloud browser (Kernel or Browserbase, see kernel.ts agentBrowser), runs the same guarded look / click / choose / wait / finish
  * loop as runApiAgent (src/agent/api-agent.ts, actions.ts, gate.ts) for a while, saves the conversation in the run and disconnects.
- * A click that is not plain navigation pauses the run ('awaiting_approval'); the tester's answer is applied by the next step.
+ * A click that is not plain navigation, or a choice (radio button, checkbox, dropdown option), pauses the run ('awaiting_approval');
+ * the tester's answer is applied by the next step. The agent's prompt carries the service's hint from cancel-pages.json (cancelNote).
  */
 import { randomUUID } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -11,6 +12,7 @@ import * as act from '../agent/actions.js';
 import { genericSystem, TOOLS } from '../agent/api-agent.js';
 import { usageCost } from '../pricing.js';
 import { BrowserBusy, type Connected } from './browserbase.js';
+import { cancelNote } from './cancel-pages.js';
 import { AgentLimit, END_STATES, type AgentKit, type AgentRun, type Pending, type RunView } from './agent-types.js';
 
 /**
@@ -33,13 +35,15 @@ const MODEL_CALL = { timeout: 20_000, maxRetries: 1 }, PAGE_TIMEOUT_MS = 5_000;
 
 const TOO_LONG = 'This took too long, so the agent stopped.';
 const ERRORED = 'The agent stopped because of an error. Nothing more was clicked.';
-const NO_MORE = 'The account owner said no to a click earlier. Do not click anything more. Call `finish` now.';
+const NO_MORE = 'The account owner said no earlier. Do not click or choose anything more. Call `finish` now.';
 // Same tools as runApiAgent; only the wait text follows the shorter pause used here.
 const HOSTED_TOOLS = TOOLS.map((t) => (t.name === 'wait' ? { ...t, description: (t.description ?? '').replace('20 seconds', `${WAIT_MS / 1000} seconds`) } : t));
 const LIVE = new Set(['login', 'running', 'awaiting_approval']);
 
 const clip = (s: string, n: number) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** How a click or a choice reads in the tester's steps, e.g. `"Too expensive" in "Reason"`. */
+const what = (name: unknown, option: unknown) => option ? `"${clip(String(option), 80)}" in "${clip(String(name ?? ''), 80)}"` : `"${clip(String(name ?? ''), 80)}"`;
 
 export function view(r: AgentRun): RunView {
   return { id: r.id, status: r.status, steps: r.steps, liveUrl: LIVE.has(r.status) ? r.liveUrl : null, pending: r.status === 'awaiting_approval' ? r.pending : null, message: r.message };
@@ -125,7 +129,7 @@ export async function decideRun(kit: AgentKit, run: AgentRun, approve: boolean, 
   if (run.status !== 'awaiting_approval' || !run.pending) return view(run);
   // A "no" ends the run at once: the browser is closed and the model gets no more turns.
   if (approve !== true) {
-    const steps = [...run.steps]; addStep({ steps } as AgentRun, `Did not click "${clip(run.pending.name, 80)}" (you said no)`);
+    const steps = [...run.steps]; addStep({ steps } as AgentRun, `Did not ${run.pending.kind === 'choose' ? 'choose' : 'click'} ${what(run.pending.name, run.pending.option)} (you said no)`);
     return end(kit, run, { status: 'declined', declined: true, steps, message: null }, now);
   }
   const patch = { status: 'running' as const, decision: true, updatedAt: now };
@@ -177,7 +181,7 @@ async function drive(kit: AgentKit, r: AgentRun, page: Page, budgetMs: number): 
   const gone = async () => { const c = await kit.runs.get(r.id); return !c || END_STATES.has(c.status); };
   const messages: Anthropic.MessageParam[] = r.messages ? JSON.parse(r.messages) : [{ role: 'user', content: 'Begin.' }];
   const fail = (message: string) => { r.status = 'failed'; r.message = message; };
-  const system = `${genericSystem(r.service, null)}
+  const system = `${genericSystem(r.service, cancelNote(r.service))}
 The account owner has normally logged in already in the window before you start. If the page still asks for a login or a code (a LOGIN PAGE note, a password field, an e-mail or code form), call wait, even when its heading or button speaks of cancelling.`;
   let acted = false;
   try {
@@ -233,7 +237,7 @@ function addStep(r: AgentRun, line: string) {
   if (r.steps.length > 20) r.steps.splice(0, r.steps.length - 20);
 }
 
-/** Runs the tool calls of one assistant message. pause: the click that needs the tester's answer (nothing was clicked). */
+/** Runs the tool calls of one assistant message. pause: the click or choice that needs the tester's answer (nothing was clicked or chosen). */
 async function runCalls(kit: AgentKit, r: AgentRun, page: Page, content: Anthropic.MessageParam['content']): Promise<{ pause: Pending | null; finished: string | null; results: Anthropic.ToolResultBlockParam[] }> {
   const calls = (typeof content === 'string' ? [] : content).filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
   const st: { pause: Pending | null } = { pause: null };
@@ -241,7 +245,8 @@ async function runCalls(kit: AgentKit, r: AgentRun, page: Page, content: Anthrop
   const ctx: act.ActionCtx = {
     // actions.ts turns a thrown error into a "no", so a pause is noted here and returned as false; runCalls then drops the tool result.
     askOwner: async (q) => {
-      if (r.pending && r.decision !== null && r.pending.name === q.name && r.pending.page === q.page) {
+      const kind = q.kind === 'choose' ? 'choose' : undefined, option = kind ? q.option ?? '' : undefined;
+      if (r.pending && r.decision !== null && r.pending.name === q.name && r.pending.page === q.page && r.pending.kind === kind && r.pending.option === option) {
         const yes = r.decision;
         r.pending = null; r.decision = null;
         if (!yes) r.declined = true;
@@ -249,24 +254,35 @@ async function runCalls(kit: AgentKit, r: AgentRun, page: Page, content: Anthrop
         await kit.runs.update(r.id, { pending: null, decision: null, declined: r.declined === true });
         return yes;
       }
-      st.pause = { name: q.name, why: clip(q.why, 200), page: q.page };
+      // kind and option only on a choice: Firestore does not store undefined fields.
+      st.pause = { name: q.name, why: clip(q.why, 200), page: q.page, ...(kind ? { kind, option: option ?? '' } : {}) };
       return false;
     },
     log: (e) => {
-      const name = `"${clip(String(e.name ?? ''), 80)}"`;
+      const name = what(e.name, e.option), choice = 'option' in e;
       if (e.kind === 'look') { const at = `Looked at ${e.page}`; if (r.steps.filter((s) => s.startsWith('Looked at ')).at(-1) !== at) addStep(r, at); }
       else if (e.kind === 'click') addStep(r, `Clicked ${name}`);
+      else if (e.kind === 'choose') addStep(r, `Chose ${name}`);
       else if (e.kind === 'wait') addStep(r, 'Waiting for you to log in');
-      else if (e.kind === 'refused' && !st.pause) addStep(r, e.why === 'login page' ? 'Waiting for you to log in' : `Did not click ${name} (${e.why === 'the owner did not allow this click' ? 'you said no' : 'not found or not clickable'})`);
+      else if (e.kind === 'refused' && !st.pause) addStep(r, e.why === 'login page' ? 'Waiting for you to log in'
+        : choice ? `Did not choose ${name} (${e.why === 'the owner did not allow this choice' ? 'you said no' : 'not found or not possible'})`
+        : `Did not click ${name} (${e.why === 'the owner did not allow this click' ? 'you said no' : 'not found or not clickable'})`);
     },
   };
   const results: Anthropic.ToolResultBlockParam[] = [];
   for (const call of calls) {   // one call per turn (disable_parallel_tool_use)
-    const input = (call.input ?? {}) as { name?: unknown; why?: unknown };
+    const input = (call.input ?? {}) as { name?: unknown; option?: unknown; why?: unknown };
     const why = typeof input.why === 'string' ? input.why : '';
     try {
       let out: string;
       if (call.name === 'look') out = await act.look(page, ctx);
+      else if (call.name === 'choose') {
+        const option = typeof input.option === 'string' ? input.option : '';
+        if (typeof input.name !== 'string' || !input.name) out = 'choose needs a name.';
+        else if (r.declined) { out = NO_MORE; addStep(r, `Did not choose ${what(input.name, option)} (you said no earlier)`); }
+        else out = await act.choose(page, input.name, option, why, ctx);
+        if (st.pause) return { pause: st.pause, finished, results };
+      }
       else if (call.name === 'click') {
         if (typeof input.name !== 'string' || !input.name) out = 'click needs a name.';
         else if (r.declined) { out = NO_MORE; addStep(r, `Did not click "${clip(input.name, 80)}" (you said no earlier)`); }

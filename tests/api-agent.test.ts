@@ -56,10 +56,10 @@ describe('API agent (no Claude Code)', () => {
     expect(req.model).toBe('claude-sonnet-5-5');
     expect(req.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
     expect(req.system[0].text).toBe('SYSTEM-TEXT');
-    expect(req.tools.map((t: { name: string }) => t.name)).toEqual(['look', 'click', 'wait', 'finish']);
+    expect(req.tools.map((t: { name: string }) => t.name)).toEqual(['look', 'click', 'choose', 'wait', 'finish']);
     expect(req.tools.every((t: { strict: boolean }) => t.strict)).toBe(true);
     expect(req).not.toHaveProperty('temperature');
-    expect(TOOLS.map((t) => t.name)).toEqual(['look', 'click', 'wait', 'finish']);
+    expect(TOOLS.map((t) => t.name)).toEqual(['look', 'click', 'choose', 'wait', 'finish']);
   });
 
   it('counts tokens and cost from the usage of every turn', async () => {
@@ -89,6 +89,20 @@ describe('API agent (no Claude Code)', () => {
     await runApiAgent({ page, system: 's', config: cfg(fc.client), ctx });
     expect(mock.confirmCount()).toBe(before);   // the final button without the owner's yes: never pressed
     expect(asked).toEqual(['Cancel Membership', 'Cancel Membership', 'Finish Cancellation']);
+  });
+
+  it('choose: the owner is asked (kind choose) before an option is chosen; a missing name is a tool error, not a choice', async () => {
+    await go(page, '/account');
+    await page.setContent('<h1>Why are you leaving?</h1><label>Reason <select id="s"><option>Pick one</option><option>Other</option></select></label>');
+    const asked: unknown[] = [];
+    const ev = events();
+    const ctx = { askOwner: async (r: unknown) => { asked.push(r); return true; }, log: (e: Record<string, unknown>) => appendFileSync(ev.file, JSON.stringify(e) + '\n') };
+    const fc = fakeClient([{ tool: 'choose', input: { name: '', option: 'Other', why: 'x' } }, { tool: 'choose', input: { name: 'Reason', option: 'Other', why: 'neutral' } }, { tool: 'finish', input: { why: 'x' } }]);
+    await runApiAgent({ page, system: 's', config: cfg(fc.client), ctx });
+    expect(asked).toEqual([{ name: 'Reason', option: 'Other', why: 'neutral', page: '/account', kind: 'choose' }]);
+    expect(await page.locator('#s').inputValue()).toBe('Other');
+    expect(ev.kinds()).toEqual(['choose', 'finish']);
+    expect(JSON.stringify(fc.requests[1]!.messages)).toContain('choose needs a name');
   });
 
   it('wait pauses and shows the page again (the owner logs in meanwhile)', async () => {

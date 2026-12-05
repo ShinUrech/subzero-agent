@@ -71,13 +71,13 @@ describe('the hosted cancel agent in the page', () => {
   it('says what really happens before it starts; the footer says the agent asks before every click that is not plain navigation', async () => {
     const { p } = await openApp();
     await p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
-    expect(await modal(p).locator('p.note').textContent()).toBe('Subzero can do it for you. A browser opens here and you log in to Netflix yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one. The browser is run for Subzero by Browserbase. Browserbase makes no video of it, and it is closed when the agent is done, or after 20 minutes at the latest. The agent is an AI model from Anthropic: it sees the names of the buttons and links on each page, never your password. Subzero keeps a short list of the pages it opened and the buttons it clicked. Or do it yourself with a short checklist.');
+    expect(await modal(p).locator('p.note').textContent()).toBe('Subzero can do it for you. A browser opens here and you log in to Netflix yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one, and before it chooses any option, such as a reason in a cancel survey. It cannot type anything. The browser is run for Subzero by Browserbase. Browserbase makes no video of it, and it is closed when the agent is done, or after 20 minutes at the latest. The agent is an AI model from Anthropic: on each page it sees the names of the buttons, links and options and the headings and short messages, which can include your name or plan. It never sees your password or anything you type. Subzero keeps a short list of the pages it opened, the buttons it clicked and the options it chose. Or do it yourself with a short checklist.');
     for (const b of ['Yes, cancel it for me', "I'll do it myself", 'No, keep it']) await expect.poll(() => p.getByRole('button', { name: b }).count()).toBe(1);
     expect(await p.locator('#foot').textContent()).toContain('Prototype: the agent asks you before every click that is not plain navigation. Ads are simulated and payments are in test mode.');
     await p.context().close();
     const k = await openApp({ agentBy: 'Kernel' });   // Kernel deletes an idle browser about 5 minutes after the page stops showing it
     await k.p.locator('.row').first().getByRole('button', { name: 'Cancel' }).click();
-    expect(await modal(k.p).locator('p.note').textContent()).toContain('The browser is run for Subzero by Kernel. Kernel makes no video of it, and it is closed when the agent is done, or about 5 minutes after you close this page. The agent is an AI model from Anthropic: it sees the names of the buttons and links on each page, never your password. Subzero keeps a short list of the pages it opened and the buttons it clicked. Or do it yourself');
+    expect(await modal(k.p).locator('p.note').textContent()).toContain('The browser is run for Subzero by Kernel. Kernel makes no video of it, and it is closed when the agent is done, or about 5 minutes after you close this page. The agent is an AI model from Anthropic: on each page it sees the names of the buttons, links and options and the headings and short messages, which can include your name or plan. It never sees your password or anything you type. Subzero keeps a short list of the pages it opened, the buttons it clicked and the options it chose. Or do it yourself');
     await k.p.context().close();
     const off = await openApp({ agent: false });
     await expect.poll(() => off.p.locator('#foot').textContent()).toContain('Prototype: Subzero does not cancel anything for you. Ads are simulated and payments are in test mode.');
@@ -125,6 +125,27 @@ describe('the hosted cancel agent in the page', () => {
     await p.context().close();
   });
 
+  it('a choice to allow (a reason in a cancel survey) says what will be chosen; "Yes, choose it" sends approve true', async () => {
+    const { p, calls } = await openApp({ script: {
+      step: [{ body: view('awaiting_approval', { pending: { name: 'Reason', option: 'Too expensive', kind: 'choose', why: 'The survey needs a reason.', page: '/survey' } }) },
+        { body: view('awaiting_approval', { pending: { name: 'I understand', option: '', kind: 'choose', why: 'Required.', page: '/survey' } }) }],
+      decision: [{ body: view('running') }, { body: view('declined') }],
+    } });
+    await toLogin(p);
+    await p.getByRole('button', { name: 'Start the agent' }).click();
+    await expect.poll(() => title(p).textContent()).toBe('The agent wants to choose "Too expensive" in "Reason"');
+    expect(await modal(p).innerText()).toContain('The survey needs a reason.');
+    expect(await modal(p).innerText()).toContain('Allow this choice?');
+    expect(await p.getByRole('button', { name: 'Yes, click it' }).count()).toBe(0);
+    await p.getByRole('button', { name: 'Yes, choose it' }).click();
+    await expect.poll(() => title(p).textContent()).toBe('The agent wants to choose "I understand"');
+    expect(calls.find((c) => c.action === 'decision')).toEqual({ action: 'decision', id: 'a1', approve: true });
+    await p.getByRole('button', { name: 'No, stop' }).click();
+    await expect.poll(() => title(p).textContent()).toBe('Stopped');
+    expect(await modal(p).innerText()).toContain('You allowed at least one click or choice');
+    await p.context().close();
+  });
+
   it('"No, stop" sends approve false; the run ends as declined and nothing is marked', async () => {
     const { p, events, calls } = await openApp({ script: {
       step: [{ body: view('awaiting_approval', { pending: { name: 'Cancel membership', why: 'Ends the plan.', page: '/account' } }) }, { body: view('declined') }],
@@ -136,7 +157,7 @@ describe('the hosted cancel agent in the page', () => {
     await expect.poll(() => title(p).textContent()).toBe('Stopped');
     expect(calls.find((c) => c.action === 'decision')).toEqual({ action: 'decision', id: 'a1', approve: false });
     expect(calls.map((c) => c.action)).toEqual(['start', 'go', 'step', 'decision']);   // no step after the no
-    expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click. Check the Netflix account page if you want to be sure it is still active.');
+    expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click or choice. Check the Netflix account page if you want to be sure it is still active.');
     expect(types(events)).toContain('agent_declined');
     expect(await p.locator('.row').first().innerText()).not.toContain('Cancelled');
     await p.context().close();
@@ -150,7 +171,7 @@ describe('the hosted cancel agent in the page', () => {
     expect(calls.map((c) => c.action)).toEqual(['start', 'stop']);
     expect(calls[1]).toEqual({ action: 'stop', id: 'a1' });
     expect(types(events)).toContain('agent_declined');
-    expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click. Check the Netflix account page if you want to be sure it is still active.');
+    expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click or choice. Check the Netflix account page if you want to be sure it is still active.');
     await p.getByRole('button', { name: 'OK' }).click();
     await modal(p).locator('h2', { hasText: 'About cancelling' }).waitFor();
     await p.getByRole('button', { name: 'Skip' }).click();
