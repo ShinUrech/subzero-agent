@@ -49,7 +49,7 @@ describe('"Delete my data": a request to the team, never an automatic deletion',
     verified = new Set();
     const { deps, store, setNow } = mk();
     await handleSession(req({ contactOk: true }), deps);
-    await store.putSubs('u1', [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: null, manual: false, cancelled: false, how: null, hint: null, cancelUrl: null }]);
+    await store.putSubs('u1', [{ name: 'Netflix', amount: 18.9, cycle: 'month', currency: 'CHF', lastCharge: null, manual: false, cancelled: false, sample: false, how: null, hint: null, cancelUrl: null }]);
     expect((await handleContact(req({ kind: 'deletion' }, null), deps)).status).toBe(401);
     const first = await (await handleContact(req({ kind: 'deletion' }), deps)).json() as Record<string, unknown>;
     expect(first).toEqual({ ok: true, requestedAt: NOW, already: false });
