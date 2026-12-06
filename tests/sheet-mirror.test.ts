@@ -93,12 +93,22 @@ describe('product answers in the pilot sheet', () => {
     const r = rows.get(sheetId('u1'))!;
     expect(r).toMatchObject({ t1_privacy: 'continued', t1_choice: 'own', t1_rows_read: 84, t1_rows_sent: 84, t1_kind: 'scan', t1_opened_rows: true, t1_redacted: 'name 2, iban 1', t1_ocr: true, t1_name_in_text: true, t1_series: '', t1_unticked: '' });
     for (const k of Object.keys(r)) expect(COLUMNS).toContain(k);
-    // the sample statement (no holder data: nothing removed), then stopped: the stop wins and the redactor cells are emptied (a stop carries none of them).
-    // t1_choice stays 'own': they already sent their own statement once (the study's H1 asks whether they did at all; since Dec 2026)
+    // Dec 2026: the t1_ cells describe the screen the privacy questions were answered on; without answers, the first own screen. A later sample
+    // screen and a stopped one do not replace it; mvp_reviews lists every screen in order.
     await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'review', rows_read: 60, rows_sent: 60, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
-    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_choice: 'own', t1_redacted: '', t1_ocr: false, t1_name_in_text: false });
     await send(deps, 'privacy_review', { anon_mode: 'clean', stopped: true, sample: false, variant: 'review' });
-    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'stopped', t1_choice: 'own', t1_redacted: '', t1_ocr: '', t1_name_in_text: '', t1_rows_read: '' });
+    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'continued', t1_choice: 'own', t1_rows_read: 84, t1_redacted: 'name 2, iban 1', t1_ocr: true, t1_name_in_text: true,
+      mvp_reviews: 'own scan 84 rows: name 2, iban 1 (continued); sample csv 60 rows: nothing removed (continued); own (stopped)', mvp_reviews_own: 2 });
+  });
+
+  it('the t1_ cells follow the screen the privacy questions were answered on, not the first or the last one', async () => {
+    const { sheet, rows } = fakeSheet(), { deps } = mk(sheet);
+    await handleSession(post({}), deps);
+    await send(deps, 'privacy_review', { anon_mode: 'clean', stopped: true, sample: false, variant: 'summary', asked: true });   // an own statement, stopped: the questions were shown, not answered
+    await send(deps, 'm_privacy', { l_priv_trust: 2, variant: 'summary', anon_mode: 'clean' });                    // answered on the next screen (sent just before its privacy_review)
+    await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'summary', rows_read: 300, rows_sent: 300, kind: 'pdf', sample: false, opened_rows: false, redacted: 'name 5', ocr: false, name_in_text: false, holder_auto: true, asked: true });
+    await send(deps, 'privacy_review', { anon_mode: 'clean', variant: 'summary', rows_read: 60, rows_sent: 60, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false });
+    expect(rows.get(sheetId('u1'))).toMatchObject({ t1_privacy: 'continued', t1_rows_read: 300, t1_kind: 'pdf', t1_redacted: 'name 5', t1_holder_auto: true, trust_device: 2, mvp_reviews_own: 2 });
   });
 
   it('reads of the sample statement are counted, and one own read makes t1_choice own (even if a sample was read after)', () => {

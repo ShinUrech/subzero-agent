@@ -143,7 +143,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await strip(p).locator('[data-q=l_priv_see]').getByRole('radio', { name: /^3, / }).check();
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();       // sends the strip's answers too (it has no button of its own, Dec 2026)
     await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_understand: 5, l_priv_trust: 4, l_priv_see: 3, variant, anon_mode: 'clean' }]);
-    await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false }]);   // through the real cleanProps
+    await expect.poll(() => of(w, 'privacy_review')).toEqual([{ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false, asked: true }]);   // through the real cleanProps; asked: this screen showed the privacy questions
     await p.locator('.adframe').waitFor();
     expect(w.audits).toHaveLength(1);                                          // the redacted statement, as one string, marked clean
     expect(Object.keys(w.audits[0]!.body)).toEqual(['statement']);

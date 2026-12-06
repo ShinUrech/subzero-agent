@@ -121,6 +121,8 @@ const MVP: Field[] = [
   f('mvp_subs', 'str', 'product: the saved subscription list as it is now (from Dec 2026): name price currency/cycle (statement | sample | added by hand, cancelled, still charged); every read and every row added by hand, not only the first read (subs_found)', 2000),
   f('mvp_subs_count', 'num', 'product: rows on the saved list now'),
   f('mvp_subs_manual', 'num', 'product: rows on the saved list that were added by hand'),
+  f('mvp_reviews', 'str', 'product: every privacy screen (personal details removed on the device first) in order: own or sample, file kind, rows, what was removed, continued or stopped (from Dec 2026; the t1_ columns describe the screen the privacy questions were answered on)', 1000),
+  f('mvp_reviews_own', 'num', 'product: privacy screens of own statements (not the sample)'),
 ];
 
 export const FIELDS: Field[] = [...PILOT, ...QUESTIONS, ...MVP];

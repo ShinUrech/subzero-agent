@@ -413,15 +413,19 @@
     finally { if (!sample) { holderName = ''; const f = $('f-name'); if (f) f.value = ''; } }   // used: the name is not kept, not even in the field
     if (st.text.length > MAX_STATEMENT) { close(); auditErr = 'That statement is too long to send (150,000 characters at most). Use a shorter period or fewer files.'; return render(); }
     let opened = false, strip = null;
+    // asked: true on this screen's privacy_review when it showed the privacy questions (asked once, until answered), so the sheet knows which screen
+    // the answers are about (src/experiment/sheet-row.ts, Dec 2026). The strip stays empty when the moment was answered before.
+    const asked0 = () => !!(strip && strip.childElementCount);
     const send = h('button', { onclick: () => {
+      const asked = asked0();                    // this screen showed the privacy questions (before flush: the strip may change once sent)
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
-      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
+      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto, ...(asked ? { asked: true } : {}) });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
       SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
-      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant() }); close(); } }, 'Stop, send nothing')));
+      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { const asked = asked0(); if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant(), ...(asked ? { asked: true } : {}) }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 

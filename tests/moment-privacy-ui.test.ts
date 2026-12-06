@@ -265,7 +265,7 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
       await expect.poll(() => mp(events)).toEqual([{ l_priv_trust: 4, variant, anon_mode: 'clean' }]);
       await p.locator('.adframe').waitFor();
       const props = pr(events);
-      expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true, holder_auto: expect.any(Boolean) }]);
+      expect(props).toEqual([{ anon_mode: 'clean', variant, rows_read: 8, rows_sent: 8, kind: 'csv', sample: false, opened_rows: variant === 'review', redacted: 'account 1, name 2', ocr: false, name_in_text: true, holder_auto: expect.any(Boolean), asked: true }]);   // asked: the screen showed the privacy questions
       expect(Object.keys(props[0]!).length).toBeLessThanOrEqual(12);
       expect(audits).toHaveLength(1);
       const a = audits[0]!;
@@ -290,12 +290,12 @@ describe('the redacted review screen (opt-in): same in both variants apart from 
       await review(p);
       await p.getByRole('button', { name: 'Stop, send nothing' }).click();
       await p.locator('#veil').waitFor({ state: 'hidden' });
-      expect(pr(events)).toEqual([{ anon_mode: 'clean', stopped: true, sample: true, variant }]);
+      expect(pr(events)).toEqual([{ anon_mode: 'clean', stopped: true, sample: true, variant, asked: true }]);
       expect(audits).toHaveLength(0);
       await review(p);
       await p.getByRole('button', { name: 'Find my subscriptions' }).click();
       await p.locator('.adframe').waitFor();
-      expect(pr(events)[1]).toEqual({ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false });
+      expect(pr(events)[1]).toEqual({ anon_mode: 'clean', variant, rows_read: 57, rows_sent: 57, kind: 'csv', sample: true, opened_rows: false, redacted: '', ocr: false, name_in_text: false, holder_auto: false, asked: true });   // not answered on the first screen: asked again
       expect(Object.keys(audits[0]!.body)).toEqual(['statement']);
       expect(audits[0]!.headers['x-anon-mode']).toBe('clean');
       await p.context().close();

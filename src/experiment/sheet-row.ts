@@ -66,7 +66,7 @@ const MANAGED = [...new Set([
   'mvp_own_reads', 'mvp_sample_reads', 'mvp_read_seconds', 'mvp_ai_cost_usd', 'mvp_read_errors', 't1_attempts', 't1_error',
   'mvp_ads_started', 'mvp_ads_finished', 'mvp_offers_shown', 'mvp_offer_clicks', 'mvp_checkouts_started', 'mvp_checkouts_cancelled',
   'mvp_agent_runs', 'mvp_agent_finished', 'mvp_agent_last', 'mvp_agent_minutes', 'mvp_agent_cost_usd',
-  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total', 'email', 'mvp_contact_ok', 'mvp_subs', 'mvp_subs_count', 'mvp_subs_manual',
+  'ref', 'device', 't1_files', 't1_seconds', 't2_seconds', 't3_seconds', 'minutes_total', 'email', 'mvp_contact_ok', 'mvp_subs', 'mvp_subs_count', 'mvp_subs_manual', 'mvp_reviews', 'mvp_reviews_own',
 ])];
 
 /** The guess, in the option ids of the pilot's subs_count / subs_spend (same question, asked as a number in the product). */
@@ -91,7 +91,7 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[], subs: readonl
     mvp_price_chf: PRICE_CHF[user.arm],
   });
   for (const [type, keys] of Object.entries(COPY)) { const p = last(type); if (p) for (const k of keys) if (k in p) rec[k] = p[k]; }
-  for (const [type, map] of Object.entries(RENAME)) { const p = last(type); if (p) for (const [k, col] of Object.entries(map)) if (k in p) rec[col] = p[k]; }
+  for (const [type, map] of Object.entries(RENAME)) { if (type === 'privacy_review') continue; const p = last(type); if (p) for (const [k, col] of Object.entries(map)) if (k in p) rec[col] = p[k]; }   // privacy_review: below
   // t1_bank: the bank of the user's own statement, from the latest results answer about one (answers about the made-up sample statement do not count;
   // the page no longer asks it there since Dec 2026)
   const bank = [...ev].reverse().find((e) => e.type === 'm_results' && e.props.sample !== true && typeof e.props.statement_bank === 'string');
@@ -105,10 +105,28 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[], subs: readonl
 
   // the privacy review (only on the opt-in "remove my details first" way): the last time it was shown, continued or stopped
   const review = latest('privacy_review');
-  if (review) {
-    rec.t1_privacy = review.stopped === true ? 'stopped' : 'continued';
-    if (typeof review.sample === 'boolean') rec.t1_choice = review.sample ? 'sample' : 'own';
+  if (review && typeof review.sample === 'boolean') rec.t1_choice = review.sample ? 'sample' : 'own';
+  // The privacy screen's details (t1_rows_read, t1_redacted, t1_name_in_text, ..., t1_privacy) describe the screen the privacy questions were answered on
+  // (they are asked once, on the first screen: the A/B compares those answers with what that screen showed), so they match l_priv_* and trust_device.
+  // That is the last screen marked asked: true (it showed the questions; Dec 2026), or for older events the screen closest in time to the answers; without
+  // answers, the first screen of an own statement, else the first screen (before Dec 2026: the latest screen).
+  const screens = ev.filter((e) => e.type === 'privacy_review');
+  const answeredAt = ev.find((e) => e.type === 'm_privacy' && e.props.skipped !== true)?.ts;
+  const asked = screens.filter((e) => e.props.asked === true);
+  const rated = answeredAt == null || !screens.length ? screens.find((e) => e.props.sample === false) ?? screens[0]
+    : asked.length ? asked[asked.length - 1]
+    : screens.reduce((a, b) => (Math.abs(b.ts - answeredAt) < Math.abs(a.ts - answeredAt) ? b : a));
+  if (rated) {
+    for (const [k, col] of Object.entries(RENAME.privacy_review!)) if (k in rated.props) rec[col] = rated.props[k];
+    rec.t1_privacy = rated.props.stopped === true ? 'stopped' : 'continued';
   }
+  // every privacy screen in order (Dec 2026), so a second or third statement is in the sheet too: "own csv 721 rows: name 39, iban 16 (continued)"
+  rec.mvp_reviews = screens.map(({ props: p }) => {
+    const what = [p.sample === true ? 'sample' : p.sample === false ? 'own' : 'statement', typeof p.kind === 'string' ? p.kind : '', typeof p.rows_read === 'number' ? p.rows_read + ' rows' : ''].filter(Boolean).join(' ');
+    const removed = typeof p.redacted === 'string' ? ': ' + (p.redacted || 'nothing removed') : '';
+    return what + removed + ' (' + (p.stopped === true ? 'stopped' : 'continued') + ')';
+  }).join('; ');
+  rec.mvp_reviews_own = screens.filter((e) => e.props.sample === false).length;
   // own statement or the sample, from every read of either way (x-statement, recorded with statement_read since Dec 2026): own as soon as one own
   // statement was read, as the pilot's t1_choice (the study's main measure: did they trust Subzero with their real statement?)
   const isSample = (p: EventProps) => p.statement != null ? p.statement === 'sample' : p.sample === true, isOwn = (p: EventProps) => p.statement != null ? p.statement === 'own' : p.sample === false;   // x-statement, or x-sample (a boolean) from the page's other mark
