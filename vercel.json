@@ -4,6 +4,9 @@
   "buildCommand": "node build/stamp.mjs",
   "installCommand": "npm install --omit=dev --ignore-scripts",
   "cleanUrls": true,
+  "redirects": [
+    { "source": "/DOCS", "destination": "/docs", "permanent": false }
+  ],
   "functions": {
     "api/audit.ts": {
       "maxDuration": 60,
