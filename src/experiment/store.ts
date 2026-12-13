@@ -4,8 +4,8 @@ import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
  * contactOk / contactAt: the optional "You may e-mail me about Subzero later" box at sign-up, and when it was ticked.
  * emailVerified: the `email_verified` claim of the latest login token seen (Firebase's verification e-mail is sent at sign-up; nothing is blocked without it).
  * emailInSheet: the account was made with the sign-up text that says the study sheet's copy has the e-mail address (Dec 2026); only then is it copied there.
- * contactEmail: the address the person typed at the end of the questions (the "contact" moment, Dec 2026: the test has no accounts, so no login e-mail),
- *   with contactOk / contactAt from the box next to it; the address is not in the event log.
+ * contactEmail: only on accounts of the account-less test (Dec 2026): the address typed at its end, with contactOk / contactAt from the box next to it. Nothing writes it
+ *   any more; it is still read (the sheet's e-mail column, the list of people who agreed to be e-mailed) so that those answers are not lost.
  * deletionRequestedAt: when the account asked the team to delete its data ("Delete my data"); the team deletes by hand, nothing is deleted automatically.
  */
 export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; contactEmail?: string; emailInSheet?: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
@@ -37,8 +37,6 @@ export interface Store {
   findByStripeSubscription(subscription: string): Promise<UserDoc | null>;
   /** The login token says the e-mail address was confirmed (or no longer is). */
   setEmailVerified(uid: string, value: boolean): Promise<void>;
-  /** The e-mail address typed in the "contact" moment and the "you may e-mail me" box next to it (the latest answer wins). */
-  setContactEmail(uid: string, email: string, contactOk: boolean, at: number): Promise<void>;
   /** Records the account's deletion request once (later calls return the first one, created: false) and marks the account. Never deletes anything. */
   requestDeletion(r: DeletionRequest): Promise<{ at: number; created: boolean }>;
   allDeletionRequests(): Promise<DeletionRequest[]>;
@@ -101,7 +99,6 @@ export class MemoryStore implements Store {
   async findByStripeSubscription(id: string) { return [...this.users.values()].find((u) => u.stripeSubscription === id) ?? null; }
   async setFinal(uid: string, at: number) { const u = this.users.get(uid); if (u) u.finalAt = at; }
   async setEmailVerified(uid: string, v: boolean) { const u = this.users.get(uid); if (u) u.emailVerified = v; }
-  async setContactEmail(uid: string, email: string, contactOk: boolean, at: number) { const u = this.users.get(uid); if (u) { u.contactEmail = email; u.contactOk = contactOk; if (contactOk) u.contactAt = at; } }
   async requestDeletion(r: DeletionRequest) {
     const have = this.deletions.get(r.uid);
     if (have) return { at: have.at, created: false };

@@ -141,7 +141,7 @@
       el('p', { class: 'ins-note' }, 'Only active subscriptions. Dates are projected from the last charge' + (model.approx ? '; yearly ones without a known date are spread over the months.' : '.')), table);
 
     host.replaceChildren(
-      ...(ctx.note ? [el('p', { class: 'ins-note ins-cur' }, ctx.note)] : []),   // (replaceChildren would print a bare false) e.g. rows in another currency left out (app.js): amounts are only added up within one currency
+      ctx.note ? el('p', { class: 'ins-note ins-cur' }, ctx.note) : false,   // e.g. rows in another currency left out (app.js): amounts are only added up within one currency
       el('div', { class: 'ins-tiles' },
         tile('Per month', money(perMonth), active.length + (active.length === 1 ? ' subscription' : ' subscriptions')),
         tile('Per year', money(perMonth * 12), 'if nothing changes'),

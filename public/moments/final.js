@@ -1,12 +1,12 @@
 // Moment "final": the final feedback, 11 optional questions about Subzero as a whole (ids and wording from study-questions.json).
-// Hooks in app.js: the dashboard card "Give feedback" and the end of the first cancellation, SZMoments.run('final', { early: true, logout }); and the mandatory gate,
+// Hooks in app.js: the "Final feedback" entry in the account area, the dashboard card "Give feedback" and the end of the first cancellation, SZMoments.run('final', { early: true, logout }); and the mandatory gate,
 // SZMoments.run('final', { forced: true, logout }) while SZMoments.finalRequired() (the server's FINAL_SURVEY_FORCE_FROM has passed and it is not answered).
 // Event m_final: { l_easy?, l_understand?, l_needs?, l_again?: 1..5, pmf?, nps?: 0..10, data_pref?, open_one_thing?, open_worry?, followup_ok?, launch_ok?, forced: boolean }
 // (11 answers + forced = the 12 properties the server allows). An answered m_final sets finalAt on the account (server side); that lifts the gate and removes the entry.
 // Early: Send with nothing, Not now and Escape close it and record nothing (recordSkip false: the entry stays). Forced: no Skip, no Escape, Send needs at least one answer,
-// and Leave (it ends this session) is always there. A failed send keeps the screen open with a message. If the questions cannot load the moment answers 'unavailable' (the app is never locked out).
+// and Log out is always there. A failed send keeps the screen open with a message. If the questions cannot load the moment answers 'unavailable' (the app is never locked out).
 // Custom run (not the generic form) because the generic form lets a blank Send close the mandatory screen and closes on a failed send.
-// Once the answers are sent the dialog closes and the moment resolves 'answered' (then app.js asks for the e-mail address, moment "contact").
+// Once the answers are sent the dialog closes and the moment resolves 'answered'.
 // The debrief "About this test" (debrief() below, moment 'debrief') is no longer shown since Dec 2026 (the team's decision); it stays here, unused.
 (() => {
   const { h } = SZMoments;
@@ -79,7 +79,7 @@
         document.addEventListener('focusin', trap); document.addEventListener('keydown', wrap);
         const stop = () => { document.removeEventListener('focusin', trap); document.removeEventListener('keydown', wrap); };
         const finish = (out) => { if (ended) return; ended = true; stop(); closeDialog(); resolve(out); };
-        const leave = () => {                      // early: closing is not an answer. forced: Leave.
+        const leave = () => {                      // early: closing is not an answer. forced: Log out.
           if (busy) return;
           if (forced) { ended = true; stop(); closeDialog(); if (ctx.logout) ctx.logout(); resolve({ status: 'dismissed' }); } else finish({ status: 'skipped' });
         };
@@ -91,7 +91,7 @@
           const props = SZMoments.propsOf(answers);
           if (!Object.keys(props).length) {
             if (!forced) return leave();            // nothing filled in: same as closing
-            err.textContent = 'Please answer at least one question, or leave.'; return;
+            err.textContent = 'Please answer at least one question, or log out.'; return;
           }
           busy = true; sendBtn.disabled = true; err.textContent = '';
           const ok = await SZMoments.send('m_final', { ...props, forced });
@@ -108,7 +108,7 @@
           h('h2', { id: 'fin-title', tabindex: '-1' }, 'Final feedback'),
           h('p', { class: 'mm-intro' }, forced ? 'Before you go on, please answer a few. Only your answers are sent here, not your statement.' : 'Done testing? These questions are about Subzero as a whole.'),
           st.head, st.body, h('p', { class: 'note' }, forced ? 'Each question is optional, but we need at least one answer.' : 'Every question is optional.'),
-          SZMoments.foot(err, h('div', { class: 'btns' }, sendBtn, h('button', { type: 'button', class: 'ghost', onclick: leave }, forced ? 'Leave' : 'Not now'))));
+          SZMoments.foot(err, h('div', { class: 'btns' }, sendBtn, h('button', { type: 'button', class: 'ghost', onclick: leave }, forced ? 'Log out' : 'Not now'))));
         closeDialog = SZMoments.dialog(node, { wide: true, onEsc: forced ? null : leave });
       });
     },

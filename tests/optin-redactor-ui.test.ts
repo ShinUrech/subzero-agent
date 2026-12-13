@@ -8,7 +8,7 @@ import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { polyfillPdfjs, textPdf } from './helpers/anon.js';
 import { camt053, ntry, sixEntries, workbook } from './helpers/statement-files.js';
 import { momentsSession, preMarkPreview } from './helpers/moments.js';
-import { startTest } from './helpers/account.js';
+import { logOutViaChip } from './helpers/account.js';
 
 /**
  * The opt-in path of the product ("/" and the demo "/preview") with the /pilot redactor: the box "Remove my personal details on my device first" (#f-anon)
@@ -369,6 +369,19 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(seen).toEqual(['Check what leaves your device', 'Check what leaves your device']);
   });
 
+  it('log out forgets a typed name', async () => {
+    const w = await openApp(), { p } = w;
+    await optIn(p, NAME);
+    await logOutViaChip(p);
+    await p.locator('#a-email').waitFor();
+    expect(await stored(p)).not.toMatch(/Ada|Muster/);
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');
+    await p.getByRole('button', { name: 'Log in' }).click();
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();
+    await p.locator('#f-anon').check();
+    expect(await p.locator('#f-name').inputValue()).toBe('');
+    await p.context().close();
+  });
 
   it('a failed read keeps the files to try again (the name is still cleared); they go once a read worked', async () => {
     const w = await openApp({ failFirst: 'model' }), { p } = w;
@@ -405,7 +418,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.context().close();
   });
 
-  it('a session that ended (401) forgets the typed name and the files; the box goes back to its default (ticked)', async () => {
+  it('a session that ended (401) forgets the typed name and the files, like log out; the box goes back to its default (ticked)', async () => {
     const w = await openApp({ failFirst: 401 }), { p } = w;
     await optIn(p, NAME);
     await choose(p, [csv('bank.csv', OWN)]);
@@ -413,10 +426,11 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.locator('.pv').waitFor();
     await findSubs(p);
     await passAd(p);
-    await p.locator('#a-consent').waitFor();                                   // 401: the session ended, back to the start screen
+    await p.locator('#a-email').waitFor();                                     // 401: the session ended, back to log in
     expect(w.statuses).toEqual([401]);
     expect(await stored(p)).not.toMatch(/Ada|Muster/);
-    await startTest(p);
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');
+    await p.getByRole('button', { name: 'Log in' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();
     expect(await p.locator('#f-anon').isChecked()).toBe(true);
     expect(await p.locator('.files li').count()).toBe(0);
@@ -452,7 +466,8 @@ describe('opt-in with the redactor on /preview (no backend)', () => {
     await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
     await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
     await p.goto(base + '/preview');
-    await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
+    await p.getByRole('button', { name: 'Fill it in' }).click();
+    await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
     const name = 'Zelda Quixotefield';
     const own = 'Kontoinhaber;' + name + '\nIBAN;' + IBAN + '\nDate,Description,Amount\n' + ['2026-01', '2026-02', '2026-03'].flatMap((m) => [`${m}-14,NETFLIX.COM,-18.90`, `${m}-20,SPOTIFY,-12.95`]).join('\n') + '\n';

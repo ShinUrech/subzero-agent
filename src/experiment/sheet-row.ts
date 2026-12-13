@@ -4,9 +4,9 @@
  * the next one, and `npm run sheet:sync-mvp` can rewrite every row from Firestore. Every column the product writes is sent on every write
  * (empty when there is nothing), so a cell never keeps a value the account no longer has.
  * Firestore stays the source of truth; the sheet is a copy for reading. Never in the row: the Firebase uid (the row id is a one-way hash of it), statement
- * content. The e-mail address in the row: since Dec 2026 (no accounts) the one typed at the end of the questions (user.contactEmail, moment "contact");
- * before, the login address of accounts made with the sign-up text that said so (user.emailInSheet), and of /testing accounts (ref = testing);
- * older accounts were told "without my e-mail address", so theirs stays out. mvp_contact_ok
+ * content. The account's e-mail address is in the row when the account was made with the sign-up text that says so (user.emailInSheet, the team's
+ * decision, Dec 2026; /privacy says so too), and for /testing accounts (ref = testing, no address or a made-up one); older accounts were told "without my
+ * e-mail address", so theirs stays out. Accounts of the account-less test (Dec 2026) have the address they typed at the end (user.contactEmail). mvp_contact_ok
  * says whether the person agreed to be contacted (the sign-up box "you may email me", or a follow-up chat / "tell me at launch" in the final
  * feedback): only those may be e-mailed.
  */
@@ -26,10 +26,10 @@ export const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('su
 // The offer and checkout steps and the end of an agent run rewrite the row too (pricing and cancelling behaviour); ads and offer_shown come often, so they
 // are only counted on the next write.
 export const SHEET_EVENT_TYPES = new Set(['m_signup', 'guess', 'guess_result', 'statement_read', 'privacy_review', 'm_privacy', 'm_results', 'habits', 'm_cancel', 'm_sample', 'm_price', 'survey', 'm_final', 'checkout_completed',
-  'offer_clicked', 'checkout_started', 'checkout_cancelled', 'agent_run', 'statement_failed', 'visit', 'm_contact']);
+  'offer_clicked', 'checkout_started', 'checkout_cancelled', 'agent_run', 'statement_failed', 'visit']);
 
 /** Moment id -> its event type, for mvp_skipped (same ids as src/experiment/moments.ts). */
-const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['sample', 'm_sample'], ['price', 'm_price'], ['final', 'm_final'], ['contact', 'm_contact']];
+const MOMENT_TYPE: [string, string][] = [['signup', 'm_signup'], ['guess', 'guess'], ['privacy', 'm_privacy'], ['results', 'm_results'], ['habits', 'habits'], ['cancel', 'm_cancel'], ['sample', 'm_sample'], ['price', 'm_price'], ['final', 'm_final']];
 
 const COPY: Record<string, string[]> = {
   m_signup: ['occupation', 'age', 'country', 'banks', 'tracking', 'unwanted_charge', 'comfort_pre'],
@@ -221,7 +221,7 @@ export function mvpRow(user: UserDoc, events: readonly EventDoc[], subs: readonl
 
   // the e-mail (accounts that signed up under the text that says so, and made-up /testing accounts), and whether it may be used: the sign-up box (user.contactOk) or follow-up /
   // launch in the final feedback (latest answer)
-  // since Dec 2026 (no accounts): the address typed at the end of the questions (contactEmail), whatever the box next to it says (the team's decision)
+  // accounts of the account-less test (Dec 2026) gave their address at the end of the questions (contactEmail): kept, whatever the box next to it said
   if (user.contactEmail) rec.email = user.contactEmail;
   else if (user.emailInSheet === true || rec.ref === 'testing') rec.email = user.email;
   rec.mvp_contact_ok = user.contactOk === true || final?.followup_ok === true || final?.launch_ok === true;

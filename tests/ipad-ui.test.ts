@@ -49,7 +49,8 @@ async function open(device: BrowserContextOptions, path = '/preview', init?: () 
   return { p, errors };
 }
 async function toDashboard(p: Page) {
-  await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
+  await p.getByRole('button', { name: 'Fill it in' }).click();
+  await p.getByRole('button', { name: 'Log in' }).click();
   await p.locator('.drop').waitFor();
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
   const file = join(tmpdir(), `fake-ipad-${Date.now()}.csv`);
@@ -83,11 +84,12 @@ const fits = async (p: Page, where: string) => {
 
 describe('the product on an iPad', () => {
   for (const [name, device] of SIZES) {
-    it(`${name}: start, upload, list, cancel sheet, checklist and add form fit; no page scrolls sideways`, async () => {
+    it(`${name}: login, upload, list, cancel sheet, checklist, account sheet and add form fit; no page scrolls sideways`, async () => {
       const { p, errors } = await open(device);
       await p.locator('.authform').waitFor();
-      await noSideways(p, 'start');
-      await p.locator('#a-consent').check(); await p.getByRole('button', { name: 'Test the Subzero MVP' }).click();
+      await noSideways(p, 'login');
+      await p.getByRole('button', { name: 'Fill it in' }).click();
+      await p.getByRole('button', { name: 'Log in' }).click();
       await p.locator('.drop').waitFor();
       await noSideways(p, 'upload');
       await p.context().close();
@@ -100,6 +102,9 @@ describe('the product on an iPad', () => {
       await fits(o.p, 'ad');
       await o.p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
       await fits(o.p, 'checklist');
+      await o.p.keyboard.press('Escape'); await o.p.locator('#veil').waitFor({ state: 'hidden' });
+      await o.p.locator('#acct .acct-chip').click();
+      await fits(o.p, 'account');
       await o.p.keyboard.press('Escape'); await o.p.locator('#veil').waitFor({ state: 'hidden' });
       await o.p.getByRole('button', { name: '+ Add a subscription' }).click();
       await fits(o.p, 'add a subscription');

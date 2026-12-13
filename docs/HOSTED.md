@@ -10,7 +10,7 @@ Rules of the pricing experiment: `docs/EXPERIMENT.md`.
 4. Every ad shows "Remove ads for CHF X a month" -> straight to Stripe Checkout (TEST card 4242 4242 4242 4242, hinted on Stripe's page) -> ads off, until the Stripe subscription is cancelled or stays unpaid (then ads come back). The optional price questions come after the offer is decided, whether the account pays, leaves the checkout, finds the checkout not available, or keeps the ads; once per account (`docs/MOMENTS.md`, section 6).
 
 ## Setup checklist (what only you can do)
-1. **Firebase**: create a project; Authentication -> **Anonymous** on (the test has no accounts since Dec 2026; without it a made-up e-mail login stands in, so keep Email/Password on too); Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).
+1. **Firebase**: create a project; Authentication -> Email/Password on (the accounts) and **Anonymous** on (only for `/testing`, the guest session; without it a made-up `guest-…@example.com` login stands in); Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).
    Project settings -> Web API key = `FIREBASE_WEB_API_KEY`. Service accounts -> generate a key; paste the JSON as one line into `FIREBASE_SERVICE_ACCOUNT` (never commit it).
 2. **Stripe (test mode)**: `STRIPE_SECRET_KEY=sk_test_... npm run stripe:setup` creates the product and three CHF monthly prices and prints `STRIPE_PRICE_P290`, `_P390`, `_P590`.
    Add a webhook endpoint `https://<your-site>/api/stripe-webhook` for the events `checkout.session.completed`, `customer.subscription.deleted` and `customer.subscription.updated`; its signing secret is `STRIPE_WEBHOOK_SECRET`.

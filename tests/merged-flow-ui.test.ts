@@ -4,11 +4,11 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page, type Route } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { handleContact, handleEvent, handleResults, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
+import { handleEvent, handleResults, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
 import { PRICE_CHF } from '../src/experiment/plans.js';
 import { MemoryStore } from '../src/experiment/store.js';
 import { gotoStep, lastStep } from './helpers/steps.js';
-import { hasFinalEntry, startTest } from './helpers/account.js';
+import { accountText, hasFinalEntry, openFinalEntry } from './helpers/account.js';
 
 /**
  * The merged product, end to end (docs/MOMENTS.md, docs/STUDY.md): every moment is live, the page talks to the REAL handlers of src/experiment/handlers.ts
@@ -39,7 +39,7 @@ const ADMIN = 'team-code';
 
 interface Audit { body: Record<string, unknown>; headers: Record<string, string> }
 interface World { p: Page; store: MemoryStore; deps: Deps; clock: { now: number }; audits: Audit[]; mine: () => { type: string; props: Record<string, unknown> }[] }
-/** A fresh server (in memory) and a page whose /api/session, /api/event, /api/subs, /api/contact and /api/results are answered by the real handlers. */
+/** A fresh server (in memory) and a page whose /api/session, /api/event, /api/subs and /api/results are answered by the real handlers. */
 async function openWorld(env: Deps['env'], startMs: number): Promise<World> {
   const store = new MemoryStore(() => 0.5), clock = { now: startMs }, audits: Audit[] = [];
   const deps: Deps = { store, now: () => clock.now, env: { ADMIN_CODE: ADMIN, ...env }, fetch: async () => new Response('{}', { status: 500 }), verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: 'ada@example.org' } : null) };
@@ -57,14 +57,15 @@ async function openWorld(env: Deps['env'], startMs: number): Promise<World> {
   await p.route('**/api/session', via(handleSession));
   await p.route('**/api/event', via(handleEvent));
   await p.route('**/api/subs', via(handleSubs));
-  await p.route('**/api/contact', via(handleContact));   // the e-mail address at the end (moment contact, Dec 2026)
   await p.route('**/api/audit', (r) => { audits.push({ body: JSON.parse(r.request().postData() ?? '{}'), headers: r.request().headers() }); return r.fulfill(ok({ currency: 'CHF', stats: { seconds: 3 }, subs: SUBS })); });
   await p.route('**/api/checkout', (r) => r.fulfill(ok({ url: `${base}/?checkout=cancel` })));   // the test checkout is left without paying
   await p.goto(base);
   return { p, store, deps, clock, audits, mine: () => store.events.filter((e) => e.uid === 'u1').map((e) => ({ type: e.type, props: e.props })) };
 }
-/** The start screen (Dec 2026: no account): the consent box and "Test the Subzero MVP". */
-const signUp = (p: Page) => startTest(p);
+const signUp = async (p: Page) => {
+  await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
+  await p.getByRole('button', { name: 'Create account' }).click();
+};
 /** The why-the-sample question (Dec 2026): asked once, right after the guess, the first time the sample statement is picked. */
 const skipSample = async (p: Page) => { await p.locator('#modal h2', { hasText: 'Before we read the sample' }).waitFor(); await p.getByRole('button', { name: 'Skip' }).click(); };
 const of = (w: World, type: string) => w.mine().filter((e) => e.type === type).map((e) => e.props);
@@ -107,9 +108,9 @@ describe('merged flow: the whole product with every question at its moment', () 
     const w = await openWorld({}, Date.UTC(2026, 11, 2, 9, 0, 0)), { p } = w;
     await signUp(p);
 
-    // (1) signup ("About you"): first thing after the test starts, before anything else
+    // (1) signup: first thing after the account exists, before anything else
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
-    expect(await p.locator('#acct').innerHTML()).toBe('');            // no account area (Dec 2026)
+    expect(await p.locator('#acct .acct-chip').count()).toBe(1);   // the account chip is there from the start (behind the dialog; the final feedback inside it is checked below)
     await p.getByLabel('Student (Bachelor or Master)').check(); await p.getByLabel('25 to 34').check(); await p.getByLabel('Switzerland', { exact: true }).check();
     await p.getByRole('button', { name: 'Next' }).click();                     // step 2 of 2: banks, tracking, comfort before seeing Subzero
     await p.getByLabel('UBS', { exact: true }).check(); await p.getByLabel('Wise').check(); await p.getByLabel('Spreadsheet or notes').check();
@@ -204,7 +205,7 @@ describe('merged flow: the whole product with every question at its moment', () 
 
     // (7) then the final feedback, offered once by itself (early: closable, not the blocking screen)
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
-    expect(await p.getByRole('button', { name: 'Leave', exact: true }).count()).toBe(0);   // early: not the blocking screen
+    expect(await p.getByRole('button', { name: 'Log out' }).count()).toBe(0);
     const m = p.locator('#modal');
     await m.locator('[data-q=l_easy]').getByRole('radio', { name: /^5, / }).check();
     await gotoStep(p, 2);
@@ -214,17 +215,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await m.locator('[data-q=open_one_thing]').locator('textarea').fill('Cancel it for me');
     await m.locator('[data-q=followup_ok]').getByRole('checkbox').check();
     await m.getByRole('button', { name: 'Send' }).click();
-
-    // (8) last, the e-mail address (Dec 2026: no accounts): kept on the account with the box, never in the event log
-    await p.locator('#modal h2', { hasText: 'Stay in touch' }).waitFor();
-    await p.getByRole('button', { name: 'Send' }).click();
-    expect(await p.locator('#mc-err').innerText()).toContain('Type your e-mail address');
-    await p.locator('#mc-email').fill('ada@example.org'); await p.locator('#mc-ok').check();
-    await p.getByRole('button', { name: 'Send' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(of(w, 'm_contact')).toEqual([{ given: true, contact_ok: true }]);
-    expect(w.store.users.get('u1')).toMatchObject({ contactEmail: 'ada@example.org', contactOk: true });
-    expect(await p.locator('#contact-card').isHidden()).toBe(true);           // the dashboard card for it is gone too
     expect(of(w, 'm_final')).toEqual([{ l_easy: 5, pmf: 'very', nps: 9, open_one_thing: 'Cancel it for me', followup_ok: true, forced: false }]);
     expect(await hasFinalEntry(p)).toBe(false);
     expect(typeof w.store.users.get('u1')!.finalAt).toBe('number');
@@ -241,7 +232,7 @@ describe('merged flow: the whole product with every question at its moment', () 
 
     // order and once-only: every moment event exactly once, in the order of the product
     const flow = w.mine().map((e) => e.type).filter((t) => /^(m_|guess|habits|sub_verdict)/.test(t));
-    expect(flow).toEqual(['m_signup', 'guess', 'm_sample', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_cancel', 'habits', 'm_price', 'm_final', 'm_contact']);
+    expect(flow).toEqual(['m_signup', 'guess', 'm_sample', 'm_privacy', 'guess_result', 'sub_verdict', 'sub_verdict', 'sub_verdict', 'm_results', 'm_cancel', 'habits', 'm_price', 'm_final']);
     expect(of(w, 'guess')).toEqual([{ guess_count: 3, guess_chf: 40 }]);
     noStatementData(w);
 
@@ -252,9 +243,9 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.locator('#veil').isHidden()).toBe(true);
     expect(await hasFinalEntry(p)).toBe(false);
     const s = await (await handleSession(new Request('http://x/api/session', { method: 'POST', headers: { authorization: 'Bearer tok-u1' }, body: '{}' }), w.deps)).json() as { done: string[] };
-    expect(s.done.sort()).toEqual(['cancel', 'contact', 'final', 'guess', 'habits', 'price', 'privacy', 'results', 'sample', 'signup']);
+    expect(s.done.sort()).toEqual(['cancel', 'final', 'guess', 'habits', 'price', 'privacy', 'results', 'sample', 'signup']);
 
-    // (9) dashboard: the team page summaries are built from those events
+    // (8) dashboard: the team page summaries are built from those events
     const { moments } = await results(w);
     expect(moments.signup).toMatchObject({ answered: 1, occupation: { counts: { student: 1 } }, banks: { n: 1, counts: { ubs: 1, wise: 1 } } });
     expect(moments.privacy.byVariant[variant!]).toMatchObject({ answered: 1, understand: { mean: 5 }, trust: { mean: 4 }, see: { mean: 3 } });
@@ -265,18 +256,18 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.context().close();
   });
 
-  it('after FINAL_SURVEY_FORCE_FROM the final feedback is a blocking screen when the test opens; Leave always works; answering frees the session for good', async () => {
+  it('after FINAL_SURVEY_FORCE_FROM the final feedback is a blocking screen on login; Log out always works; answering frees the account for good', async () => {
     // 15 December 2026 starts at 14 December 23:00 UTC in Zurich (winter time)
     const FROM = Date.UTC(2026, 11, 14, 23, 0, 0);
     const w = await openWorld({ FINAL_SURVEY_FORCE_FROM: '2026-12-15' }, FROM - 60_000), { p } = w;
     await signUp(p);
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
     await p.getByRole('button', { name: 'Skip' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });                     // one minute before the date: no gate
-    expect(await p.locator('#modal h2', { hasText: 'Final feedback' }).count()).toBe(0);
+    await p.locator('#veil').waitFor({ state: 'hidden' });                     // one minute before the date: no gate, the entry is just there
+    expect(await hasFinalEntry(p)).toBe(true);
     expect(of(w, 'm_signup')).toEqual([{ skipped: true }]);
 
-    w.clock.now = FROM;                                                        // the date has come; the next visit says so
+    w.clock.now = FROM;                                                        // the date has come; the next login says so
     await p.reload();
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
     expect(await p.getByRole('button', { name: 'Skip' }).count()).toBe(0);
@@ -285,11 +276,12 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.locator('.row, .drop').first().evaluate((e) => !!e.closest('main')!.inert)).toBe(true);   // nothing behind the screen can be reached
     expect(of(w, 'm_final')).toEqual([]);                                      // nothing is recorded by closing attempts
 
-    await p.getByRole('button', { name: 'Leave' }).click();                    // leaving is always possible: back to the start screen
-    await p.locator('#a-consent').waitFor();
+    await p.getByRole('button', { name: 'Log out' }).click();                  // leaving is always possible
+    await p.locator('#a-email').waitFor();
     expect(await p.locator('#veil').isHidden()).toBe(true);
 
-    await signUp(p);                                                           // start again (the test's Firebase answers with the same session): the gate returns
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery');   // log in again: the gate returns
+    await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
     await gotoStep(p, 2); await p.locator('#modal [data-q=nps]').getByRole('radio', { name: '10', exact: true }).check();
     await lastStep(p); await p.getByRole('button', { name: 'Send' }).click();
@@ -349,7 +341,7 @@ describe('merged flow: the whole product with every question at its moment', () 
     await p.context().close();
   });
 
-  it('dialogs: the final feedback card is a button (price questions first when not asked yet), Escape returns focus to it, and the strip is sent with the screen', async () => {
+  it('dialogs: the final feedback entry is a button (price questions first when not asked yet), Escape returns focus to it, and the strip is sent with the screen', async () => {
     const w = await openWorld({}, Date.UTC(2026, 11, 2, 9, 0, 0)), { p } = w;
     await signUp(p);
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
@@ -357,6 +349,14 @@ describe('merged flow: the whole product with every question at its moment', () 
     expect(await p.locator('#modal').getAttribute('aria-modal')).toBe('true');
     await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
+    await p.locator('#acct .acct-chip').focus(); await p.keyboard.press('Space');   // a real button: Space opens the account sheet
+    await p.getByRole('button', { name: 'Final feedback' }).focus(); await p.keyboard.press('Enter');
+    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // never cancelled: the price questions come first (Dec 2026)
+    await p.keyboard.press('Escape');
+    await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
+    await p.keyboard.press('Escape');                                            // early: a skip that is not remembered
+    await p.locator('#veil').waitFor({ state: 'hidden' });
+    expect(await p.evaluate(() => document.activeElement?.className)).toBe('acct-chip');   // closing the early final feedback gives the focus back to the chip
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.getByRole('button', { name: 'Skip' }).click();
     await skipSample(p);
@@ -365,29 +365,23 @@ describe('merged flow: the whole product with every question at its moment', () 
     await strip(p).locator('[data-q=l_priv_see] input').first().focus(); await p.keyboard.press('Space');
     await p.getByRole('button', { name: 'Find my subscriptions' }).focus(); await p.keyboard.press('Enter');
     await expect.poll(() => of(w, 'm_privacy')).toEqual([{ l_priv_see: 1, variant: w.store.users.get('u1')!.variant, anon_mode: 'clean' }]);
-    await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
-    await p.locator('#modal h2', { hasText: 'Did we get your list right?' }).waitFor(); await p.getByRole('button', { name: 'Skip' }).click();
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    const give = p.locator('#final-card').getByRole('button', { name: 'Give feedback' });
-    await give.focus(); await p.keyboard.press('Enter');
-    await p.locator('#modal h2', { hasText: 'About the free version' }).waitFor();   // never cancelled: the price questions come first (Dec 2026)
-    await p.keyboard.press('Escape');
-    await p.locator('#modal h2', { hasText: 'Final feedback' }).waitFor();
-    await p.keyboard.press('Escape');                                            // early: a skip that is not remembered, and no e-mail question after it
-    await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await p.evaluate(() => document.activeElement?.textContent)).toBe('Give feedback');   // the focus goes back to the card's button
-    expect(of(w, 'm_contact')).toEqual([]);
     await p.context().close();
   });
 
-  it('at 390px the header holds no account controls (Dec 2026), the page does not scroll sideways, and the privacy buttons are on screen without scrolling', async () => {
+  it('at 390px the account chip is one 44px disc that fits the header, its sheet holds the e-mail and the actions, and the privacy buttons are on screen without scrolling', async () => {
     const w = await openWorld({}, Date.UTC(2026, 11, 2, 9, 0, 0)), { p } = w;
     await p.setViewportSize({ width: 390, height: 800 });
     await signUp(p);
     await p.locator('#modal h2', { hasText: 'About you' }).waitFor();
     await p.getByRole('button', { name: 'Skip' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    expect(await p.locator('#acct').getByRole('link').count() + await p.locator('#acct').getByRole('button').count()).toBe(0);
+    const chip = (await p.locator('#acct .acct-chip').boundingBox())!;
+    expect(chip.width).toBeGreaterThanOrEqual(44); expect(chip.height).toBeGreaterThanOrEqual(44);   // a tap target
+    expect(chip.x + chip.width).toBeLessThanOrEqual(390);
+    expect(await p.locator('#acct').getByRole('link').count() + await p.locator('#acct').getByRole('button').count()).toBe(1);   // the header holds the chip and nothing else
+    expect(await p.getByRole('button', { name: 'Account' }).innerText()).toBe('A');   // the initial of ada@example.org
+    const t = await accountText(p);
+    expect(t).toContain('ada@example.org'); expect(t).toContain('Final feedback'); expect(t).toContain('Log out'); expect(t).not.toMatch(/ad-free/i);
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await p.locator('#f-anon').check(); await p.getByRole('link', { name: 'Use a sample statement' }).click();
     await p.getByRole('button', { name: 'Skip' }).click();

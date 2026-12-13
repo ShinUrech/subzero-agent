@@ -1,5 +1,5 @@
-// Login for the experiment: Firebase Authentication through its public REST API. No SDK to load. Since Dec 2026 the test needs no account: guest()
-// makes an anonymous Firebase user (the e-mail and password login below stays for the full web app, see the branch backup/with-accounts).
+// Login for the experiment: Firebase Authentication through its public REST API (email + password). No SDK to load. guest() (used by /testing only)
+// makes an anonymous Firebase user without an e-mail address; the sign-up and log-in below are the accounts.
 // The refresh token stays in this browser; the short-lived ID token is sent to our API as "Authorization: Bearer ...".
 (() => {
   const RT = 'sz-rt';

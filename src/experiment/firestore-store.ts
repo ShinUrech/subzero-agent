@@ -42,7 +42,6 @@ export class FirestoreStore implements Store {
   }
   async setFinal(uid: string, at: number) { await this.patchUser(uid, { finalAt: at }); }
   async setEmailVerified(uid: string, value: boolean) { await this.patchUser(uid, { emailVerified: value }); }
-  async setContactEmail(uid: string, email: string, contactOk: boolean, at: number) { await this.patchUser(uid, { contactEmail: email, contactOk, ...(contactOk ? { contactAt: at } : {}) }); }
   /** In a transaction, so two clicks at once still make one request. The account is marked only if it exists (no half-empty account document). */
   async requestDeletion(r: DeletionRequest) {
     const ref = this.db.collection('deletionRequests').doc(r.uid), uref = this.db.collection('users').doc(r.uid);

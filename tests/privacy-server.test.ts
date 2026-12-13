@@ -60,34 +60,6 @@ describe('e-mail confirmation and the contact opt-in', () => {
   });
 });
 
-describe('the e-mail address at the end of the questions (Dec 2026: the test has no accounts)', () => {
-  it('needs the session of the visitor, checks the address, keeps it on the account with the box, and the latest answer wins', async () => {
-    const { deps, store, setNow } = mk();
-    expect((await handleContact(req({ kind: 'email', email: 'ada@example.org', contactOk: true }, null), deps)).status).toBe(401);
-    expect((await handleContact(req({ kind: 'email', email: 'ada@example.org' }), deps)).status).toBe(401);   // no session record yet
-    await handleSession(req({}), deps);
-    for (const email of ['', 'nope', 'a@b', 'x'.repeat(250) + '@example.org']) expect((await handleContact(req({ kind: 'email', email, contactOk: true }), deps)).status).toBe(400);
-    expect(await (await handleContact(req({ kind: 'email', email: ' ada@example.org ', contactOk: false }), deps)).json()).toEqual({ ok: true });
-    expect(store.users.get('u1')).toMatchObject({ contactEmail: 'ada@example.org', contactOk: false });
-    expect(store.users.get('u1')!.contactAt).toBeUndefined();
-    setNow(NOW + 5);
-    await handleContact(req({ kind: 'email', email: 'ada@uni.example', contactOk: true }), deps);
-    expect(store.users.get('u1')).toMatchObject({ contactEmail: 'ada@uni.example', contactOk: true, contactAt: NOW + 5 });
-    expect(store.events.some((e) => JSON.stringify(e).includes('@'))).toBe(false);   // the address is never in the event log
-  });
-
-  it('/results lists a typed address with the box ticked as given (no confirmation link exists for it), not a typed one without the box', async () => {
-    verified = new Set();
-    const { deps } = mk();
-    for (const uid of ['g1', 'g2']) await handleSession(req({}, 'tok-' + uid), deps);
-    await handleContact(req({ kind: 'email', email: 'one@example.net', contactOk: true }, 'tok-g1'), deps);
-    await handleContact(req({ kind: 'email', email: 'two@example.net', contactOk: false }, 'tok-g2'), deps);
-    const l = await lists(deps);
-    expect(l.contact.list.map((x: { email: string }) => x.email)).toEqual(['one@example.net']);
-    expect((await results(deps)).contact).toEqual({ optedIn: 1, unverified: 0, deletionRequested: 0, unconfirmed: 0 });
-  });
-});
-
 describe('GET /api/results: the admin code', () => {
   const get = (deps: Deps, code: string, ip = '7.7.7.7') => handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': code, 'x-forwarded-for': ip } }), deps);
   it(`gives one IP ${ADMIN_TRIES_PER_DAY} tries a day (right or wrong), then 429 even for the right code; other IPs and the next day are not affected`, async () => {

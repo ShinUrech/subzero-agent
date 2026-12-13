@@ -1,5 +1,5 @@
-// /testing: the real site as a tester sees it, marked as a test. Since Dec 2026 the site needs no account: Start opens a session the same way as
-// "Test the Subzero MVP" (SZAuth.guest, an anonymous Firebase user), or keeps this browser's session, and opens the site with ?ref=testing, so the
+// /testing: the real site as a tester sees it, marked as a test, without typing an e-mail or a password: Start opens an anonymous session
+// (SZAuth.guest, an anonymous Firebase user with no e-mail address; an account is made on the home page), or keeps this browser's session, and opens the site with ?ref=testing, so the
 // session's first visit (and so its row in the study sheet) says ref = testing and the Summary leaves it out. Reset forgets everything Subzero keeps
 // in this browser (keys starting "sz-": the session, the questions already asked); the next start is a new tester, with a new row in the sheet.
 (() => {
@@ -14,10 +14,11 @@
     } catch { /* nothing kept */ }
   }
   function who() {
-    $('t-who').textContent = has() ? 'A test session is open in this browser: Start goes on with it.' : 'No test session in this browser yet: Start opens a new one.';
+    $('t-who').textContent = has() ? 'A session is open in this browser (a test session, or your account): Start goes on with it.' : 'No test session in this browser yet: Start opens a new one.';
   }
 
   async function start() {
+    if (!$('t-consent').checked && !has()) { say('Please tick the box to continue.'); $('t-consent').focus(); return; }
     busy(true); say('Starting…');
     try {
       const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));

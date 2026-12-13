@@ -103,10 +103,10 @@
     last = ctx;
     const host = document.getElementById('habits');
     if (!host) return;
-    const on = ctx.stage === 'list' && ctx.me && hiddenFor !== (ctx.me.id || ctx.me.email) && !SZMoments.isDone('habits');
+    const on = ctx.stage === 'list' && ctx.me && hiddenFor !== (ctx.me.email || ctx.me.id) && !SZMoments.isDone('habits');
     host.hidden = !on;
     host.replaceChildren(...(on ? [h('div', {}, h('b', {}, '3 quick questions about your subscriptions'), h('p', {}, 'Optional, about one minute. It helps our course project. Only your answers are sent here, not your statement.')),
-      h('div', { class: 'btns' }, h('button', { onclick: () => open(ctx) }, 'Answer'), h('button', { class: 'ghost', onclick: () => { hiddenFor = ctx.me.id || ctx.me.email; card(ctx); } }, 'Not now'))] : []));
+      h('div', { class: 'btns' }, h('button', { onclick: () => open(ctx) }, 'Answer'), h('button', { class: 'ghost', onclick: () => { hiddenFor = ctx.me.email || ctx.me.id; card(ctx); } }, 'Not now'))] : []));
   }
   /** The questions in a dialog. done(status) is called when it closes: 'answered', 'skipped' or 'dismissed' (Escape). */
   function open(ctx, done = () => {}) {

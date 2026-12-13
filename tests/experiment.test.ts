@@ -27,6 +27,18 @@ describe('price groups', () => {
   });
 });
 
+describe('POST /api/session: id and guest', () => {
+  it('an account has an id and is no guest; a /testing session (no e-mail, or a made-up guest address) is a guest', async () => {
+    const { deps } = mk();
+    const acct = await (await handleSession(post({}), deps)).json() as { id: string; guest: boolean; email: string };
+    expect(acct).toMatchObject({ id: 'u1', guest: false, email: 'u1@example.org' });
+    const anon = mk(); anon.deps.verify = async (t) => (t === 'tok-anon' ? { uid: 'anon', email: '' } : null);
+    expect(await (await handleSession(post({}, 'tok-anon'), anon.deps)).json()).toMatchObject({ id: 'anon', guest: true, email: '' });
+    const made = mk(); made.deps.verify = async () => ({ uid: 'g', email: 'guest-abc234xyz@example.com' });
+    expect(await (await handleSession(post({}, 'tok-g'), made.deps)).json()).toMatchObject({ guest: true });
+  });
+});
+
 describe('POST /api/session', () => {
   it('needs a valid login, creates the account on the first call and shows the same price on the next', async () => {
     const { deps, store } = mk();

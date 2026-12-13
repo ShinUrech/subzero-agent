@@ -13,9 +13,7 @@ const ROOT = join(process.cwd(), 'public');
 const PORT = Number(process.env.PORT ?? 8790);
 const FILE = process.env.STUDY_FILE ?? 'data/study/responses.jsonl';
 const vercel = JSON.parse(await readFile('vercel.json', 'utf8')) as { headers?: { headers: { key: string; value: string }[] }[] };
-// The security headers only: vercel.json also sets Content-Type and Cache-Control for single paths (the manifest, sw.js, stamped files), which this server
-// sets per file itself; copied onto every file they would clash (a page sent as text/html plus application/manifest+json is not rendered).
-const HEADERS = Object.fromEntries((vercel.headers ?? []).flatMap((x) => x.headers).filter((x) => !/^(content-type|cache-control)$/i.test(x.key)).map((x) => [x.key, x.value]));
+const HEADERS = Object.fromEntries((vercel.headers ?? []).flatMap((x) => x.headers).map((x) => [x.key, x.value]));
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.csv': 'text/csv; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.pfb': 'application/x-font-type1', '.gz': 'application/gzip', '.pdf': 'application/pdf' };
 const deps = studyDepsFromEnv(process.env);
 const metricsMod = await import(new URL('./study/metrics.cjs', import.meta.url).href) as { studyMetrics?: (rows: Record<string, unknown>[]) => unknown; default?: { studyMetrics: (rows: Record<string, unknown>[]) => unknown } };
