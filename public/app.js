@@ -9,7 +9,7 @@
 
   // ---- state ----
   let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, emailReminders = false, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   // Every row keeps the currency of the statement it came from (saved with it). `currency` is the one of the latest read (or of the first saved row):
   // new rows typed by hand get it, and the charts count only rows in it. Amounts in different currencies are never added together.
@@ -78,6 +78,8 @@
   const close = () => SZSheet.close();
   // The feedback moments (moments.js, docs/MOMENTS.md) use the same dialog, API calls and account.
   SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
+  // Renewals list and renewal e-mails (reminders.js): the same for every price group and plan. emailReminders: the server can send e-mail (GET /api/config).
+  if (window.SZRemind) SZRemind.init({ api, track, me: () => me, on: () => emailReminders, change: () => render(), openAcct: () => openAcct() });
   const ctxOf = () => ({ stage, subs: counted(subs), me, currency, money, monthly, sumOf });
 
   // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, whether the e-mail address is confirmed
@@ -115,6 +117,7 @@
         h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.' : '')),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,
       me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + deletionDone()) : false,
+      window.SZRemind ? SZRemind.acctItems() : false,   // renewal e-mails: the toggle and the lead time, or why there is none (a guest has no e-mail address; the server has no keys)
       window.SZPwa ? SZPwa.acctItems() : false,   // "Install Subzero" (Android/Chromium) and the link to /install; nothing inside the installed app (pwa.js)
       h('p', { class: 'acct-note' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')));
   }
@@ -603,6 +606,7 @@
       h('div', { class: 'price' }, money(s.amount, s.currency), h('small', {}, 'per ' + s.cycle)),
       h('div', { class: 'slot' }, s.cancelled && !s.stillCharged ? h('span', { class: 'tag' }, 'Done') : h('button', { class: 'act', onclick: () => confirmCancel(s) }, 'Cancel subscription'))),
     ), ...(subs.length ? [] : [h('p', { class: 'none' }, 'No subscriptions yet.')]),
+    ...(window.SZRemind ? [SZRemind.panel(counted(subs))].filter(Boolean) : []),   // "Renewals": when each subscription renews, and a calendar file
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
@@ -894,7 +898,7 @@
     fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
     fetch('/ads.json').then((r) => r.json()).then((a) => { ads = a; }).catch(() => {});
     const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
-    agentOn = cfg.agent === true; agentBy = cfg.agentBy || null;   // agentBy: 'Kernel', 'Browserbase' or 'preview' (the simulation in /preview)
+    emailReminders = cfg.emailReminders === true; agentOn = cfg.agent === true; agentBy = cfg.agentBy || null;   // agentBy: 'Kernel', 'Browserbase' or 'preview' (the simulation in /preview)
     if (!cfg.firebaseApiKey) { stage = 'auth'; authErr = 'The site is not set up yet. Please try again later.'; return render(); }
     SZAuth.init(cfg.firebaseApiKey);
     if (await SZAuth.restore()) return startSession(false);

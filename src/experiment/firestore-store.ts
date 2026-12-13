@@ -1,7 +1,7 @@
 /**
  * Firestore implementation of the store, through the Admin SDK (server only: the browser never talks to Firestore).
  * Collections: users/{uid}, subs/{uid}, events/{auto}, meta/arms (counters for balanced assignment: one per price group, pv_review and pv_summary for the privacy screens),
- * deletionRequests/{uid} (one per account, "Delete my data"), contactMessages/{auto} (the /contact form), limits/{key}_{day} (the contact form's daily counters).
+ * users/{uid}.reminders (the opt-in for renewal e-mails and its sent-markers), deletionRequests/{uid} (one per account, "Delete my data"), contactMessages/{auto} (the /contact form), limits/{key}_{day} (the contact form's daily counters).
  * Nothing here deletes data: deletion requests are handled by the team, by hand.
  * Security rules should deny all client access: `allow read, write: if false;`
  * Tested against the Firestore emulator (npm run test:emulator, tests/firestore-store.emulator.test.ts) and a stand-in (tests/firestore-store.test.ts); never against a real project.
@@ -80,6 +80,24 @@ export class FirestoreStore implements Store {
   async userEvents(uid: string) { return (await this.db.collection('events').where('uid', '==', uid).limit(USER_EVENTS_MAX).get()).docs.map((d) => d.data() as EventDoc); }
   async getSubs(uid: string) { const s = await this.db.collection('subs').doc(uid).get(); return s.exists ? ((s.data()?.rows ?? []) as SubRow[]) : []; }
   async putSubs(uid: string, rows: SubRow[]) { await this.db.collection('subs').doc(uid).set({ rows, updatedAt: Date.now() }); }
+  /** In a transaction, so the "already mailed" markers survive a change of the choice (and a change of the choice survives a marker written at the same time). */
+  async setReminders(uid: string, p: { enabled: boolean; daysBefore: number; updatedAt: number }) {
+    const ref = this.db.collection('users').doc(uid);
+    await this.db.runTransaction(async (t) => {
+      const s = await t.get(ref);
+      if (!s.exists) return;
+      t.set(ref, { reminders: { ...(s.data() as UserDoc).reminders, ...p } }, { merge: true });
+    });
+  }
+  async markReminderSent(uid: string, key: string, renewal: string) {
+    const ref = this.db.collection('users').doc(uid);
+    await this.db.runTransaction(async (t) => {
+      const r = ((await t.get(ref)).data() as UserDoc | undefined)?.reminders;
+      if (!r) return;
+      t.set(ref, { reminders: { ...r, lastSent: { ...r.lastSent, [key]: renewal } } }, { merge: true });
+    });
+  }
+  async usersWithReminders() { return (await this.db.collection('users').where('reminders.enabled', '==', true).get()).docs.map((d) => d.data() as UserDoc); }
   async allUsers() { return (await this.db.collection('users').get()).docs.map((d) => d.data() as UserDoc); }
   async allEvents() { return (await this.db.collection('events').get()).docs.map((d) => d.data() as EventDoc); }
 }

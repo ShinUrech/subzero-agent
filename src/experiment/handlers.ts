@@ -17,14 +17,17 @@ import { decideRun, expireIfOld, goRun, startRun, stepRun, stopRun, view, STEP_L
 import { lookupCancelPage } from '../hosted/cancel-pages.js';
 import { AgentLimit, AgentLimitAll, END_STATES, type AgentKit, type AgentRun, type RunView } from '../hosted/agent-types.js';
 import { BrowserBusy } from '../hosted/browserbase.js';
+import { DEFAULT_LEAD, isGuest } from '../reminders.js';
+import type { Mailer } from './reminders.js';
 
 /** emailVerified: the token's `email_verified` claim (absent in tests that do not care). */
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string; emailVerified?: boolean } | null>;
 export interface Env { [k: string]: string | undefined }
 /** sheet: the pilot's Google Sheet (SHEETS_WEBHOOK_URL + SHEETS_SECRET); each answer is also copied there, one row per account (src/experiment/sheet-row.ts). */
+/** mail: sends the renewal-reminder e-mails (src/experiment/reminders.ts); absent: Resend from RESEND_API_KEY + REMINDER_FROM; null: none (tests pass a fake, so no real e-mail is ever sent). */
 /** defer: keeps work going after the response is sent (Vercel's waitUntil); without it the work is awaited before answering (tests, local). */
 /** agent: the hosted cancel agent (a Kernel or Browserbase browser + Anthropic, built in deps.ts); null or absent when those keys are not set. */
-export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; sheet?: StudyStore | null; defer?: (work: Promise<unknown>) => void; agent?: AgentKit | null }
+export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; sheet?: StudyStore | null; defer?: (work: Promise<unknown>) => void; agent?: AgentKit | null; mail?: Mailer | null }
 /** The copy of this account's answers in the pilot's sheet, after the response when possible (it never fails or slows the request on Vercel). */
 const copyToSheet = async (d: Deps, uid: string) => { if (!d.sheet) return; const work = mirrorToSheet(d.sheet, d.store, uid, d.now); if (d.defer) d.defer(work); else await work; };
 
@@ -42,8 +45,6 @@ const readJson = async (request: Request, max = 20_000): Promise<Record<string, 
   try { const t = await request.text(); if (t.length > max) return null; const b = JSON.parse(t || '{}'); return b && typeof b === 'object' ? b : null; } catch { return null; }
 };
 
-/** A guest (/testing: an anonymous Firebase session) has no e-mail address; where anonymous sign-in is off, a made-up guest-<random>@example.com stands in (public/auth.js). */
-const isGuest = (email: string) => !email || /^guest-[a-z0-9]+@example\.com$/.test(email);
 
 /**
  * POST /api/session: the logged-in user's price group and ad-free state. The first call creates the account and assigns the group.
@@ -51,7 +52,7 @@ const isGuest = (email: string) => !email || /^guest-[a-z0-9]+@example\.com$/.te
  * from this account's events so it survives devices), `finalAt` (when the final feedback was answered, or null), `finalRequired` (mandatory now) and
  * `finalForceFrom` (ms since 1970 from FINAL_SURVEY_FORCE_FROM, or null).
  * `id` (the account id, a key for notes in the browser of a guest, who has no e-mail address), `guest` (true for a /testing session without an e-mail address).
- * Account menu: `emailVerified` (from the login token, recorded on the account), `contactOk` (the sign-up opt-in), `deletionRequestedAt` (ms, or null).
+ * Account menu: `reminders` ({ enabled, daysBefore }: the renewal e-mails, off by default), `emailVerified` (from the login token, recorded on the account), `contactOk` (the sign-up opt-in), `deletionRequestedAt` (ms, or null).
  */
 export async function handleSession(request: Request, d: Deps): Promise<Response> {
   const who = await authenticate(request, d.verify);
@@ -64,10 +65,11 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
   // Accounts from before the privacy screens were tested have no variant yet: a stable one from the account id (not stored, not counted in the balance).
   const variant = user.variant ?? pickVariant(Object.fromEntries(VARIANTS.map((v) => [v, 0])) as Record<(typeof VARIANTS)[number], number>, who.uid);
   return json({ id: who.uid, email: user.email, guest: isGuest(user.email), arm: user.arm, priceChf: PRICE_CHF[user.arm], adFree: user.adFree, variant, done, finalAt: user.finalAt ?? null, finalRequired: isFinalRequired(forceFromMs, d.now(), done.includes('final')), finalForceFrom: forceFromMs,
-    emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null });
+    emailVerified: user.emailVerified === true, contactOk: user.contactOk === true, deletionRequestedAt: user.deletionRequestedAt ?? null,
+    reminders: { enabled: user.reminders?.enabled === true, daysBefore: user.reminders?.daysBefore ?? DEFAULT_LEAD } });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', 'visit', ...MOMENT_EVENT_TYPES]);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', 'visit', 'reminders_on', 'reminders_off', 'ics_download', ...MOMENT_EVENT_TYPES]);
 /**
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);

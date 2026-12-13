@@ -284,7 +284,7 @@
     if (!url.startsWith('/api/')) return origFetch(input, init);
     const path = url.split('?')[0], method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(init.body) : null, a = cur();
-    if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview' });   // agentBy: the page says the agent is simulated
+    if (path === '/api/config') return json({ firebaseApiKey: 'preview', agent: true, agentBy: 'preview', emailReminders: false });   // agentBy: the page says the agent is simulated
     if (path === '/api/results') return json(url.includes('lists=1') ? lists() : results());
     if (!a) return json({ error: 'Please log in.' }, 401);
     if (path === '/api/session') { if (body && body.contactOk === true) a.contactOk = true; saveCur(a); return json({ email: a.email, arm: a.arm, priceChf: ARMS[a.arm], adFree: a.adFree, ...momentFields(a), emailVerified: !!a.emailVerified, contactOk: !!a.contactOk, deletionRequestedAt: a.deletionRequestedAt || null }); }
