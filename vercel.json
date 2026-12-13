@@ -7,6 +7,13 @@
   "redirects": [
     { "source": "/DOCS", "destination": "/docs", "permanent": false }
   ],
+  "rewrites": [
+    { "source": "/api/reminders/cron", "destination": "/api/subs?reminders=cron" },
+    { "source": "/api/reminders/unsubscribe", "destination": "/api/subs?reminders=unsub" }
+  ],
+  "crons": [
+    { "path": "/api/reminders/cron", "schedule": "0 6 * * *" }
+  ],
   "functions": {
     "api/audit.ts": {
       "maxDuration": 60,

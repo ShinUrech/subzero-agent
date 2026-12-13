@@ -6,9 +6,12 @@ import { ARMS, VARIANTS, type Arm, type Variant } from './plans.js';
  * emailInSheet: the account was made with the sign-up text that says the study sheet's copy has the e-mail address (Dec 2026); only then is it copied there.
  * contactEmail: only on accounts of the account-less test (Dec 2026): the address typed at its end, with contactOk / contactAt from the box next to it. Nothing writes it
  *   any more; it is still read (the sheet's e-mail column, the list of people who agreed to be e-mailed) so that those answers are not lost.
+ * reminders: the opt-in for renewal e-mails (src/reminders.ts): on/off, how many days before, when it was last changed, and `lastSent` (per subscription, the renewal date already mailed, so each renewal is mailed once).
+ *   Only preferences and these markers; the list of subscriptions is in subs/{uid}. Absent until the account first touches the setting (off).
  * deletionRequestedAt: when the account asked the team to delete its data ("Delete my data"); the team deletes by hand, nothing is deleted automatically.
  */
-export interface UserDoc { uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; contactEmail?: string; emailInSheet?: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
+export interface ReminderPrefs { enabled: boolean; daysBefore: number; updatedAt: number; lastSent?: Record<string, string> }
+export interface UserDoc { reminders?: ReminderPrefs; uid: string; email: string; arm: Arm; adFree: boolean; contactOk: boolean; contactAt?: number; emailVerified?: boolean; deletionRequestedAt?: number; contactEmail?: string; emailInSheet?: boolean; consentAt: number; createdAt: number; auditDay?: string; auditCount?: number; variant?: Variant; finalAt?: number; stripeCustomer?: string; stripeSubscription?: string }
 export interface StripeIds { customer?: string; subscription?: string }
 /** One per account (collection deletionRequests/{uid}): the team deletes the account and its data by hand. */
 export interface DeletionRequest { uid: string; email: string; at: number }
@@ -55,6 +58,12 @@ export interface Store {
   getSubs(uid: string): Promise<SubRow[]>;
   putSubs(uid: string, rows: SubRow[]): Promise<void>;
   allUsers(): Promise<UserDoc[]>;
+  /** Sets the renewal-reminder choice of an existing account; the markers of what was already mailed stay. */
+  setReminders(uid: string, p: { enabled: boolean; daysBefore: number; updatedAt: number }): Promise<void>;
+  /** Marks that the renewal of this subscription on this date (YYYY-MM-DD) was mailed. */
+  markReminderSent(uid: string, key: string, renewal: string): Promise<void>;
+  /** The accounts with renewal e-mails switched on (what the daily job goes through). */
+  usersWithReminders(): Promise<UserDoc[]>;
   allEvents(): Promise<EventDoc[]>;
 }
 
@@ -127,5 +136,8 @@ export class MemoryStore implements Store {
   async getSubs(uid: string) { return this.subs.get(uid) ?? []; }
   async putSubs(uid: string, rows: SubRow[]) { this.subs.set(uid, rows); }
   async allUsers() { return [...this.users.values()]; }
+  async setReminders(uid: string, p: { enabled: boolean; daysBefore: number; updatedAt: number }) { const u = this.users.get(uid); if (u) u.reminders = { ...u.reminders, ...p }; }
+  async markReminderSent(uid: string, key: string, renewal: string) { const u = this.users.get(uid); if (u?.reminders) u.reminders = { ...u.reminders, lastSent: { ...u.reminders.lastSent, [key]: renewal } }; }
+  async usersWithReminders() { return [...this.users.values()].filter((u) => u.reminders?.enabled === true); }
   async allEvents() { return [...this.events]; }
 }

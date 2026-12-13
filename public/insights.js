@@ -29,14 +29,9 @@
   const addMonths = (d, n) => { const r = new Date(d.getFullYear(), d.getMonth() + n, 1); r.setDate(Math.min(d.getDate(), new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate())); return r; };
   const stepOf = (s) => (s.cycle === 'year' ? 12 : 1);
   const monthly = (s) => (s.cycle === 'year' ? s.amount / 12 : s.amount);
-  /** Every charge of a dated subscription from today up to (and including) `end`. */
-  const charges = (s, today, end) => {
-    const last = parse(s.lastCharge); if (!last) return [];
-    const out = []; let k = 1, d = addMonths(last, stepOf(s) * k);
-    for (let i = 0; i < 500 && d < today; i++) d = addMonths(last, stepOf(s) * ++k);   // skip the ones already past
-    for (let i = 0; i < 60 && d <= end; i++) { out.push(d); d = addMonths(last, stepOf(s) * ++k); }
-    return out;
-  };
+  const isoDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  /** Every charge of a dated subscription from today up to (and including) `end`. The date rule is shared with the renewals list and the reminders (renewals.js). */
+  const charges = (s, today, end) => window.SZRenewals.dates(s.lastCharge, stepOf(s), isoDay(today), isoDay(end)).map(parse);
 
   // ---- axis ----
   const niceStep = (max, n) => { const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };

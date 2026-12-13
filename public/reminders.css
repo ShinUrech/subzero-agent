@@ -1,0 +1,18 @@
+/* Renewals list on the subscription list and the reminder block in the account sheet (reminders.js). Same for every price group and plan. */
+.remind { margin:var(--s5) 0 var(--s4); padding:var(--s4); background:var(--soft2); border:1px solid var(--line); border-radius:var(--r-m); }
+.remind h3, .remind-acct h3 { margin:0 0 var(--s2); font-size:var(--fs-m); font-weight:var(--fw-strong); letter-spacing:var(--tr-body); }
+.remind-list { list-style:none; margin:0; padding:0; }
+.remind-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 var(--s4); padding:var(--s2) 0; border-top:1px solid var(--line); font-size:var(--fs-s); }
+.remind-list li:first-child { border-top:0; }
+.remind-name { font-weight:var(--fw-ui); overflow-wrap:anywhere; }
+.remind-amt { grid-row:1; grid-column:2; text-align:right; font-variant-numeric:tabular-nums; }
+.remind-when { grid-column:1; color:var(--ink2); font-size:var(--fs-xs); }
+.remind-list li.soon .remind-when { color:var(--ink); font-weight:var(--fw-ui); }
+.remind-tag { margin-left:var(--s2); background:var(--ice); color:var(--ink); border-radius:var(--r-s); padding:1px var(--s2); font-size:var(--fs-2xs); letter-spacing:.04em; text-transform:uppercase; font-weight:var(--fw-strong); }
+.remind-bar { display:flex; gap:var(--s3); flex-wrap:wrap; align-items:center; margin-top:var(--s3); }
+.remind-bar button { min-height:var(--tap); }
+.remind-lead { display:inline-flex; align-items:center; gap:var(--s2); font-size:var(--fs-s); color:var(--ink2); }
+.remind-lead select { min-height:var(--tap); padding:0 var(--s3); border:1px solid var(--field-line); border-radius:var(--r-s); background:var(--ground); color:var(--ink); font:inherit; }
+.remind-acct { margin:var(--s4) 0; padding-top:var(--s3); border-top:1px solid var(--line); }
+.remind-check { display:flex; align-items:center; gap:var(--s2); min-height:var(--tap); font-size:var(--fs-s); }
+.remind-check input { width:1.25rem; height:1.25rem; }
