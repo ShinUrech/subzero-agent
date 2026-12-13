@@ -31,7 +31,7 @@
  },
  {
   "name": "Disney+",
-  "match": "\\bdisney\\s*(?:\\+|plus\\b)|\\bdisneyplus\\b|^disney$",
+  "match": "\\bdisney\\s*(?:\\+|plus\\b)|\\bdisneyplus\\b|\\bdisney\\s+streaming\\b|^disney$",
   "how": "online",
   "url": "https://www.disneyplus.com/commerce/subscription"
  },
@@ -43,10 +43,36 @@
  },
  {
   "name": "Apple subscriptions",
-  "match": "\\bapple\\.com\\b|\\bitunes\\b|\\bicloud\\b|\\bapple\\s+(?:one|music|tv|arcade|services|subscriptions?)\\b|^apple$",
+  "match": "\\bapple\\.com\\b|\\bitunes\\b|\\bicloud\\b|\\bapple\\s+(?:one|music|tv|arcade|news|fitness|services|subscriptions?)\\b|^apple$",
   "how": "online",
   "url": "https://apps.apple.com/account/subscriptions",
   "hint": "Apple subscriptions are managed in your Apple ID settings."
+ },
+ {
+  "name": "Microsoft 365",
+  "match": "\\bmicrosoft\\W*365\\b|\\boffice\\s*365\\b|\\bm365\\b",
+  "how": "online",
+  "url": "https://account.microsoft.com/services",
+  "helpUrl": "https://support.microsoft.com/en-us/accounts-billing/subscriptions/turn-recurring-billing-on-or-off-for-a-microsoft-subscription",
+  "hint": "You keep access until the subscription expires. Bought through the App Store, Google Play or a retailer: cancel there.",
+  "steps": [
+   "Open the Microsoft account page with the button below and sign in with the account that bought it.",
+   "Under Services & subscriptions, find Microsoft 365 and choose Manage.",
+   "Choose \"Turn off recurring billing\", then \"I don't want my subscription\"."
+  ]
+ },
+ {
+  "name": "Google One",
+  "match": "\\bgoogle(?:\\s*\\*\\s*|\\s+)(?:one|storage)\\b",
+  "how": "online",
+  "url": "https://myaccount.google.com/deleteservices",
+  "helpUrl": "https://support.google.com/googleone/answer/9056360",
+  "hint": "The benefits last until the end of the billing period. Bought through the App Store: cancel it there first.",
+  "steps": [
+   "Open the Google account page with the button below and sign in with the account that has the plan.",
+   "Select Google One.",
+   "Choose \"Cancel and delete your current plan\" and confirm."
+  ]
  },
  {
   "name": "Amazon Prime",
@@ -75,7 +101,7 @@
  },
  {
   "name": "Claude",
-  "match": "\\bclaude\\.ai\\b|\\bclaude\\s+(?:pro|max|team)\\b|\\banthropic\\b|^claude$",
+  "match": "\\bclaude\\.ai\\b|\\bclaude\\s+(?:pro|max|teams?)\\b|\\banthropic\\b|^claude$",
   "how": "online",
   "url": "https://claude.ai/settings"
  },
@@ -99,7 +125,7 @@
  },
  {
   "name": "Cursor",
-  "match": "\\bcursor\\.(?:sh|com)\\b|\\banysphere\\b|^cursor(?:\\s+pro)?$",
+  "match": "\\bcursor\\.(?:sh|com)\\b|\\banysphere\\b|\\bcursor\\W+ai\\b|^cursor(?:\\s+pro)?$",
   "how": "online",
   "url": "https://cursor.com/settings"
  },
@@ -144,7 +170,7 @@
  },
  {
   "name": "1Password",
-  "match": "\\b1password\\b",
+  "match": "\\b1password\\b|\\bagilebits\\b",
   "how": "online",
   "url": "https://my.1password.com",
   "hint": "Check whether you are on a family or an individual plan."
@@ -163,7 +189,7 @@
  },
  {
   "name": "X Premium",
-  "match": "\\bx\\s+premium\\b|\\btwitter\\b",
+  "match": "\\bx\\s+premium\\b|\\bx\\s+corp\\b|\\btwitter\\b",
   "how": "online",
   "url": "https://x.com/settings/monetization"
  },
@@ -193,6 +219,18 @@
   "how": "online",
   "url": "https://account.adobe.com/plans",
   "hint": "Annual plans can involve an early-termination fee or a chat with support."
+ },
+ {
+  "name": "Canva",
+  "match": "\\bcanva\\b",
+  "how": "online",
+  "helpUrl": "https://www.canva.com/help/cancel-canva-plan/",
+  "hint": "You can use the paid features until the billing period ends. Bought in the App Store or Google Play: cancel it there.",
+  "steps": [
+   "Log in to Canva in a web browser.",
+   "Open Settings, then Billing, and choose Cancel plan.",
+   "Confirm. Canva sends an e-mail when the plan is cancelled."
+  ]
  },
  {
   "name": "The New York Times",
@@ -271,6 +309,18 @@
   "hint": "The way to cancel depends on the franchise: read your contract."
  },
  {
+  "name": "Fitness Park",
+  "match": "\\b(?:migros\\s+)?fitness\\s*park\\b",
+  "how": "in-person",
+  "helpUrl": "https://www.fitnesspark.ch/agb/",
+  "hint": "The terms of Fitness Park in Switzerland (Fitnesspark, movemi AG, fitnesspark.ch): a monthly contract is cancelled in writing, by letter or e-mail, with 2 months' notice to the end of the term, else it renews itself. A prepaid contract ends by itself. Another club with this name: read your own contract.",
+  "steps": [
+   "Find your contract and check its term and notice period.",
+   "Send the cancellation in writing, by letter or e-mail, to your Fitnesspark (contact details at fitnesspark.ch).",
+   "Keep the confirmation or a copy of what you sent."
+  ]
+ },
+ {
   "name": "SiriusXM",
   "match": "\\bsirius\\s*xm\\b",
   "how": "phone",
@@ -313,7 +363,7 @@
  },
  {
   "name": "Sunrise",
-  "match": "\\bsunrise\\s+(?:communications|mobile|upc|gmbh|ag)\\b|\\bsunrise\\.ch\\b|^sunrise$",
+  "match": "\\bsunrise\\s+(?:communications|mobile|upc|gmbh|ag|tv|internet|home)\\b|\\bsunrise\\.ch\\b|^sunrise$",
   "how": "phone",
   "helpUrl": "https://www.sunrise.ch/kuendigung",
   "hint": "Sunrise takes cancellations only by phone or Sunrise Live Chat: letters, fax and e-mail are not valid. The notice period is two months, to the end of a month.",
@@ -324,7 +374,7 @@
  },
  {
   "name": "NZZ",
-  "match": "\\bnzz\\b",
+  "match": "\\bnzz\\b|\\bneue\\s+z(?:ü|ue|u)rcher\\s+zeitung\\b",
   "how": "online",
   "helpUrl": "https://abo.nzz.ch/faq/abo/",
   "hint": "The cancellation must reach the NZZ reader service at least 5 days before the paid term ends.",

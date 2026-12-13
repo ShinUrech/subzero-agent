@@ -321,7 +321,7 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
     await p.locator('#mm-n-price_bargain').fill('2.5'); await p.locator('#mm-n-price_too_much').fill('6');
     await p.getByRole('button', { name: 'Send' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    await p.locator('.row:not(.cancelled)').first().getByRole('button', { name: 'Cancel subscription' }).click();
+    await p.locator('.row:not(.cancelled)', { hasText: /Spotify|Netflix/ }).first().getByRole('button', { name: 'Cancel subscription' }).click();   // an online service: the in-person ones (Fitness Park) have no agent and no "I'll do it myself"
     await p.getByRole('button', { name: "I'll do it myself" }).click();
     await p.locator('a.offer').click();
     await p.waitForURL(/\/preview-checkout/);
@@ -422,18 +422,24 @@ describe('preview mode: the whole site, with a test account and a fake bank stat
   it('the agent: a service without a cancel page fails at the first step, clicks nothing and offers the checklist', async () => {
     const { p, errors } = await open();
     await toDashboard(p);
-    await p.locator('.row', { hasText: 'Fitness Park' }).getByRole('button', { name: 'Cancel' }).click();
+    await p.evaluate(() => {   // a service that is not in cancel-pages.json (the statement's Fitness Park now is: it is cancelled in writing, so it gets no agent)
+      const d = JSON.parse(localStorage.getItem('sz-preview-v2')!), a = d.accounts[d.current];
+      a.subs.push({ name: 'Local Gym Zurich', amount: 49, cycle: 'month', lastCharge: null, manual: true, cancelled: false, how: null, hint: null, cancelUrl: null });
+      localStorage.setItem('sz-preview-v2', JSON.stringify(d));
+    });
+    await p.reload(); await p.locator('.row', { hasText: 'Local Gym Zurich' }).waitFor();
+    await p.locator('.row', { hasText: 'Local Gym Zurich' }).getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
     await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
     await until(p, 'Start the agent');
-    await simulatedPage(p, 'Fitness Park Zurich');
+    await simulatedPage(p, 'Local Gym Zurich');
     await p.getByRole('button', { name: 'Start the agent' }).click();
     await until(p, 'Show me how');
     expect(await agentTitle(p)).toBe('The agent could not finish.');
-    expect(await p.locator('.modal').innerText()).toContain('This preview has no cancel page for Fitness Park Zurich, so the agent stopped. Nothing was clicked.');
+    expect(await p.locator('.modal').innerText()).toContain('This preview has no cancel page for Local Gym Zurich, so the agent stopped. Nothing was clicked.');
     await p.getByRole('button', { name: 'Show me how' }).click();
     expect(await p.locator('.modal').innerText()).toContain('How to cancel');
-    expect(await p.locator('.row', { hasText: 'Fitness Park' }).innerText()).not.toContain('Cancelled');
+    expect(await p.locator('.row', { hasText: 'Local Gym Zurich' }).innerText()).not.toContain('Cancelled');
     expect(errors).toEqual([]);
   });
 
