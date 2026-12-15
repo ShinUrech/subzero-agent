@@ -6,11 +6,27 @@
  */
 export const MIN_STATEMENT = 20, MAX_STATEMENT = 150_000;   // characters
 
-type Redactor = { redact(i: { text: string }): { text: string } };
+export type ResidualKind = 'iban' | 'phone' | 'email' | 'card' | 'ahv' | 'uid' | 'reference' | 'holder';
+type Redactor = {
+  redact(i: { text: string }): { text: string; found: { type: string; value: string }[] };
+  leakCheck(text: string, o?: { values?: { type: string; value: string }[] }): { ok: boolean; kinds: ResidualKind[]; hits: { kind: ResidualKind; line: number }[] };
+};
+/**
+ * The final check found something of the kind the redactor removes (an IBAN, a phone number ...) still in the text. Carries only the KINDS and the line
+ * numbers, never a value: nothing in it is logged or sent back beyond that. The handlers answer 422 { error: 'residual_pii', kinds, lines }.
+ */
+export class ResidualPiiError extends Error {
+  readonly kinds: ResidualKind[]; readonly lines: number[];
+  constructor(kinds: ResidualKind[], lines: number[]) { super('residual_pii'); this.name = 'ResidualPiiError'; this.kinds = kinds; this.lines = lines; }
+}
+/** The body of the 422 answer: a code, the kinds and the (first 20) line numbers; never a value. */
+export const residualBody = (e: ResidualPiiError) => ({ error: 'residual_pii' as const, kinds: e.kinds, lines: e.lines.slice(0, 20) });
 let redactor: Redactor | null = null;
 /**
  * A statement redacted on the device: the redactor runs over it once more here (patterns with check digits, labels, the address
- * block), in case the browser missed something or was bypassed. Too short, too long or not text: refused.
+ * block), in case the browser missed something or was bypassed. Too short, too long or not text: refused (null).
+ * Then the same final check as on the device (SZRedact.leakCheck, public/redactor.js) runs over what is left: an IBAN, phone number, e-mail address, card,
+ * AHV number, company UID or payment reference that is still there throws ResidualPiiError, and nothing goes on to the model. A pattern check: it cannot see names or addresses.
  */
 export async function checkRedacted(statement: unknown): Promise<string | null> {
   if (typeof statement !== 'string' || statement.trim().length < MIN_STATEMENT || statement.length > MAX_STATEMENT) return null;
@@ -19,7 +35,10 @@ export async function checkRedacted(statement: unknown): Promise<string | null> 
     await import('../../public/redactor.js');
     redactor = (globalThis as unknown as { SZRedact: Redactor }).SZRedact;
   }
-  return redactor.redact({ text: breakLongRuns(statement.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')) }).text;
+  const r = redactor.redact({ text: breakLongRuns(statement.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')) });
+  const gate = redactor.leakCheck(r.text, { values: r.found });
+  if (!gate.ok) throw new ResidualPiiError(gate.kinds, [...new Set(gate.hits.map((h) => h.line))]);
+  return r.text;
 }
 
 /**

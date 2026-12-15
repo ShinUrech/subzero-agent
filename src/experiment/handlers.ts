@@ -69,7 +69,7 @@ export async function handleSession(request: Request, d: Deps): Promise<Response
     reminders: { enabled: user.reminders?.enabled === true, daysBefore: user.reminders?.daysBefore ?? DEFAULT_LEAD } });
 }
 
-const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', 'visit', 'reminders_on', 'reminders_off', 'ics_download', ...MOMENT_EVENT_TYPES]);
+const EVENT_TYPES = new Set(['ad_started', 'ad_finished', 'offer_shown', 'offer_clicked', 'survey', 'subs_added_manual', 'cancel_confirm_opened', 'checklist_opened', 'marked_cancelled', 'unmarked_cancelled', 'still_charged', 'checkout_cancelled', 'agent_started', 'agent_confirmed', 'agent_declined', 'guess', 'guess_result', 'habits', 'privacy_review', 'logout', 'client_error', 'visit', 'reminders_on', 'reminders_off', 'ics_download', 'redact_blocked', ...MOMENT_EVENT_TYPES]);
 /**
  * Rules for event properties (docs/MOMENTS.md has the same list):
  *  - at most 12 properties; keys match ^[a-z_]{1,32}$; values are string, finite number, boolean or null (nothing nested);
@@ -195,8 +195,13 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
     // a read that failed (the study's "can Subzero read real files?"): the error the user saw, never anything from the file. The question
     // "which sign means money going out?" (422 ambiguous-direction) is not a failure: the page asks and sends again.
     try {
-      const out = await res.clone().json() as { error?: unknown; code?: unknown };
-      if (out.code !== 'ambiguous-direction') {
+      const out = await res.clone().json() as { error?: unknown; code?: unknown; kinds?: unknown; lines?: unknown };
+      if (res.status === 422 && out.error === 'residual_pii') {
+        // the server's final check stopped the read: counted as its own event (the kinds and how many lines, never a value), not as a failed read
+        const user = await d.store.getUser(who.uid);
+        const kinds = Array.isArray(out.kinds) ? out.kinds.filter((k): k is string => typeof k === 'string' && /^[a-z]{2,12}$/.test(k)).slice(0, 8) : [];
+        if (user) await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'redact_blocked', ts: d.now(), props: { where: 'server', kinds: kinds.join(', '), hits_count: Array.isArray(out.lines) ? Math.min(200, out.lines.length) : 0 } });
+      } else if (out.code !== 'ambiguous-direction') {
         const user = await d.store.getUser(who.uid);
         const mode = anonModeOf(request), source = sourceOf(request);
         if (user) {

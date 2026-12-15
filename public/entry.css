@@ -79,6 +79,12 @@
 .pv .hintbox { margin:12px 0 0; font-size:var(--fs-s); }
 .pv-vals { display:block; color:var(--ink3); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .pv-exact pre.pv-text { max-height:360px; overflow:auto; white-space:pre; font-size:var(--fs-xs); line-height:1.5; }
+.pv .pv-leak { border:2px solid var(--ink); background:var(--tint); }   /* the final check stopped the text: an error without red, like .err */
+.pv .pv-leak ul { margin:6px 0; padding-left:20px; }
+.pv .pv-leak p { margin:6px 0 0; }
+.pv-ln i { font-style:normal; color:var(--ink3); user-select:none; }
+.pv-ln.bad { background:var(--tint); font-weight:var(--fw-ui); }
+.pv-ln.bad i { color:var(--ink); }
 .pv-text mark { background:var(--tint); color:var(--ink); border:1px solid var(--line-strong); border-radius:var(--r-s); padding:0 2px; font-weight:var(--fw-ui); }
 
 /* preview checkout page (preview-checkout.html loads style.css): the card's padding lived in an inline style, which a style-src 'self' policy drops */

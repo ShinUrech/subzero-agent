@@ -13,7 +13,7 @@ import { dirname } from 'node:path';
 import { parseAudit, scrubDescription } from '../audit.js';
 import { defaultCall, SYSTEM, type HostedEnv, type ModelCall } from '../hosted/audit-handler.js';
 import { lookupCancelPage } from '../hosted/cancel-pages.js';
-import { checkRedacted, STATEMENT_NOTE } from '../hosted/redacted.js';
+import { checkRedacted, residualBody, ResidualPiiError, STATEMENT_NOTE } from '../hosted/redacted.js';
 import { cleanRecord, COLUMN_NOTES, COLUMNS } from './fields.js';
 
 export { checkRedacted };   // lives in src/hosted/redacted.ts, shared with the product's /api/audit
@@ -105,7 +105,9 @@ export async function handleStudy(request: Request, deps: StudyDeps): Promise<Re
 
   if (body.action === 'detect') {
     if (!deps.call) return json({ error: 'AI naming is not set up.' }, 503);
-    const statement = body.statement != null ? await checkRedacted(body.statement) : null;
+    let statement: string | null = null;
+    try { statement = body.statement != null ? await checkRedacted(body.statement) : null; }
+    catch (e) { if (e instanceof ResidualPiiError) return json(residualBody(e), 422); throw e; }   // the final check (see src/hosted/redacted.ts): kinds and lines, never a value
     const csv = statement == null ? checkAnonymized(body.csv) : null;
     if (!statement && !csv) return json({ error: body.statement != null ? 'The statement is empty or too long.' : 'Only the anonymized list is accepted.' }, 400);
     if (!allow('d:' + ip, lim.detectsPerIpHour, 3_600_000, now.getTime()) || !allow('d:all:' + now.toISOString().slice(0, 10), lim.detectsPerDay, 86_400_000, now.getTime())) return json({ error: 'Too many requests.' }, 429);

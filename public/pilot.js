@@ -201,7 +201,9 @@
     let opened = false;
     const toUpload = backBtn(() => { backed(); root.replaceChildren(t1()); scrollTo({ top: 0, behavior: 'smooth' }); });   // same page, the upload part
     const variant = s.data.variant || 'review';
-    const cont = h('button', { onclick: () => {
+    const leak = SZPrivacy.leakCheck(result);   // the final check (public/redactor.js leakCheck): while something personal is still in the text, Continue is off
+    const cont = h('button', { disabled: leak.ok ? false : 'disabled', 'aria-disabled': leak.ok ? false : 'true', onclick: () => {
+      if (!leak.ok) return;
       const patch = { t1_seconds: secs('t1') };
       if (!usedSample) Object.assign(patch, { t1_privacy: 'continued', t1_rows_sent: result.rowsRead, t1_opened_rows: opened });
       save(s, patch); go('t1q');
@@ -214,7 +216,7 @@
     root.replaceChildren(h('div', { class: 'stage' }, progress(at('t1'), STEPS.length),
       h('p', { class: 'kicker' }, 'Task 1 of 3' + (usedSample ? ' · sample statement' : '')),
       h('h2', {}, 'This is all that would leave your device'),
-      SZPrivacy.redactedPanel(result, { variant, sample: usedSample, typed: usedSample ? [] : [holderName], onExpand: () => { opened = true; } }),
+      SZPrivacy.redactedPanel(result, { variant, sample: usedSample, leak, typed: usedSample ? [] : [holderName], onExpand: () => { opened = true; } }),
       h('div', { class: 'btns' }, toUpload, cont, stop)));
   }
 

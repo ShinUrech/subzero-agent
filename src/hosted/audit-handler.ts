@@ -10,7 +10,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { DirectionAmbiguousError, MAX_STATEMENTS, minimizeStatements, parseAudit, type FoundSub } from '../audit.js';
 import { usageCost } from '../pricing.js';
 import { lookupCancelPage } from './cancel-pages.js';
-import { checkRedacted, MAX_STATEMENT, MIN_STATEMENT, STATEMENT_NOTE } from './redacted.js';
+import { checkRedacted, MAX_STATEMENT, MIN_STATEMENT, residualBody, ResidualPiiError, STATEMENT_NOTE } from './redacted.js';
 
 export interface HostedEnv {
   ANTHROPIC_API_KEY?: string | undefined; AUDIT_MODEL?: string | undefined;
@@ -127,7 +127,9 @@ async function readRedacted(statement: unknown, call: ModelCall): Promise<Respon
   if (typeof statement !== 'string') return json({ error: 'Bad request.' }, 400);
   if (statement.length > MAX_STATEMENT) return json({ error: 'That statement is too long (150,000 characters at most). Use a shorter period or fewer files.' }, 413);
   if (statement.trim().length < MIN_STATEMENT) return json({ error: 'There is too little text in that statement to read.' }, 400);
-  const text = await checkRedacted(statement);
+  let text: string | null;
+  try { text = await checkRedacted(statement); }
+  catch (e) { if (e instanceof ResidualPiiError) return json(residualBody(e), 422); throw e; }   // the final check: something personal is still in it; kinds and lines only, nothing is logged
   if (text == null) return json({ error: 'Bad request.' }, 400);
   const files = filesIn(text), t0 = Date.now();
   try {

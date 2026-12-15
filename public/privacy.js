@@ -252,19 +252,40 @@
 
   const TAGS = /\[(?:NAME|ADDRESS|IBAN|ACCOUNT NO|CUSTOMER NO|CARD NO|PHONE|EMAIL|TAX ID|DATE OF BIRTH)\]/g;
   /** Text with the tags highlighted, as DOM (never innerHTML of statement text). */
-  function highlighted(el, text) {
-    el.replaceChildren(); let at = 0, m; TAGS.lastIndex = 0;
+  function highlightInto(el, text) {
+    let at = 0, m; TAGS.lastIndex = 0;
     while ((m = TAGS.exec(text))) { el.append(text.slice(at, m.index)); el.append(h('mark', {}, m[0])); at = m.index + m[0].length; }
     el.append(text.slice(at));
     return el;
   }
+  const highlighted = (el, text) => { el.replaceChildren(); return highlightInto(el, text); };
+  /** The text with line numbers, the lines the final check stopped on marked (class "bad"). */
+  function numbered(el, text, bad) {
+    el.replaceChildren();
+    text.split('\n').forEach((ln, i) => {
+      const row = h('span', { class: bad.has(i + 1) ? 'pv-ln bad' : 'pv-ln' }, h('i', { 'aria-hidden': 'true' }, String(i + 1).padStart(4) + '  '));
+      highlightInto(row, ln); el.append(row, '\n');
+    });
+    return el;
+  }
+  // ---- the final check (SZRedact.leakCheck, public/redactor.js; the server runs the same one): what to say, in the person's words. Kinds and line numbers only, never a value. ----
+  const LEAK_WHAT = { iban: 'an IBAN', phone: 'a phone number', email: 'an e-mail address', card: 'a card number', ahv: 'an AHV/AVS number', uid: 'a company ID number (UID)', reference: 'a payment reference number', holder: 'a name or detail that was meant to be removed' };
+  const lineList = (lines) => { const u = [...new Set(lines)]; return (u.length === 1 ? 'line ' : 'lines ') + u.slice(0, 8).join(', ') + (u.length > 8 ? ' and ' + (u.length - 8) + ' more' : ''); };
+  /** The final check of a read statement: { ok, kinds, hits: [{kind, line}] }. Over the exact text that would leave the device. */
+  const leakCheck = (st) => SZRedact.leakCheck(st.text, { values: st.found });
+  /** The message when the SERVER's final check stopped the statement (422 residual_pii { kinds, lines }). */
+  const blockedMessage = (d) => {
+    const kinds = (d && Array.isArray(d.kinds) ? d.kinds : []).map((k) => LEAK_WHAT[k]).filter(Boolean);
+    const lines = d && Array.isArray(d.lines) ? d.lines.filter((n) => Number.isInteger(n)) : [];
+    return 'Nothing was read: our server\'s last check found what looks like ' + (kinds.length ? kinds.join(', ') : 'a personal detail') + ' still in the statement' + (lines.length ? ' (' + lineList(lines) + ')' : '') + '. It is not kept. Remove that line from your file, or choose a period without it, and read it again.';
+  };
   const WHAT = { name: ['Name', 'names'], address: ['Address line', 'address lines'], iban: ['IBAN', 'IBANs'], account: ['Account number', 'account numbers'], customer: ['Customer number', 'customer numbers'], card: ['Card number', 'card numbers'], phone: ['Phone number', 'phone numbers'], email: ['E-mail address', 'e-mail addresses'], tax: ['Tax or AHV number', 'tax or AHV numbers'], dob: ['Date of birth', 'dates of birth'] };
   // The product's wording (opts.product, app.js): what happens next there (the server, the AI model) and nothing it does not do.
   const PRODUCT_COPY = {
     none: 'Nothing of yours was found to remove.',
     warn: 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), stop here and read it again with your name typed that way.',
     share: (rows) => ['Everything else in the statement, as read on this device: ', h('b', {}, String(rows)), ' rows with dates, descriptions, amounts and any balances.'],
-    hint: 'Names of shops, and of people you paid or who paid you, stay in. Our server removes personal details once more, then an AI model from Anthropic names your subscriptions. Subzero does not store the statement.',
+    hint: 'Names of shops, and of people you paid or who paid you, stay in. Our server removes personal details once more and runs a last pattern check (it stops everything if an IBAN, phone number, e-mail address, card or AHV number is still in the text), then an AI model from Anthropic names your subscriptions. Subzero does not store the statement.',
   };
   /**
    * The review of a redacted statement. opts.variant: 'review' (summary + "show exactly what will be sent") or 'summary' (summary only).
@@ -286,9 +307,17 @@
     const warn = !opts.sample && opts.typed && opts.typed.length && !st.nameInText
       ? h('p', { class: 'hintbox' }, product ? PRODUCT_COPY.warn : 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), go back and type it that way, or check the text below before you continue.')
       : false;
+    // The final check stopped this text (opts.leak, from leakCheck): what it found, by kind and line, and the text itself with those lines marked, open in both variants.
+    const leak = opts.leak && !opts.leak.ok ? opts.leak : null;
     const pre = h('pre', { class: 'pv-rows pv-text' });
-    const exact = variant === 'review' ? h('details', { class: 'pv-exact', ontoggle: (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
-    return h('div', { class: 'pv', 'data-variant': product ? variant : false }, head, warn,
+    if (leak) numbered(pre, st.text, new Set(leak.hits.map((x) => x.line)));
+    const exact = variant === 'review' || leak ? h('details', { class: 'pv-exact', open: leak ? 'open' : false, ontoggle: leak ? () => {} : (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
+    const stop = leak ? h('div', { class: 'hintbox pv-leak', role: 'alert' },
+      h('b', {}, 'Not sent: this text still holds something that looks like a personal detail'),
+      h('ul', {}, leak.hits.slice(0, 12).map((x) => h('li', {}, 'Line ' + x.line + ': ' + LEAK_WHAT[x.kind]))),
+      leak.hits.length > 12 ? h('p', {}, 'and ' + (leak.hits.length - 12) + ' more.') : false,
+      h('p', {}, 'Nothing has left your device and you cannot continue with this text. Remove ' + (leak.hits.length === 1 ? 'that line' : 'those lines') + ' from your file (or choose a period without ' + (leak.hits.length === 1 ? 'it' : 'them') + ') and read it again, or press "Stop, send nothing". This check looks for patterns such as IBANs, phone numbers and card numbers; it cannot spot a name or an address.')) : false;
+    return h('div', { class: 'pv', 'data-variant': product ? variant : false }, head, stop, warn,
       h('div', { class: 'pv-cols' },
         h('div', { class: 'pv-box pv-gone' }, h('b', {}, 'Removed on this device'),
           removed.length ? h('ul', {}, removed) : h('p', { class: 'pv-hint' }, opts.sample ? 'The sample has no personal details (it is made up).' : product ? PRODUCT_COPY.none : 'No personal details were found besides what is listed.'),
@@ -299,5 +328,5 @@
       exact, opts.feedback ? feedback(opts.feedback) : false);
   }
 
-  window.SZPrivacy = { check, read, readRaw, isImage, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted };
+  window.SZPrivacy = { check, read, readRaw, isImage, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted, leakCheck, blockedMessage, LEAK_WHAT };
 })();

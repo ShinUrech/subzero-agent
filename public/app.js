@@ -493,7 +493,12 @@
     // asked: true on this screen's privacy_review when it showed the privacy questions (asked once, until answered), so the sheet knows which screen
     // the answers are about (src/experiment/sheet-row.ts, Dec 2026). The strip stays empty when the moment was answered before.
     const asked0 = () => !!(strip && strip.childElementCount);
-    const send = h('button', { onclick: () => {
+    // The final check, over the exact text that would be sent: if an IBAN, phone number, e-mail address, card, AHV number ... is still in it, Send is off (the server runs
+    // the same check). The event carries the kinds and how many lines, never a value.
+    const leak = SZPrivacy.leakCheck(st);
+    if (!leak.ok) track('redact_blocked', { where: 'device', kinds: leak.kinds.join(', '), hits_count: leak.hits.length, sample: !!sample });
+    const send = h('button', { disabled: leak.ok ? false : 'disabled', 'aria-disabled': leak.ok ? false : 'true', onclick: () => {
+      if (!leak.ok) return;
       const asked = asked0();                    // this screen showed the privacy questions (before flush: the strip may change once sent)
       if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
@@ -501,14 +506,14 @@
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
-      SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
+      SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, leak, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
       h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { const asked = asked0(); if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant(), ...(asked ? { asked: true } : {}) }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 
   /** The choice before reading: sent as it is (default), or personal details removed on this device first (beta). */
   const anonNote = () => anon
-    ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags (your name most reliably if you type it below). You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more and read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in. This is a beta and can miss things.'
+    ? 'Ticked: your statement is read in your browser (scans and photos too). Your name and address, and IBANs, account, card and phone numbers and e-mail addresses, are replaced by tags (your name most reliably if you type it below). You see what was removed and can stop before anything is sent. The rest of the statement then goes to our server over HTTPS, is checked once more (a pattern check: if an IBAN, phone number, e-mail address, card or AHV number is still in the text, nothing is read) and then read by an AI model from Anthropic. Subzero does not store it. Names of shops and of people you paid stay in, and the check cannot spot a name or an address. This is a beta and can miss things.'
     : 'Not ticked: the file you choose is sent to our server over HTTPS: a CSV as it is; a PDF, an Excel or camt XML file, a scan or a photo as rows of text read in your browser first. So it can include your name, IBAN and balance. The server does not store it and passes only the date, a cleaned-up description and the amount of payments that repeat to an AI model from Anthropic.';
   // The same files on both paths (SZPrivacy.check / checkAny).
   const ACCEPT = '.csv,.txt,.tsv,.pdf,.xlsx,.xml,.png,.jpg,.jpeg,.webp,text/csv,application/pdf,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*';
@@ -633,7 +638,7 @@
       return s ? readStatement(csvs, mode, s, sample) : render();   // cancelled: back to the upload screen, nothing was sent
     }
     if (!r.ok) {
-      stage = 'empty'; auditErr = r.data.error || 'Could not read the statement. Try again in a moment.';
+      stage = 'empty'; auditErr = r.status === 422 && r.data.error === 'residual_pii' ? SZPrivacy.blockedMessage(r.data) : r.data.error || 'Could not read the statement. Try again in a moment.';   // 422 residual_pii: the server's final check (counted there as redact_blocked)
       const bad = csvs && r.data.file && picked[r.data.file - 1];   // say which file by its name, not its position
       if (bad) auditErr = auditErr.replace(/^File \d+( is|:)/, (m, w) => bad.name + (w === ' is' ? ' is' : ':'));
       return render();

@@ -3,7 +3,7 @@
 // It replaces the account holder's personal identifiers with tags and leaves everything else exactly as it was, so the AI gets
 // the whole statement (all rows, columns and order) minus:
 //   [NAME] holder name · [ADDRESS] residential address · [IBAN] · [ACCOUNT NO] · [CUSTOMER NO] · [CARD NO] · [PHONE] · [EMAIL]
-//   [TAX ID] (AHV/AVS, SSN, tax numbers) · [DATE OF BIRTH]
+//   [TAX ID] (AHV/AVS, SSN, tax numbers, company UID) · [DATE OF BIRTH] · [REFERENCE NO] (Swiss QR / ISO 11649 payment references)
 //
 // Bank-independent by design: it does not know any bank layout. It finds personal values in three ways:
 //   1. labels ("IBAN:", "Kontonummer", "Account holder", "Date of birth" ... in 7 languages), whether the value is on the same line,
@@ -32,7 +32,7 @@
     email: /^(?:e-?mail|courriel)$/,
   };
   const LABEL_TYPES = ['dob', 'tax', 'card', 'customer', 'account', 'phone', 'email', 'address', 'name'];
-  const TAG = { name: '[NAME]', address: '[ADDRESS]', iban: '[IBAN]', account: '[ACCOUNT NO]', customer: '[CUSTOMER NO]', card: '[CARD NO]', phone: '[PHONE]', email: '[EMAIL]', tax: '[TAX ID]', dob: '[DATE OF BIRTH]' };
+  const TAG = { name: '[NAME]', address: '[ADDRESS]', iban: '[IBAN]', account: '[ACCOUNT NO]', customer: '[CUSTOMER NO]', card: '[CARD NO]', phone: '[PHONE]', email: '[EMAIL]', tax: '[TAX ID]', dob: '[DATE OF BIRTH]', ref: '[REFERENCE NO]' };
   /** "IBAN:", "Kontonummer", "Account # " -> type, or null. */
   function labelType(seg) {
     let f = fold(seg).replace(/[^\x00-ɏ]/g, ' ');   // labels printed in two scripts: "Number 戶口號碼:"
@@ -102,6 +102,14 @@
   const isDate = (v) => { DATE_RE.lastIndex = 0; const m = DATE_RE.exec(v.trim()); return !!m && m[0].length >= v.trim().length - 2; };
   /** A value that can stand after an account/customer/card/tax label: some digits, not a date, short. */
   const numberish = (v) => { const t = v.trim(); return t.length >= 3 && t.length <= 40 && (digits(t).length >= 4 || /[X*•]{3,}/i.test(t)) && !isDate(t); };
+  // A number label in a line of text ("Kundennummer 99887766 29.00", "Karte Nr. 4111 1111 1111 1111 18.90") is followed by the row's amount or date:
+  // they are not part of the number, so they are cut off (and stay in the text).
+  const TAIL_STOP = /^(?:[-+]?\d{1,6}(?:['’]\d{3})*[.,]\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})$/;
+  function idHead(v) {
+    const parts = String(v).trim().split(/(\s+)/); let out = '';
+    for (let i = 0; i < parts.length; i += 2) { if (i && TAIL_STOP.test(parts[i])) break; out += (i ? parts[i - 1] : '') + parts[i]; }
+    return out;
+  }
   const BUSINESS = /\b(pymt|payment|plan|county|cnty|city|dept|department|insurance|utilities|tax|treas|treasury|bank|banque|banca|sparkasse|post(?:finance)?|n\.a\.|ag|gmbh|sa|ltd|inc|llc|plc|corp|co\.|company|statement|account|konto|compte|summary|page|seite|balance|saldo|solde|total|period|branch|customer service|service|support|online|www|http|p\.?o\.? box|postfach|division|retail|private|personal|checking|savings|current|premier|rewards|deposit|interest|member fdic|fdic|important|information|details|date|datum)\b/i;
   // Not "en": it is "and" in Dutch but "in" in French, and "Change en DKK" (a currency exchange) is not two people.
   const JOINT = /\s+(?:and|&|\+|und|et|e|y)\s+/gi;
@@ -181,7 +189,8 @@
       if (type === 'account' || type === 'customer' || type === 'card' || type === 'tax') {
         // only the number itself: "HKD Current Account — 817-890692-838" -> "817-890692-838"; a date is never one
         const nums = v.match(/[A-Z]{0,4}[\dX*•][\dX*• .\/-]{2,}[\dX*•]/gi) || [];
-        const best = nums.map((x) => x.trim()).sort((a, b) => digits(b).length - digits(a).length)[0];
+        const longest = nums.map((x) => x.trim()).sort((a, b) => digits(b).length - digits(a).length)[0];
+        const best = longest && idHead(longest);
         if (!best || !numberish(best) || isAmount(best)) return false;
         v = best;
       }
@@ -189,6 +198,7 @@
       if (type === 'email' && !/@/.test(v)) return false;
       if (/^(?:\S\s){3,}\S/.test(v)) return false;   // a letter-spaced heading ("O P E N I N G  B A L A N C E")
       if (type === 'iban' && !/[A-Z]{2}\d{2}/i.test(v.replace(/\s/g, ''))) return false;
+      if (type === 'dob') { const glued = /^(\d{1,2}[./-]\d{1,2}[./-]\d{4})(?=\d{1,6}[.,]\d{2}(?!\d))/.exec(v); if (glued) v = glued[1]; }   // "14.03.1991180.00": the amount is not the date
       if (type === 'dob' && !/\d/.test(v)) return false;
       // a holder can be a company ("Account holder: Muster SA"): the legal form itself does not make it a business line
       if (type === 'name' && (/\d/.test(v) || BUSINESS.test(v.replace(LEGAL_FORM, ' ')) || !/[A-Za-zÀ-ɏ]{2}/.test(v.replace(LEGAL_FORM, ' ')) || v.length > 60 || labelType(v))) return false;
@@ -219,6 +229,10 @@
         // a numbered label in the middle of a line: "Relationship Checking - Account #12345678", "Kartennummer 4521 XXXX ..."
         for (const mm of seg.text.matchAll(/\b(account|acct|a\/c|konto|compte|conto|rekening|cuenta|card|karte|carte|customer|kunden|client)\s*(?:#|no\.?|nr\.?|number|nummer|n[o°])\s*:?\s*([A-Z]{0,4}[\dX*][\dX* .\/-]{3,30}[\dX*])/gi)) {
           add(/card|karte|carte/i.test(mm[1]) ? 'card' : /customer|kunden|client/i.test(mm[1]) ? 'customer' : 'account', mm[2]);
+        }
+        // customer and mandate numbers named without "number": "Kunde 1234567", "Mandat 0012345", "Mandatsreferenz: 00123456" (at least 5 digits: never a year)
+        for (const mm of seg.text.matchAll(/\b(?:kunde|kundin|kunden-?id|mandat(?:s-?(?:nr\.?|nummer|ref(?:erenz)?)|-?(?:nr\.?|nummer))?|mandate(?: ?(?:ref(?:erence)?|id|no\.?))?|mandato|customer|client|cliente)\b\.?\s*:?\s*([A-Z]{0,4}\d[\d .\/-]{3,30}\d)/gi)) {
+          if (digits(idHead(mm[1])).length >= 5) add('customer', mm[1]);
         }
         // label and value in one cell: "IBAN: CH93 ...", "Kontoinhaber: Laura Meier"
         const lv = labelValue(seg.text);
@@ -303,6 +317,87 @@
     }
     return [...out].sort((a, b) => b.length - a.length);
   }
+  // ---- shapes used by apply() and by the final check (leakCheck) ----
+  const SEP = '(?:[ \\t\\u00a0]{1,3}|[./-])';   // between the groups of a number: a space (up to three), ".", "/" or "-"
+  // An amount ("6240.55", "18,90") or a date ("04.11.2026", "2026-11-04") that starts here is not a group of a phone number
+  const NOAMT = '(?!\\d{1,6}[.,]\\d{2}(?![\\d.,]?\\d)|(?:0?[1-9]|[12]\\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-]\\d{4}\\b|\\d{4}-\\d{2}-\\d{2})';
+  // a group after a space must not start an amount or a date; after "." "/" or "-" it is part of the number ("+41.79.555.01.23")
+  const GSEP = '(?:[ \\t\\u00a0]{1,3}' + NOAMT + '|[./-])?';
+  const PHONE_INTL = new RegExp('(?:\\+|(?<![\\d.,\'#])\\b00(?=[1-9]))' + NOAMT + '\\d{1,3}' + SEP + '?(?:\\(0\\)' + SEP + '?)?' + NOAMT + '\\d{1,4}(?:' + GSEP + '\\d{2,4}){2,4}\\b', 'g');
+  const phoneOk = (m0) => { const n = digits(m0).length; return n >= 9 && n <= 15; };
+  const PHONE_CH = new RegExp('(?<!\\d)(?<!\\d[.,\'])\\b0\\d{2}' + SEP + '\\d{3}' + SEP + '\\d{2}' + SEP + '\\d{2}\\b', 'g');
+  const PHONE_US = /(?:\(\d{3}\)\s?|(?<![\d.,'])\b\d{3}[\s.-])\d{3}[\s.-]\d{4}\b(?![.,]\d)/g;
+  const EMAIL_RUN = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+  const AHV_RUN = /(?<!\d)756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}(?!\d)/g;
+  const UID_RUN = /\bCHE[-.\s]?\d{3}[.\s]?\d{3}[.\s]?\d{3}(?:\s?(?:MWST|TVA|IVA|HR))?\b/gi;
+  const IBAN_RUN = new RegExp('\\b[A-Za-z]{2}\\d{2}(?:(?:[ \\t\\u00a0]{1,3}|-)?[A-Za-z0-9]{1,4}){3,8}\\b', 'g');
+  const RF_RUN = new RegExp('\\bRF\\d{2}(?:(?:[ \\t\\u00a0]{1,3}|-)?[A-Za-z0-9]{1,4}){2,6}\\b', 'gi');
+  const QR_REF = /(?<![\d.,])\b(?:\d{2}(?:[ \t ]{1,3}\d{5}){5}|\d{27})\b(?![.,]\d)/g;
+  const CARD_RUN = /\b(?:\d(?:[ \u00a0]{1,3}|-)?){12,18}\d\b/g;
+  const DOB_LABELLED = /\b(geb(?:oren)?(?: am)?\.?|geburtsdatum|geburtstag|date of birth|birth ?date|dob|born(?: on)?|nee? le|nato il|nata il|date de naissance|data di nascita)\s*:?\s*(\d{1,2}[./-]\d{1,2}[./-](?:\d{4}(?=(?:\d{1,6}[.,]\d{2})?(?!\d))|\d{2}(?![\d]|[.,]\d)))/gi;
+  const DATE2 = /(?<![\d.,])\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](\d{2})(?!\d|[.,]\d)/g;
+  const DATE_GLUED = /(?<![\d.,])\b\d{1,2}[./-]\d{1,2}[./-]((?:19|20)\d{2})(?=\d{1,6}[.,]\d{2}(?!\d))/g;
+  /** What follows a run of digits cut as a card number: more digits, or a decimal part ("...1111.90", "...1111,50": an amount, not a card); ",18.90" is a cell border and an amount. */
+  const cardGlued = (rest) => /^(?:\d|\.\d|,\d{1,2}(?![\d.,]?\d))/.test(rest);
+  const ibanShape = { CH: 21, LI: 21, DE: 22, FR: 27, IT: 27, AT: 20 };
+  /** An IBAN by its check digits, or (CH, LI, DE, FR, IT, AT) by its shape alone: right length, mostly digits, even when the check digits are wrong. */
+  function ibanLike(s) {
+    if (ibanOk(s)) return true;
+    const t = s.replace(/[\s-]/g, '').toUpperCase();
+    return !!ibanShape[t.slice(0, 2)] && t.length === ibanShape[t.slice(0, 2)] && /^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(t) && digits(t).length >= 12;
+  }
+  const rfOk = (s) => {   // ISO 11649: "RF" + 2 check digits + up to 21 characters, the same mod 97 as an IBAN
+    const t = s.replace(/[\s-]/g, '').toUpperCase();
+    if (!/^RF\d{2}[A-Z0-9]{1,21}$/.test(t)) return false;
+    const r = (t.slice(4) + t.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+    let m = 0; for (const ch of r) m = (m * 10 + Number(ch)) % 97;
+    return m === 1;
+  };
+  const IBAN_LEN = { CH: 21, LI: 21, DE: 22, AT: 20, FR: 27, IT: 27, ES: 24, NL: 18, BE: 16, LU: 20, GB: 22, PT: 25, IE: 22, DK: 18, SE: 24, NO: 15, FI: 18, PL: 28, CZ: 24, HU: 28, GR: 27, TR: 26, MC: 27 };
+  /**
+   * The prefix of `run` (cut at a space or "-") that `ok` accepts, as its length; 0 when none. An IBAN has the length of its country (CH 21, DE 22 ...): a prefix of exactly that
+   * length wins, so a second number after it is not swallowed; otherwise the longest one (at least 9 characters: the shortest reference is "RF" + 2 + 1).
+   */
+  function ibanEnd(run, ok) {
+    const cuts = [];
+    for (let e = run.length; e >= 9; e--) if (!/[\s-]/.test(run[e - 1]) && (e === run.length || /[\s-]/.test(run[e]))) cuts.push(e);
+    const want = ok === ibanLike ? IBAN_LEN[run.slice(0, 2).toUpperCase()] : 0;
+    const exact = want ? cuts.find((e) => run.slice(0, e).replace(/[\s-]/g, '').length === want && ok(run.slice(0, e))) : 0;
+    return exact || cuts.find((e) => ok(run.slice(0, e))) || 0;
+  }
+  /**
+   * Every IBAN-like number in `str` (`re` finds a run of groups: IBAN_RUN, RF_RUN): the longest prefix of the run that passes `ok` is handed to on(prefix), which returns what
+   * stands in its place, and the scan goes on right after it. A run can hold more than one number ("CH93 ... 5295 7 CH56 0483 ...") or start with a word that is not one
+   * ("AB12 3 CH93 ..."): without a valid prefix the scan moves on by one token.
+   */
+  function scanRuns(str, re, ok, on) {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    let out = '', pos = 0, m;
+    while (pos < str.length) {
+      g.lastIndex = pos; m = g.exec(str);
+      if (!m) break;
+      const e = ibanEnd(m[0], ok);
+      if (e) { out += str.slice(pos, m.index) + on(m[0].slice(0, e)); pos = m.index + e; continue; }
+      const k = m[0].search(/[\s-]/), adv = m.index + (k < 0 ? m[0].length : k);
+      out += str.slice(pos, adv); pos = adv;
+    }
+    return out + str.slice(pos);
+  }
+  /** The same for card numbers: the longest prefix of a run of digits that is a card number (not followed by more digits or a decimal part); the amount after it stays. */
+  function scanCards(str, on) {
+    const g = new RegExp(CARD_RUN.source, 'g');
+    let out = '', pos = 0, m;
+    while (pos < str.length) {
+      g.lastIndex = pos; m = g.exec(str);
+      if (!m) break;
+      const ends = []; for (let i = 0, n = 0; i < m[0].length; i++) if (/\d/.test(m[0][i]) && ++n >= 13) ends.push(i + 1);
+      const e = ends.reverse().find((x) => !cardGlued(str.slice(m.index + x)) && luhnOk(m[0].slice(0, x)) && cardShape(m[0].slice(0, x)));
+      if (e) { out += str.slice(pos, m.index) + on(m[0].slice(0, e)); pos = m.index + e; continue; }
+      const k = m[0].search(/[\s-]/), adv = m.index + (k < 0 ? m[0].length : k);
+      out += str.slice(pos, adv); pos = adv;
+    }
+    return out + str.slice(pos);
+  }
   /** Replaces the personal values `found` (and the patterns) everywhere in `text`. */
   function apply(text, found) {
     let out = text;
@@ -330,40 +425,52 @@
     }
     // whatever is left in a name field (US direct debits: "INDN:" — OCR sometimes drops the colon) is a name
     out = out.replace(NAME_FIELD, (m0, label, value) => (value.includes('[NAME]') || !/[A-Za-z]{2}/.test(value) ? m0 : m0.replace(value, hit('name'))));
-    // 2. the same numbers written differently ("0007 0724 6862" in the header, "000707246862" in a row)
+    // 2. the same numbers written differently ("0007 0724 6862" in the header, "000707246862" in a row; in a line of text the number can be followed by the row's amount)
     for (const f of found) {
       if (!['account', 'customer', 'card', 'tax', 'iban'].includes(f.type)) continue;
       const d = digits(f.value); if (d.length < 6) continue;
-      sub(/\d(?:[\d .-]{4,40}\d)?/g, f.type, (m0) => { const x = digits(m0); return x === d || (x.length >= 8 && x.endsWith(d)); });
+      out = out.replace(/\d(?:[\d .-]{4,40}\d)?/g, (m0) => {
+        const x = digits(m0);
+        if (x === d || (x.length >= 8 && x.endsWith(d))) return hit(f.type);
+        const head = idHead(m0);   // "99887766 29.00": only the number itself
+        return head !== m0 && digits(head) === d ? hit(f.type) + m0.slice(head.length) : m0;
+      });
     }
-    // 3. patterns, anywhere: checksummed numbers, card masks, tax numbers, e-mail, phone (never an amount like 1'234.50)
+    // 3. patterns, anywhere: checksummed numbers, card masks, tax numbers, e-mail, phone (never an amount like 1'234.50 or a date)
     // IBANs: the match can run into the next word ("KONTO: CH29...239 VERARBEITUNG"), so the longest prefix that checks out is taken
     const ibans = [];
-    out = out.replace(/\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{2,4}){3,8}\b/g, (m0) => {
-      for (let e = m0.length; e >= 15; e--) {
-        if (e < m0.length && !/[ -]/.test(m0[e])) continue;
-        if (ibanOk(m0.slice(0, e))) { ibans.push(m0.slice(0, e).replace(/[\s-]/g, '')); return hit('iban') + m0.slice(e); }
-      }
-      return m0;
-    });
+    out = scanRuns(out, IBAN_RUN, ibanLike, (iban) => { ibans.push(iban.replace(/[\s-]/g, '')); return hit('iban'); });
     // the same account wrapped over two lines (MT940 ":86:" fields): "...KONTO: C" / "H2909000000250094239"
     for (const ib of new Set(ibans)) {
       const bban = ib.slice(4); if (bban.length < 10) continue;
       out = out.replace(new RegExp('(?<![A-Za-z0-9])[A-Z]{0,2}\\d{0,2}' + esc(bban) + '(?![A-Za-z0-9])', 'g'), () => hit('iban'));
     }
-    sub(/\b(?:\d[ -]?){12,18}\d\b(?![.,]\d)/g, 'card', (m0) => luhnOk(m0) && cardShape(m0));
+    // payment references: ISO 11649 creditor references ("RF18 5390 0754 7034") and the 27 digits of a Swiss QR reference ("21 00000 00003 13947 14300 09017")
+    out = scanRuns(out, RF_RUN, rfOk, () => hit('ref'));
+    out = out.replace(QR_REF, () => hit('ref'));
+    // card numbers: the longest prefix of a run of digits that is a card number (the amount after it, "... 1111 18.90", stays)
+    out = scanCards(out, () => hit('card'));
     sub(/\b\d{4}[ -]?(?:[X*•]{4}[ -]?){2}\d{4}\b|\b(?:[X*•]{4}[ -]?){3}\d{4}\b|[X*•]{2,}[ -]?\d{2,4}\b/gi, 'card');
-    sub(/\b756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}\b/g, 'tax', (m0) => ahvOk(m0));
+    sub(AHV_RUN, 'tax');   // by shape: a number that looks like an AHV number is removed even when its check digit is wrong
+    sub(UID_RUN, 'tax');
     sub(/\b\d{3}-\d{2}-\d{4}\b/g, 'tax');
-    sub(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, 'email');
-    sub(/(?:\+|(?<![\d.,'#])\b00(?=[1-9]))\d{1,3}[\s./-]?(?:\(0\)[\s./-]?)?\d{1,4}(?:[\s./-]?\d{2,4}){2,4}\b(?![.,]\d)/g, 'phone', (m0) => { const n = digits(m0).length; return n >= 9 && n <= 15; });
-    sub(/(?<![\d.,'])\b0\d{2}[\s./]\d{3}[\s./]\d{2}[\s./]\d{2}\b(?![.,]\d)/g, 'phone');
-    sub(/(?:\(\d{3}\)\s?|(?<![\d.,'])\b\d{3}[\s.-])\d{3}[\s.-]\d{4}\b(?![.,]\d)/g, 'phone');
-    // 4. a date of birth without a label: a full date 16 or more years older than the newest date in the statement
+    sub(EMAIL_RUN, 'email');
+    sub(PHONE_INTL, 'phone', phoneOk);
+    sub(PHONE_CH, 'phone');
+    sub(PHONE_US, 'phone');
+    // 4. a date of birth. With a label ("geb. 14.03.91", "Geburtsdatum 14.03.1991"): whatever the year looks like, also when the amount is glued on
+    // ("geb. 14.03.1991180.00": the date goes, the amount stays). Without one: a full date 16 or more years older than the newest date in the statement.
+    out = out.replace(DOB_LABELLED, (m0, label, date) => m0.slice(0, m0.length - date.length) + hit('dob'));
     const years = []; DATE_RE.lastIndex = 0; let dm;
     while ((dm = DATE_RE.exec(out))) { const y = Number(dm[3] || dm[4] || dm[9] || dm[12]); if (y >= 1900 && y <= 2100) years.push(y); }
+    const twoYear = (yy) => (yy <= 50 ? 2000 + yy : 1900 + yy);   // a statement is not 50 years long: 26 is 2026, 91 is 1991
+    DATE2.lastIndex = 0; while ((dm = DATE2.exec(out))) years.push(twoYear(Number(dm[3])));
     const newest = years.length ? Math.max(...years) : 0;
-    if (newest) sub(DATE_RE, 'dob', (m0, ...g) => { const y = Number(g[2] || g[3] || g[8] || g[11]); return y >= 1900 && y <= newest - 16; });
+    if (newest) {
+      sub(DATE_RE, 'dob', (m0, ...g) => { const y = Number(g[2] || g[3] || g[8] || g[11]); return y >= 1900 && y <= newest - 16; });
+      sub(DATE2, 'dob', (m0, ...g) => twoYear(Number(g[2])) <= newest - 16);
+      sub(DATE_GLUED, 'dob', (m0, ...g) => Number(g[0]) <= newest - 16);
+    }
     return { text: out, counts, found, holderFound: found.some((f) => f.type === 'name') };
   }
 
@@ -450,6 +557,43 @@
     return { text: out, found, counts };
   }
 
+
+  // ------------------------------------------------------------------ the final check: is anything of the kind we remove still in the text?
+  /**
+   * leakCheck(text, { values }) -> { ok, kinds, hits: [{ kind, line }] }. Run on the EXACT text that is about to leave the device (the browser) and again on the
+   * server, over what the server's own pass left. A pattern check, nothing more: it looks for the shapes of an IBAN (check digits, or the shape alone for CH, LI, DE,
+   * FR, IT, AT), a phone number, an e-mail address, a payment card (13-19 digits, Luhn, a card's prefix and length), an AHV/AVS number (756 + 10 digits, check
+   * digit not required), a Swiss company UID (CHE-123.456.789), a payment reference (Swiss QR, ISO 11649), and for the values in `values` (what the person typed
+   * and what the redactor found: exact, upper or lower case). It cannot recognise names or addresses it was not told about. Tags the redactor writes
+   * ("[IBAN]") hold no digits and amounts and dates are never one of these shapes, so neither can trigger it. Lines are numbered from 1; a value is never returned.
+   */
+  const LEAK_ORDER = ['iban', 'phone', 'email', 'card', 'ahv', 'uid', 'reference', 'holder'];
+  function leakCheck(text, opts = {}) {
+    const all = String(text == null ? '' : text), hits = [], seen = new Set();
+    const add = (kind, line) => { const k = kind + ':' + line; if (!seen.has(k) && hits.length < 200) { seen.add(k); hits.push({ kind, line }); } };
+    all.split('\n').forEach((ln, i) => {
+      const line = i + 1;
+      if (!/[\d@]/.test(ln)) return;
+      scanRuns(ln, IBAN_RUN, ibanLike, () => { add('iban', line); return ''; });
+      for (const m of ln.matchAll(PHONE_INTL)) if (phoneOk(m[0])) add('phone', line);
+      if (new RegExp(PHONE_CH.source).test(ln) || new RegExp(PHONE_US.source).test(ln)) add('phone', line);
+      if (new RegExp(EMAIL_RUN.source).test(ln)) add('email', line);
+      scanCards(ln, () => { add('card', line); return ''; });
+      if (new RegExp(AHV_RUN.source).test(ln)) add('ahv', line);
+      if (new RegExp(UID_RUN.source, 'i').test(ln)) add('uid', line);
+      scanRuns(ln, RF_RUN, rfOk, () => { add('reference', line); return ''; });
+      if (new RegExp(QR_REF.source).test(ln)) add('reference', line);
+    });
+    // what the person typed and what the redactor found: wherever it still stands (the same rule as when it is replaced: 3+ characters, not a short number)
+    for (const raw of new Set((opts.values || []).map((v) => String((v && typeof v === 'object' ? v.value : v) || '').trim()))) {
+      if (raw.length < 3 || (/^\d+$/.test(raw) && raw.length < 4) || /^\[[A-Z ]+\]$/.test(raw)) continue;
+      const re = new RegExp('(^|[^A-Za-z0-9À-ɏ\\[])(' + esc(raw).replace(/(?:\\\s|\s)+/g, '[\\s,]+') + ')(?![A-Za-z0-9À-ɏ])', 'gi');
+      for (const m of all.matchAll(re)) add('holder', all.slice(0, m.index + m[1].length).split('\n').length);
+    }
+    hits.sort((a, b) => a.line - b.line || LEAK_ORDER.indexOf(a.kind) - LEAK_ORDER.indexOf(b.kind));
+    return { ok: !hits.length, kinds: LEAK_ORDER.filter((k) => hits.some((h) => h.kind === k)), hits };
+  }
+
   /** File bytes -> text: UTF-8 (with or without BOM), UTF-16, or Windows-1252 (older Swiss exports). */
   function decode(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -458,5 +602,5 @@
     try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^﻿/, ''); } catch { return new TextDecoder('windows-1252').decode(b); }
   }
 
-  root.SZRedact = { redact, isoOwner, find, model, layout, textFromItems, decode, ibanOk, luhnOk, ahvOk, labelType, nameLike, postcodeLine, TAG };
+  root.SZRedact = { redact, isoOwner, find, model, layout, textFromItems, decode, ibanOk, luhnOk, ahvOk, labelType, nameLike, postcodeLine, leakCheck, TAG };
 })(typeof window !== 'undefined' ? window : globalThis);
