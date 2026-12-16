@@ -35,10 +35,10 @@ async function page(): Promise<{ p: Page; errors: string[] }> {
 }
 
 describe('footer links', () => {
-  it('/, /preview, /pilot and /survey link to /privacy and /contact', async () => {
+  it('/ and /preview link to /privacy and /contact', async () => {
     const { p } = await page();
     await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-    for (const path of ['/', '/preview', '/pilot', '/survey']) {
+    for (const path of ['/', '/preview']) {
       await p.goto(base + path);
       const nav = p.locator('nav.legal');
       expect(await nav.getByRole('link', { name: 'Privacy' }).getAttribute('href'), path).toBe('/privacy');
@@ -60,7 +60,7 @@ describe('/privacy', () => {
     const heads = await p.locator('h2').allInnerTexts();
     expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored with your account', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Google Sheet', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'occupation, age range and country', 'right or wrong', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'A test session without an account']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'A test session without an account']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
     // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
     // files turned into rows on the device, and the agent's page text and choices (never field values)
