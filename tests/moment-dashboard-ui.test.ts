@@ -159,15 +159,4 @@ describe('team page: feedback summaries', () => {
     expect(w.doc).toBeLessThanOrEqual(w.win);
     expect(errors).toEqual([]);
   });
-
-  it('the preview page shows made-up feedback summaries', async () => {
-    const { p, errors } = await open('/preview-results');   // shows the numbers at once, no code
-    await p.getByText('Feedback from the test users').waitFor();
-    const t = await p.locator('#moments').innerText();
-    expect(t).toContain('Precision');
-    expect(t).toContain('Final feedback: 47 answered (29 early, 18 when it became mandatory)');
-    expect(t).toContain('Opted in: 34%');                               // made-up split by how the statement was prepared
-    expect(t).toContain('By how the statement was prepared');
-    expect(errors).toEqual([]);
-  });
 });

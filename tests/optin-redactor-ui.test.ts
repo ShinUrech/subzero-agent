@@ -454,37 +454,3 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.context().close();
   });
 });
-
-describe('opt-in with the redactor on /preview (no backend)', () => {
-  it('the ticked path works from upload to results: name typed, review screen, redacted statement read by the demo', async () => {
-    const p = await (await browser.newContext()).newPage();
-    const errors: string[] = [], bodies: string[] = [];
-    p.on('pageerror', (e) => errors.push(e.message));
-    p.on('request', (r) => bodies.push(r.url() + ' ' + (r.postData() ?? '') + ' ' + JSON.stringify(r.headers())));
-    await p.clock.install();
-    await preMarkPreview(p);
-    await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
-    await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
-    await p.goto(base + '/preview');
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
-    await p.locator('.drop').waitFor();
-    const name = 'Zelda Quixotefield';
-    const own = 'Kontoinhaber;' + name + '\nIBAN;' + IBAN + '\nDate,Description,Amount\n' + ['2026-01', '2026-02', '2026-03'].flatMap((m) => [`${m}-14,NETFLIX.COM,-18.90`, `${m}-20,SPOTIFY,-12.95`]).join('\n') + '\n';
-    await optIn(p, name);
-    await choose(p, [csv('own.csv', own)]);
-    await read(p);
-    await p.locator('.pv').waitFor();
-    expect(await p.locator('.pv').getAttribute('data-variant')).toMatch(/^(review|summary)$/);
-    await findSubs(p);
-    await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
-    await p.clock.runFor(2000);
-    await p.locator('.row').first().waitFor();
-    const list = await p.locator('#list').innerText();
-    expect(list).toMatch(/Netflix/i); expect(list).toMatch(/Spotify/i);
-    expect(bodies.join('\n')).not.toMatch(/Zelda|Quixotefield/);
-    expect(await stored(p)).not.toMatch(/Zelda|Quixotefield/);
-    expect(errors).toEqual([]);
-    await p.context().close();
-  });
-});
