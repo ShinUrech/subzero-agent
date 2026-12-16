@@ -14,16 +14,24 @@ import { agentBrowser, agentOn } from '../hosted/kernel.js';
 import { FirestoreStore } from './firestore-store.js';
 import type { Deps, Verifier } from './handlers.js';
 
+/**
+ * Checks a login token. checkRevoked = true makes Firebase look the user up on every call, so the token of an account that was deleted
+ * (npm run delete:account) or disabled is refused at once instead of staying valid for up to an hour, which would let an open tab
+ * re-create the account's record right after its data was deleted. A refused token answers 401 (authenticate() turns any throw into null).
+ */
+export const makeVerifier = (auth: { verifyIdToken(token: string, checkRevoked?: boolean): Promise<{ uid: string; email?: string; email_verified?: boolean }> }): Verifier =>
+  async (token) => {
+    const d = await auth.verifyIdToken(token, true);
+    return { uid: d.uid, email: d.email ?? '', emailVerified: d.email_verified === true };
+  };
+
 let cached: Deps | null = null;
 export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
   if (cached) return cached;
   const raw = env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT is not set');
   const app = getApps()[0] ?? initializeApp({ credential: cert(JSON.parse(raw)) });
-  const verify: Verifier = async (token) => {
-    const d = await getAuth(app).verifyIdToken(token);
-    return { uid: d.uid, email: d.email ?? '', emailVerified: d.email_verified === true };
-  };
+  const verify = makeVerifier(getAuth(app));
   // The cancel agent: a Kernel or Browserbase browser driven by Claude (new Anthropic() reads ANTHROPIC_API_KEY itself). Without the keys the page offers the checklist only.
   const browser = agentOn(env) ? agentBrowser(env, fetch) : null;
   const agent = browser ? {
