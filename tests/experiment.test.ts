@@ -23,7 +23,7 @@ describe('accounts', () => {
 });
 
 describe('POST /api/session: id and guest', () => {
-  it('an account has an id and is no guest; a /testing session (no e-mail, or a made-up guest address) is a guest', async () => {
+  it('an account has an id and is no guest; a guest session (no e-mail, or a made-up guest address) is a guest', async () => {
     const { deps } = mk();
     const acct = await (await handleSession(post({}), deps)).json() as { id: string; guest: boolean; email: string };
     expect(acct).toMatchObject({ id: 'u1', guest: false, email: 'u1@example.org' });

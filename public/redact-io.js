@@ -124,7 +124,7 @@
     const names = opts.names || [];
     const asCsv = kind === 'CSV' || kind === 'Excel' || kind === 'camt XML';
     const result = items ? SZRedact.redact({ items, yDown, names }) : SZRedact.redact({ text, kind: asCsv ? 'csv' : undefined, names, extra });
-    // items/text are returned too, for rules that run on this device only (never sent): the pilot's subscription finder without AI
+    // items/text are returned too, for rules that run on this device only (never sent)
     return { kind, source, result, items, yDown, text, ms: Math.round(performance.now() - t0) };
   }
 

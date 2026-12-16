@@ -86,14 +86,14 @@ describe('sw.js: page loads network first with the offline page as the fallback;
   const { route } = loadSw(SHELL);
   it('handles page loads of this site', () => {
     expect(route(req(O + '/'), O)).toBe('network-or-offline');
-    expect(route(req(O + '/?checkout=success'), O)).toBe('network-or-offline');
+    expect(route(req(O + '/?x=1'), O)).toBe('network-or-offline');
     expect(route(req(O + '/install'), O)).toBe('network-or-offline');
   });
   it('leaves /api/*, POSTs, other sites and every non-page request to the browser', () => {
     expect(route(req(O + '/api/session'), O)).toBeNull();
     expect(route(req(O + '/api'), O)).toBeNull();
     expect(route(req(O + '/', { method: 'POST' }), O)).toBeNull();
-    for (const u of ['https://checkout.stripe.com/c/pay/x', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', 'https://securetoken.googleapis.com/v1/token', 'https://www.youtube-nocookie.com/embed/x', 'https://abc.kernel.sh/live', 'https://x.onkernel.com:8443/']) expect(route(req(u), O), u).toBeNull();
+    for (const u of ['https://example.org/pay', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', 'https://securetoken.googleapis.com/v1/token', 'https://abc.kernel.sh/live', 'https://x.onkernel.com:8443/']) expect(route(req(u), O), u).toBeNull();
     expect(route(req(O + '/app.js', { mode: 'no-cors' }), O)).toBeNull();   // no ?v=: not a shell file
     expect(route(req(O + '/app.js?v=ffffffffff', { mode: 'no-cors' }), O)).toBeNull();   // another version of it: the network decides
     expect(route(req(O + '/tokens.css', { mode: 'no-cors' }), O)).toBeNull();
@@ -108,7 +108,7 @@ describe('sw.js: page loads network first with the offline page as the fallback;
     const calls: Promise<unknown>[] = [];
     const ev = (r: unknown) => ({ request: r, respondWith: (p: Promise<unknown>) => calls.push(p) });
     listeners.fetch!(ev(req(O + '/api/subs')));
-    listeners.fetch!(ev(req('https://checkout.stripe.com/x')));
+    listeners.fetch!(ev(req('https://example.org/x')));
     listeners.fetch!(ev(req(O + '/app.js', { mode: 'no-cors' })));
     listeners.fetch!(ev(req(O + '/', { method: 'POST' })));
     expect(calls).toHaveLength(0);
@@ -146,7 +146,7 @@ describe('sw.js: page loads network first with the offline page as the fallback;
 describe('vercel.json', () => {
   const headers = vercelHeaders;
   it('keeps the security headers on the pages, the guide, the worker and the manifest', () => {
-    for (const p of ['/', '/install', '/pilot', '/survey', '/sw.js', '/manifest.webmanifest', '/offline']) {
+    for (const p of ['/', '/install', '/privacy', '/contact', '/sw.js', '/manifest.webmanifest', '/offline']) {
       const h = headers(p);
       expect(h['Content-Security-Policy']?.[0], p).toContain("default-src 'self'");
       expect(h['Content-Security-Policy']?.[0], p).toContain("script-src 'self' 'wasm-unsafe-eval';");

@@ -10,7 +10,7 @@ import { camt053, ntry, sixEntries, workbook } from './helpers/statement-files.j
 import { logOutViaChip } from './helpers/account.js';
 
 /**
- * The opt-in path of the product ("/" and the demo "/preview") with the /pilot redactor: the box "Remove my personal details on my device first" (#f-anon)
+ * The redactor path of the product ("/"): the box "Remove my personal details on my device first" (#f-anon)
  * asks for the holder's name (#f-name, optional since Dec 2026; the box is ticked by default since then), reads the statement ON THE DEVICE, replaces the holder's details by tags,
  * shows what was removed, and sends only that redacted statement: POST /api/audit { statement } with x-anon-mode: clean. The page talks to the REAL
  * /api/audit handler (src/hosted/audit-handler.ts, with a recording model behind it), so the server's second pass is checked too.
@@ -21,7 +21,7 @@ const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javas
 beforeAll(async () => {
   server = createServer((rq, rs) => {
     let path = (rq.url ?? '/').split('?')[0]!;
-    if (path === '/') path = '/index.html'; else if (!extname(path)) path += '.html';   // Vercel "cleanUrls": /preview -> preview.html
+    if (path === '/') path = '/index.html'; else if (!extname(path)) path += '.html';   // Vercel "cleanUrls": /privacy -> privacy.html
     const file = join(process.cwd(), 'public', path);
     if (!path.includes('..') && existsSync(file)) { rs.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }); createReadStream(file).pipe(rs); } else { rs.writeHead(404); rs.end(); }
   });

@@ -17,9 +17,8 @@ import type { Mailer } from './reminders.js';
 export type Verifier = (idToken: string) => Promise<{ uid: string; email: string; emailVerified?: boolean } | null>;
 export interface Env { [k: string]: string | undefined }
 /** mail: sends the renewal-reminder e-mails (src/experiment/reminders.ts); absent: Resend from RESEND_API_KEY + REMINDER_FROM; null: none (tests pass a fake, so no real e-mail is ever sent). */
-/** defer: keeps work going after the response is sent (Vercel's waitUntil); without it the work is awaited before answering (tests, local). */
 /** agent: the hosted cancel agent (a Kernel or Browserbase browser + Anthropic, built in deps.ts); null or absent when those keys are not set. */
-export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; defer?: (work: Promise<unknown>) => void; agent?: AgentKit | null; mail?: Mailer | null }
+export interface Deps { store: Store; verify: Verifier; now: () => number; env: Env; fetch: typeof fetch; agent?: AgentKit | null; mail?: Mailer | null }
 
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 

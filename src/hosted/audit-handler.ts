@@ -122,7 +122,7 @@ export async function handleAudit(request: Request, env: HostedEnv, call: ModelC
 /** Statements of several files joined on the device are marked "=== statement 1 of 3 ===" (public/privacy.js readStatements). */
 const filesIn = (text: string) => Math.min(MAX_STATEMENTS, Math.max(1, Number(/^=== statement \d+ of (\d+) ===$/m.exec(text)?.[1] ?? 1)));
 
-/** The opt-in path: one statement redacted on the device. Redacted again here (without the typed name, which never leaves the device), then sent whole to the model, like the pilot's detect. */
+/** The opt-in path: one statement redacted on the device. Redacted again here (without the typed name, which never leaves the device), then sent whole to the model. */
 async function readRedacted(statement: unknown, call: ModelCall): Promise<Response> {
   if (typeof statement !== 'string') return json({ error: 'Bad request.' }, 400);
   if (statement.length > MAX_STATEMENT) return json({ error: 'That statement is too long (150,000 characters at most). Use a shorter period or fewer files.' }, 413);

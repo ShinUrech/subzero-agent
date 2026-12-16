@@ -1,11 +1,11 @@
 // The privacy step around the anonymizer: reads the chosen files on this device and shows what will leave it.
 // window.SZPrivacy.read(files) -> anonymizer result; SZPrivacy.panel(result, opts) -> DOM node with the review.
 // These two are the older anonymizer path (no longer used by app.js). When the user ticks "Remove my personal details on my device first" (the opt-in), app.js
-// uses the redactor below instead: SZPrivacy.checkAny, readStatements / readSample and redactedPanel (with opts.product and opts.feedback), as /pilot does.
+// uses the redactor below instead: SZPrivacy.checkAny, readStatements / readSample and redactedPanel (with opts.product).
 // window.SZPrivacy.readRaw(files, onProgress) -> CSV texts, the DEFAULT path: a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML file, a scan or a
 // photo is first turned into CSV rows on this device (statement-formats.js; scans and photos through text recognition, redact-io.js). It never touches
 // window.SZAnon (the anonymizer).
-// Error messages never carry a file name (the pilot stores them): `error.file` is the index of the file, the page adds the name on its own screen.
+// Error messages never carry a file name : `error.file` is the index of the file, the page adds the name on its own screen.
 // Nothing here talks to a server. PDFs are read with pdf.js from /vendor (loaded only when a PDF is chosen).
 (() => {
   const h = (tag, props = {}, ...kids) => {
@@ -151,16 +151,11 @@
   const every = { week: 'weekly', month: 'monthly', '2 months': 'every 2 months', quarter: 'quarterly', 'half-year': 'twice a year', year: 'yearly', once: 'seen once, a known subscription service' };
   const month = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 
-  const feedback = (mount) => { const host = h('div', { class: 'pv-feedback mm-host', id: 'pv-feedback', 'data-moment': 'privacy' }); mount(host); return host; };
-
   /**
-   * The review. opts.variant: 'review' (default: summary + the list with tick boxes + exact rows) or 'summary' (summary only).
+   * The review: summary + the list with tick boxes + exact rows.
    * opts.onChange(excludedIds) when a box changes; opts.onExpand() when the exact rows are opened.
-   * opts.feedback(host): HOOK for the privacy feedback moment (docs/MOMENTS.md). Called once with an empty element at the end of the review (both variants),
-   * where the hot feedback strip is drawn, as part of this screen.
    */
   function panel(r, opts = {}) {
-    const variant = opts.variant || 'review';
     const excluded = new Set(opts.excluded || []);
     const kept = () => r.series.filter((s) => !excluded.has(s.id));
     const sentRows = () => kept().reduce((n, s) => n + s.count, 0);
@@ -177,26 +172,25 @@
       lockIcon(),
       h('div', {}, h('b', {}, 'Read on this device, nothing sent yet'),
         h('small', {}, r.transactions + ' transactions' + (period ? ' · ' + period : '') + (r.files > 1 ? ' · ' + r.files + ' files' : '') + (r.kinds ? ' · ' + r.kinds.toUpperCase() : ''))));
-    const list = variant === 'review' && r.series.length ? moreCue(h('ul', { class: 'pv-list' }, r.series.map((s) => {
+    const list = r.series.length ? moreCue(h('ul', { class: 'pv-list' }, r.series.map((s) => {
       const box = h('input', { type: 'checkbox', id: 'pv-' + s.id, onchange: () => { if (box.checked) excluded.delete(s.id); else excluded.add(s.id); li.classList.toggle('off', !box.checked); refresh(); } });
       box.checked = !excluded.has(s.id);
       const li = h('li', { class: excluded.has(s.id) ? 'off' : '' }, h('label', { for: 'pv-' + s.id }, box,
         h('span', { class: 'pv-name' }, s.label, h('small', {}, s.count + '× ' + money(s.amount, s.currency) + ' · ' + (every[s.cycle] || s.cycle) + ' · last ' + new Date(s.last + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })))));
       return li;
     }))) : false;
-    const rows = variant === 'review' ? h('details', { class: 'pv-exact', ontoggle: (e) => { if (e.target.open && opts.onExpand) opts.onExpand(); } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
-    const node = h('div', { class: 'pv', 'data-variant': variant }, head,
+    const rows = h('details', { class: 'pv-exact', ontoggle: (e) => { if (e.target.open && opts.onExpand) opts.onExpand(); } }, h('summary', {}, 'Show exactly what will be sent'), pre);
+    const node = h('div', { class: 'pv' }, head,
       h('div', { class: 'pv-cols' },
         h('div', { class: 'pv-box pv-gone' }, h('b', {}, 'Removed on this device'), h('ul', {}, removed.map((x) => h('li', {}, x)))),
         h('div', { class: 'pv-box pv-keep' }, h('b', {}, 'Shared with Subzero'), shareLine,
-          variant === 'review' ? h('p', { class: 'pv-hint' }, 'Untick anything you do not want to share.') : h('p', { class: 'pv-hint' }, 'Only the date, a cleaned-up name and the amount of these payments. Your statement itself is not uploaded or kept.'))),
-      list, rows, opts.feedback ? feedback(opts.feedback) : false);
+          h('p', { class: 'pv-hint' }, 'Untick anything you do not want to share.'))),
+      list, rows);
     refresh();
     return node;
   }
 
-  // The heading of the review screen, the same in both variants. What is sent is the cleaned list of recurring payments (date, name, amount) that the
-  // review variant lists and tick boxes and the summary variant counts: never the statement itself.
+  // The heading of the review screen. What is sent is the cleaned list of recurring payments (date, name, amount) that the review lists with tick boxes: never the statement itself.
   const heading = 'Only the cleaned list of recurring payments shown or summarised here is sent';
 
   // ================================================================ the redactor (redactor.js + redact-io.js)

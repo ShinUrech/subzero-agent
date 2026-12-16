@@ -26,7 +26,7 @@ const ok = (body: unknown, status = 200) => ({ status, contentType: 'application
 interface Ev { type: string; props: Record<string, unknown> }
 interface Audit { body: Record<string, unknown>; headers: Record<string, string> }
 const FOUND = { currency: 'CHF', stats: { seconds: 1 }, subs: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-14', cancelUrl: 'https://www.netflix.com/cancelplan', how: 'online', hint: null }] };
-/** The app, logged in, the privacy moment done, every network call answered by us; `audit` answers POST /api/audit. */
+/** The app, logged in, every network call answered by us; `audit` answers POST /api/audit. */
 async function openApp(audit: { status: number; body: unknown } = { status: 200, body: FOUND }) {
   const events: Ev[] = [], audits: Audit[] = [];
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });

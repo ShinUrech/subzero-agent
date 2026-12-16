@@ -229,7 +229,7 @@ describe('review heading and error messages', () => {
     await p.context().close();
   });
 
-  it('read errors carry no file name (the pilot stores them); the index says which file, and the page adds the name on its own screen', async () => {
+  it('read errors carry no file name; the index says which file, and the page adds the name on its own screen', async () => {
     const w = await openApp(), { p } = w;
     const blank = textPdf([]);
     const errs = await p.evaluate(async (b64) => {

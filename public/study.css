@@ -1,4 +1,4 @@
-/* The pilot test and the questionnaire (on top of style.css). */
+/* Form and layout rules the redaction test page (redact-lab.html) uses on top of style.css. */
 .panel.study { padding:26px 30px 30px; }
 .stage h2 { font-size:28px; margin:6px 0 8px; color:var(--ink); }
 .stage .lead { color:var(--ink2); margin:0 0 14px; }

@@ -151,7 +151,7 @@ describe('the e-mail', () => {
     expect(m.html).toContain('<a href="' + link + '">');
     expect(m.html).toContain('<b>Netflix</b>: CHF 18.90');
     expect(m.to).toBe('ada@example.org');
-    // free and the same for every price group: nothing about plans, ads or prices of Subzero
+    // free and the same for everyone: nothing about plans, ads or prices of Subzero
     expect(m.text + m.html).not.toMatch(/ad-free|premium|upgrade|plan/i);
   });
   it('several subscriptions: one mail, a count in the subject, HTML-escaped names', () => {

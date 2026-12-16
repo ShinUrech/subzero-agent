@@ -11,7 +11,7 @@ import { BrowserBusy, browserbase, type BrowserProvider } from './browserbase.js
 
 const API = 'https://api.onkernel.com';
 /**
- * Standby time before Kernel deletes the browser. While the page shows the live view the browser never idles (the only gap is the ad before it),
+ * Standby time before Kernel deletes the browser. While the page shows the live view the browser never idles,
  * and Kernel sets no upper limit then, also while the page waits on the login or approval screen: the page stops the run itself before
  * RUN_MAX_MS (public/app.js pollAgent), and a start that finds no free browser ends overdue runs (agent-run.ts openBrowser).
  */

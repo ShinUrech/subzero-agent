@@ -4,7 +4,7 @@ import pages from '../public/cancel-pages.json' with { type: 'json' };
 import { cancelNote, lookupCancelPage } from '../src/hosted/cancel-pages.js';
 
 // How a detected subscription becomes a guide entry: the name (the AI's well-known name, or the cleaned statement label on the
-// device-only path of the pilot) is matched against `match` of public/cancel-pages.json, first entry wins. The page (public/app.js pageOf)
+// device-only path) is matched against `match` of public/cancel-pages.json, first entry wins. The page (public/app.js pageOf)
 // uses the same list and the same regular expressions, so this table covers both.
 const REAL: [string, string][] = [
   // streaming
@@ -78,7 +78,7 @@ describe('the guide data is true to how the service is handled', () => {
   });
 });
 
-// The example statement the site offers (public/sample.csv), read like the device-only path of the pilot reads a statement (no AI):
+// The example statement the site offers (public/sample.csv), read like the device-only path reads a statement (no AI):
 // every subscription in it is found, with its guide entry; shops, restaurants and transport are not.
 describe('public/sample.csv', () => {
   let A: { anonymise(files: { name?: string; text: string }[]): { series: { label: string }[] }; findSubscriptions(r: unknown, pages: unknown[]): { name: string; known: boolean; how: string | null; cancelUrl: string | null }[] };

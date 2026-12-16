@@ -18,7 +18,7 @@ export const LEADS = [1, 3, 7] as const;
 export const DEFAULT_LEAD = 3;
 export interface Env { [k: string]: string | undefined }
 
-/** A guest (/testing: an anonymous Firebase session) has no e-mail address; where anonymous sign-in is off, a made-up guest-<random>@example.com stands in (public/auth.js). */
+/** A guest ("Try without an account": an anonymous Firebase session) has no e-mail address; where anonymous sign-in is off, a made-up guest-<random>@example.com stands in (public/auth.js). */
 export const isGuest = (email: string) => !email || /^guest-[a-z0-9]+@example\.com$/.test(email);
 
 /** The calendar day in Zurich (YYYY-MM-DD): "today" for the reminders, whatever the server's own time zone is. */

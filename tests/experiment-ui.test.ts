@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { lastStep } from './helpers/steps.js';
 import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
 import { accountText, logOutViaChip } from './helpers/account.js';
 

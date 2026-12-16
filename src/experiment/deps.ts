@@ -8,7 +8,6 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { waitUntil } from '@vercel/functions';
 import Anthropic from '@anthropic-ai/sdk';
 import { FirestoreAgentRuns } from '../hosted/agent-runs-firestore.js';
 import { agentBrowser, agentOn } from '../hosted/kernel.js';
@@ -31,7 +30,7 @@ export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
     browser, runs: new FirestoreAgentRuns(getFirestore(app)),
     client: new Anthropic(), model: env.AGENT_API_MODEL || 'claude-sonnet-5-5', perDay: Number(env.AGENT_RUNS_PER_DAY) || 3, perDayAll: Number(env.AGENT_RUNS_GLOBAL_PER_DAY) || undefined,
   } : null;
-  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, defer: waitUntil, agent };
+  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, agent };
   return cached;
 }
 

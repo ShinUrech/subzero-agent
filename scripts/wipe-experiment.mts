@@ -1,5 +1,6 @@
 /**
- * Deletes everything the experiment stored: all Firebase accounts, and every Firestore collection the product writes: users, subs, events, meta,
+ * The manual BULK wipe. The name is historical: it deletes the data of the experiment phase and everything stored since.
+ * Deletes everything the site stored: all Firebase accounts, and every Firestore collection the product writes: users, subs, events, meta,
  * deletionRequests, contactMessages, limits (the daily counts per IP and account), agentRuns and agentDays (the cancel agent's runs and counts).
  * NOT run automatically and never by a job: nothing in Subzero is deleted on a timer. Run it by hand, only when the owner has decided to wipe
  * (the team asks the owner again first). Dry run by default:
