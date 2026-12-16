@@ -73,7 +73,7 @@
   function acctItems() {
     const m = ctx.me(); if (!m) return false;
     const head = el('h3', {}, 'Renewal reminders');
-    if (m.guest) return el('div', { class: 'remind-acct', id: 'remind-acct' }, head, el('p', { class: 'acct-note', id: 'remind-guest' }, 'You are testing without an account, so there is no e-mail address to send reminders to. The Renewals list and the calendar file on your subscription list still work.'));
+    if (m.guest) return el('div', { class: 'remind-acct', id: 'remind-acct' }, head, el('p', { class: 'acct-note', id: 'remind-guest' }, 'You are in a guest session, so there is no e-mail address to send reminders to. The Renewals list and the calendar file on your subscription list still work.'));
     if (!ctx.on()) return el('div', { class: 'remind-acct', id: 'remind-acct' }, head, el('p', { class: 'acct-note', id: 'remind-off' }, 'E-mail reminders are not switched on yet; the in-app list and calendar file still work.'));
     const status = el('p', { class: 'acct-note', id: 'remind-status', role: 'status' });
     const verified = m.emailVerified !== false;
