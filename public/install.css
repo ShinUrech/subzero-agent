@@ -1,4 +1,4 @@
-/* /install: the guide to put Subzero on the Home Screen (install.html, install.js). Look "Day" from tokens.css/base.css; nothing here is keyed on a price group. */
+/* /install: the guide to put Subzero on the Home Screen (install.html, install.js). Look "Day" from tokens.css/base.css */
 .top { display:flex; align-items:center; justify-content:space-between; gap:var(--s4); }
 .top .logo { text-decoration:none; min-height:var(--tap); }
 .in-back { display:inline-flex; align-items:center; min-height:var(--tap); font-size:var(--fs-s); }

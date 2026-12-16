@@ -1,7 +1,7 @@
 /* The installed app (PWA): the install line in the footer and the account sheet (pwa.js), and the safe areas of phones with a notch or a home indicator.
-   Same for every price group. Reads tokens.css when it is there (index, install); pilot and survey use only the safe-area rule. */
+   Reads tokens.css when it is there (index, install). */
 
-/* index.html and the study pages set viewport-fit=cover, so in landscape the page may reach under the rounded corners and the camera housing:
+/* index.html and the other pages set viewport-fit=cover, so in landscape the page may reach under the rounded corners and the camera housing:
    keep the content at least 20px in and clear of them (env() is 0 where there is nothing to avoid). The login screen (auth.css) has its own wider padding. */
 .wrap { padding-left:max(20px, env(safe-area-inset-left, 0px)); padding-right:max(20px, env(safe-area-inset-right, 0px)); }
 

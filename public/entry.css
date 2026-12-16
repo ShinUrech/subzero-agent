@@ -29,7 +29,7 @@
 .codein { display:block; width:100%; max-width:440px; margin:14px auto 0; font:inherit; padding:12px 14px; border:1px solid var(--line-strong); border-radius:var(--r-s); min-height:var(--tap); }
 /* the privacy review: its buttons stay in view while the feedback strip scrolls */
 /* Sticky action bar with a scroll-edge fade: the bar's own top padding is a white-to-transparent gradient, so rows scroll away softly instead of being cut by a hard edge.
-   The final survey and About you (moments/*.css) use the same pattern. The bar is in the flow, so at the end of the scroll the last row sits above it, never under it. */
+   The bar is in the flow, so at the end of the scroll the last row sits above it, never under it. */
 .btns.pv-btns { position:sticky; bottom:-28px; z-index:1; margin-top:0; padding:var(--s6) 0 max(var(--s3),env(safe-area-inset-bottom)); background:linear-gradient(to bottom,rgba(255,255,255,0),#fff var(--s5)); }
 .authform input[type=email], .authform input[type=password] { display:block; width:100%; max-width:380px; min-height:var(--tap); margin:10px auto 0; font:inherit; padding:12px 14px; border:1px solid var(--line-strong); border-radius:var(--r-s); }
 .authform .check { max-width:420px; margin:4px auto 0; text-align:left; }

@@ -6,8 +6,8 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openAccount } from './helpers/account.js';
 
-// Accounts and privacy in the browser: the footer links, /privacy, the /contact form, Firebase's confirmation e-mail after sign-up,
-// "Delete my data" (a request, on / and in the /preview simulation) and the team's lists on the results page. Static files only; every API call is answered here.
+// Accounts and privacy in the browser: the footer links, /privacy, the /contact form, Firebase's confirmation e-mail after sign-up
+// and "Delete my data" (a request). Static files only; every API call is answered here.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 beforeAll(async () => {
@@ -58,15 +58,16 @@ describe('/privacy', () => {
     const heads = await p.locator('h2').allInnerTexts();
     expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored with your account', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'A test session without an account']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Resend', 'Vercel', 'CS-500', 'free to use and has no ads', 'Nothing is deleted automatically', 'Delete my data', 'within 30 days', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'Try without an account', 'Runs of the cancel agent', 'Messages and requests to the team']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
-    // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
-    // files turned into rows on the device, and the agent's page text and choices (never field values)
-    for (const w of ['Stripe customer and subscription codes', 'prices and their currency', 'came from the example statement', 'still showed a charge after that day',
+    // what is stored or sent: each row's currency, the example-statement and cancel marks, files turned into rows on the device, and the agent's page text and choices (never field values)
+    for (const w of ['prices and their currency', 'came from the example statement', 'still showed a charge after that day',
       'text recognition that runs on your device', 'checkboxes and dropdown options', 'a little of the page\'s text', 'The value of a form field', 'Chose "Too expensive" in "Reason"']) expect(text).toContain(w);
-    // /pilot and /survey keep their answers (and the optional e-mail) in local storage; the IP count is a code, not called one-way (a plain hash can be reversed)
-    for (const w of ['keep your answers (and the e-mail address, if you give one) in this browser\'s local storage', 'clear this site\'s data', 'a scrambled value (a hash) of your IP address, not the address itself', 'counts tries to open it']) expect(text).toContain(w);
+    // the IP count is a code, not called one-way (a plain hash can be reversed)
+    for (const w of ['a scrambled value (a hash) of your IP address, not the address itself', 'The team reads the stored messages', 'Subzero sets no cookies of its own']) expect(text).toContain(w);
     expect(text).not.toContain('one-way code made from your IP');
+    // nothing about the earlier experiment is left
+    expect(text).not.toMatch(/stripe|price group|\bpilot\b|survey|10-minute|test mode|results page|youtube|google sheet|CHF 2\.90|ads are simulated/i);
     await p.locator('#agent-by', { hasText: 'Kernel' }).waitFor();
     expect(await p.locator('#agent-by').innerText()).toBe('on this site: Kernel');
     expect(errors).toEqual([]);
@@ -133,7 +134,6 @@ describe('the product page /', () => {
     await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
     await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
     await p.route('**/api/session', (r) => { sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...session })); });
-    await p.route('**/api/event', (r) => r.fulfill(ok({ ok: true })));
     await p.route('**/api/subs', (r) => r.fulfill(ok({ subs: [] })));
     await p.route('**/api/contact', (r) => { contact.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(contactReply); });
     await p.goto(base + '/');
@@ -161,7 +161,7 @@ describe('the product page /', () => {
     await p.context().close();
   });
 
-  it('a guest session (/testing: no e-mail address) says so in the account menu, offers no confirmation link, and still has Delete my data and Log out', async () => {
+  it('a guest session (no e-mail address) says so in the account menu, offers no confirmation link, and still has Delete my data and Log out', async () => {
     const { p, errors } = await openApp({ id: 'anon-1', email: '', guest: true, emailVerified: false });
     await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
     await openAccount(p);

@@ -49,7 +49,7 @@
   .addrow { padding:var(--s3) 0 var(--s2); flex-direction:column; align-items:stretch; }
 }
 .acct { margin-left:auto; margin-right:14px; display:flex; align-items:center; }
-/* the account chip: the initial of the e-mail on a 44px disc; it opens the account sheet (e-mail, badge, Final feedback, Log out) */
+/* the account chip: the initial of the e-mail on a 44px disc; it opens the account sheet (e-mail, Delete my data, Log out) */
 .acct-chip { width:var(--tap); height:var(--tap); padding:0; border:1px solid var(--line-strong); border-radius:var(--r-s); background:var(--soft); color:var(--brand); font:inherit; font-size:var(--fs-m); font-weight:var(--fw-strong); line-height:1; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; }
 @media (hover:hover) { .acct-chip:hover { background:var(--ghost-hover); border-color:var(--brand); } }
 .acct-id { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s2) var(--s3); margin:0 0 var(--s2); }

@@ -1,6 +1,6 @@
 /* Shared base, look "Day": reset, body and type, headings, links, the page chrome (header with a hairline under it, footer with a hairline), buttons (solid brand primary, outlined secondary, ghost),
    text fields, the focus ring, press/hover/disabled feedback for every button-like control, hidden, notes.
-   Reads tokens.css. Only transform, opacity, colour, background and shadow are ever transitioned here. Nothing is keyed on an A/B variant or a price arm. */
+   Reads tokens.css. Only transform, opacity, colour, background and shadow are ever transitioned here. */
 * { box-sizing:border-box; }
 html { background:var(--ground); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
 body { margin:0; font:var(--fs-m)/var(--lh-body) var(--font-text); letter-spacing:var(--tr-body); font-optical-sizing:auto; color:var(--ink); background:var(--ground); min-height:100vh;

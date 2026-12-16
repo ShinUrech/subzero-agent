@@ -1,5 +1,5 @@
 /* Design tokens, look "Day": white ground, ink text, brand blue the single accent, ice (#a5e4ff) only as a small highlight, hairlines, sharp radii, Onest.
-   Load first. Every other stylesheet reads from here; nothing here is keyed on an A/B variant or price arm.
+   Load first. Every other stylesheet reads from here;
    Source of truth: redesign/login-proposals/login-b.css (ported for the login screen in auth.css, for the whole product here and in base.css). */
 
 /* Onest, self-hosted (SIL Open Font License, public/fonts/Onest-OFL.txt): the CSP allows fonts from 'self' only. One variable file (400-700), latin subset;

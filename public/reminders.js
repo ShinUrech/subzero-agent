@@ -3,7 +3,7 @@
    - init({ api, me, on, change, openAcct }): `on()` is whether the server can send e-mail (GET /api/config: emailReminders); `change()` redraws the list.
    - panel(subs): the "Renewals" list for the subscription list (everyone, guests too): "Renews in N days", soonest first, the ones inside the chosen lead time marked
      "Soon", and a calendar file (.ics) made on this device. false when there is nothing to show.
-   - acctItems(): the block in the account sheet: the e-mail toggle and the lead time (1, 3 or 7 days). The same for every price group and plan.
+   - acctItems(): the block in the account sheet: the e-mail toggle and the lead time (1, 3 or 7 days). The same for everyone.
    - lead(): the chosen lead time in days. Accounts keep it on the server (users/{uid}.reminders); a guest, or an account while e-mail is not switched on, in this browser. */
 (() => {
   const el = (tag, props = {}, ...kids) => {

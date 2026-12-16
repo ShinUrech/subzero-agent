@@ -1,4 +1,4 @@
-/* Sheet behaviour on top of sheet.css (load it after sheet.css, next to sheet.js). Reads tokens.css. Nothing here is keyed on a privacy variant or a price arm.
+/* Sheet behaviour on top of sheet.css (load it after sheet.css, next to sheet.js). Reads tokens.css.
    Every rule is scoped to .veil.sz-ready, a class sheet.js adds the first time it opens a dialog: loaded alone, this file changes nothing.
    Motion itself (spring in and out, drag, reduced motion) is in sheet.js, which animates transform and opacity from the live value with the tokens --spring, --d-sheet, --d-sheet-out. */
 .veil[hidden] { display:none; }

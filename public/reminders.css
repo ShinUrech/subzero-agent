@@ -1,4 +1,4 @@
-/* Renewals list on the subscription list and the reminder block in the account sheet (reminders.js). Same for every price group and plan. */
+/* Renewals list on the subscription list and the reminder block in the account sheet (reminders.js). */
 .remind { margin:var(--s5) 0 var(--s4); padding:var(--s4); background:var(--soft2); border:1px solid var(--line); border-radius:var(--r-m); }
 .remind h3, .remind-acct h3 { margin:0 0 var(--s2); font-size:var(--fs-m); font-weight:var(--fw-strong); letter-spacing:var(--tr-body); }
 .remind-list { list-style:none; margin:0; padding:0; }
