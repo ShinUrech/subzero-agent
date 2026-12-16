@@ -5,7 +5,7 @@ import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mockProduct } from './helpers/product-mock.js';
-import { logOutViaChip } from './helpers/account.js';
+import { accountText, logOutViaChip } from './helpers/account.js';
 
 // The login / sign-up screen (design "Day", public/auth.css), static files from public/ with a mocked backend (tests/helpers/product-mock.ts).
 let server: Server, base: string, browser: Browser;
@@ -23,12 +23,12 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser.close(); server.close(); });
 
-async function open(width = 1280): Promise<{ p: Page; errors: string[]; mock: Awaited<ReturnType<typeof mockProduct>> }> {
+async function open(width = 1280, session?: Record<string, unknown>): Promise<{ p: Page; errors: string[]; mock: Awaited<ReturnType<typeof mockProduct>> }> {
   const ctx = await browser.newContext({ viewport: { width, height: 900 } });
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
-  const mock = await mockProduct(p, { loggedIn: false, subs: [] });
+  const mock = await mockProduct(p, { loggedIn: false, subs: [], session });
   await p.goto(base + '/');
   await p.locator('#a-email').waitFor();
   return { p, errors, mock };
@@ -173,7 +173,119 @@ describe('login screen: design "Day"', () => {
     const f = (await p.locator('.authform').boundingBox())!, e = (await p.locator('.auth-ex').boundingBox())!;
     expect(f.y).toBeLessThan(e.y);
     expect(f.width).toBeGreaterThan(300);
-    await p.locator('.auth-btn').scrollIntoViewIfNeeded();
-    expect(await p.locator('.auth-btn').isVisible()).toBe(true);
+    await p.locator('.auth-btn[type=submit]').scrollIntoViewIfNeeded();
+    expect(await p.locator('.auth-btn[type=submit]').isVisible()).toBe(true);
+    await p.locator('#a-guest').scrollIntoViewIfNeeded();                         // the guest button too, inside the viewport width
+    const g = (await p.locator('#a-guest').boundingBox())!;
+    expect(g.x).toBeGreaterThanOrEqual(0); expect(g.x + g.width).toBeLessThanOrEqual(390);
+  });
+
+  describe('"Try without an account"', () => {
+    const GUEST = { id: 'g1', email: '', guest: true, emailVerified: false };
+    const signUps = (p: Page) => { const calls: Record<string, unknown>[] = []; p.on('request', (r) => { if (r.url().includes('accounts:signUp')) calls.push(JSON.parse(r.postData() ?? '{}')); }); return calls; };
+
+    it('sits below the form as a secondary, outlined 44px button with honest copy and its own consent', async () => {
+      for (const mode of ['up', 'in']) {
+        const { p } = await open();
+        if (mode === 'in') await p.getByRole('link', { name: 'Log in' }).click();
+        const btn = p.getByRole('button', { name: 'Try without an account' });
+        expect(await btn.count()).toBe(1);
+        const [f, g] = [(await p.locator('.authform').boundingBox())!, (await btn.boundingBox())!];
+        expect(g.y).toBeGreaterThan(f.y + f.height);                            // below the log-in / sign-up form
+        expect(g.height).toBeGreaterThanOrEqual(44 - 0.5);
+        const st = await btn.evaluate((e) => { const c = getComputedStyle(e); return { bg: c.backgroundColor, fg: c.color, border: c.borderTopWidth }; });
+        expect(st.bg).toBe('rgba(0, 0, 0, 0)');                                 // outline, not the filled brand button
+        expect(st.border).toBe('1px');
+        expect(contrast(st.fg, 'rgb(255, 255, 255)')).toBeGreaterThanOrEqual(4.5);
+        expect(await p.locator('.auth-btn').count()).toBe(2);
+        expect(await p.getByRole('button', { name: mode === 'up' ? 'Create account' : 'Log in' }).evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+        const copy = await p.locator('.auth-guest').innerText();
+        expect(copy).toMatch(/No e-mail address needed/);
+        expect(copy).toMatch(/cannot send you e-mail reminders/);
+        expect(copy).toMatch(/Logging out ends the session for good/);
+        expect(copy).toMatch(/Delete my data/);
+        expect(await p.locator('label[for=g-consent]').innerText()).toBe('I agree to the terms in the privacy policy and that Subzero processes my subscription list to run the service.');
+        expect(await p.locator('label[for=g-consent] a').getAttribute('href')).toBe('/privacy');
+        expect((await p.locator('label[for=g-consent]').boundingBox())!.height).toBeGreaterThanOrEqual(44 - 0.5);
+      }
+    });
+
+    it('needs the consent box first: nothing is sent and the box gets the focus', async () => {
+      const { p, mock } = await open();
+      const calls = signUps(p);
+      await p.getByRole('button', { name: 'Try without an account' }).click();
+      expect(await p.locator('#e-gconsent').innerText()).toBe('Please tick the box to continue.');
+      expect(await p.locator('#g-consent').getAttribute('aria-invalid')).toBe('true');
+      expect(await p.evaluate(() => document.activeElement?.id)).toBe('g-consent');
+      expect(calls).toEqual([]);
+      expect(mock.sessionBodies).toEqual([]);
+      await p.locator('#g-consent').check();
+      expect(await p.locator('#e-gconsent').isVisible()).toBe(false);
+    });
+
+    it('with the box ticked it opens an anonymous session (no e-mail, no password) and the normal app; the menu says no account', async () => {
+      const { p, mock, errors } = await open(1280, GUEST);
+      const calls = signUps(p);
+      await p.locator('#g-consent').check();
+      await p.getByRole('button', { name: 'Try without an account' }).click();
+      await p.locator('.drop').waitFor();
+      expect(calls).toEqual([{ returnSecureToken: true }]);
+      expect(mock.sessionBodies).toEqual([{}]);                                  // same empty session request as an account: the server stamps consentAt when it creates the record
+      expect(await p.evaluate(() => document.documentElement.classList.contains('is-auth'))).toBe(false);
+      expect(await p.locator('#acct .acct-chip').innerText()).toBe('T');
+      const t = await accountText(p);
+      expect(t).toContain('Test session (no account)');
+      expect(t).toMatch(/no e-mail address for you/);
+      expect(t).toMatch(/Logging out ends this test session for good/);
+      expect(t).toContain('Delete my data');
+      await logOutViaChip(p);
+      await p.locator('#a-guest').waitFor();
+      expect(errors).toEqual([]);
+    });
+
+    it('where anonymous sign-in is off, the made-up guest login stands in; a failure is said in words and the button works again', async () => {
+      const { p } = await open(1280, GUEST);
+      const calls: Record<string, unknown>[] = [];
+      await p.route('https://identitytoolkit.googleapis.com/**', (r) => {
+        const b = JSON.parse(r.request().postData() ?? '{}') as Record<string, unknown>; calls.push(b);
+        if (!b.email) return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'OPERATION_NOT_ALLOWED' } }) });
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ idToken: 'tok', refreshToken: 'rt-1', expiresIn: '3600' }) });
+      });
+      await p.locator('#g-consent').check();
+      await p.getByRole('button', { name: 'Try without an account' }).click();
+      await p.locator('.drop').waitFor();
+      expect(calls.length).toBe(2);
+      expect(String(calls[1]!.email)).toMatch(/^guest-[a-z0-9]+@example\.com$/);
+    });
+
+    it('a failed guest sign-in shows a message and leaves the button usable', async () => {
+      const { p } = await open();
+      await p.route('https://identitytoolkit.googleapis.com/**', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'TOO_MANY_ATTEMPTS_TRY_LATER' } }) }));
+      await p.locator('#g-consent').check();
+      const btn = p.getByRole('button', { name: 'Try without an account' });
+      await btn.click();
+      await p.locator('#g-err:not([hidden])').waitFor();
+      expect(await p.locator('#g-err').innerText()).toContain('Too many attempts');
+      expect(await btn.isEnabled()).toBe(true);
+    });
+
+    it('keyboard: the account form comes first, then the guest box, its privacy link and the button; Space ticks, Enter starts', async () => {
+      const { p } = await open();
+      const order: string[] = [];
+      await p.locator('#a-email').focus();
+      for (let i = 0; i < 9; i++) { order.push(await p.evaluate(() => document.activeElement?.id || document.activeElement?.textContent?.trim() || '')); await p.keyboard.press('Tab'); }
+      expect(order.slice(0, 4)).toEqual(['a-email', 'a-pw', 'a-consent', 'privacy policy']);
+      expect(order.indexOf('Create account')).toBeGreaterThan(3);
+      const at = (s: string) => order.indexOf(s);
+      expect(at('Log in')).toBeGreaterThan(at('Create account'));
+      expect(at('g-consent')).toBeGreaterThan(at('Log in'));
+      expect(at('a-guest')).toBeGreaterThan(at('g-consent'));
+      await p.locator('#g-consent').focus();
+      await p.keyboard.press('Space');
+      expect(await p.locator('#g-consent').isChecked()).toBe(true);
+      await p.locator('#a-guest').focus();
+      await p.keyboard.press('Enter');
+      await p.locator('.drop').waitFor();
+    });
   });
 });
