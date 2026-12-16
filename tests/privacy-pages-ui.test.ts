@@ -250,7 +250,7 @@ describe('/preview simulates the same', () => {
     expect(t).toContain('finn@example.org');
     expect(t).toContain('Deletion requests (1)');
     expect(t).toContain('Nothing is deleted automatically');
-    for (const step of ['contactMessages with that uid or account e-mail', 'limits/contact-uid-{uid}_*', 'stripeCustomer', 'delete deletionRequests/{uid} last']) expect(t).toContain(step);
+    for (const step of ['contactMessages with that uid or account e-mail', 'limits/contact-uid-{uid}_*', 'stripeCustomer', 'Do not delete deletionRequests/{uid}']) expect(t).toContain(step);
     const del = p.locator('#team-lists table').nth(2);                       // the deletion requests: how many contact messages carry that account
     expect(await del.locator('th').allInnerTexts()).toEqual(['E-mail', 'Account id', 'Asked on', 'Contact messages']);
     expect(await del.locator('tbody tr td').last().innerText()).toBe('1');
