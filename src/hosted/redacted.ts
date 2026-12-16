@@ -1,6 +1,6 @@
 /**
  * A bank statement redacted on the user's device (public/redactor.js: the holder's name, address, IBAN, account and card numbers ...
- * replaced by tags such as [NAME]). Shared by the pilot (/api/study action 'detect') and the product's opt-in path (/api/audit with
+ * replaced by tags such as [NAME]). Used by the product's opt-in path (/api/audit with
  * `statement`). The server runs the same redactor over it once more (without the name the user typed, which never leaves the device).
  * Vercel: every function that imports this needs `includeFiles: public/redactor.js` (vercel.json).
  */

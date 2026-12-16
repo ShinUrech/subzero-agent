@@ -147,9 +147,8 @@ describe('privacy_review event (the opt-in way\'s privacy screen)', () => {
 });
 
 describe('vercel.json', () => {
-  it('ships public/redactor.js with api/audit.ts (and still with api/study.ts): the server imports it', () => {
+  it('ships public/redactor.js with api/audit.ts: the server imports it', () => {
     const v = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')) as { functions: Record<string, { includeFiles?: string }> };
     expect(v.functions['api/audit.ts']?.includeFiles).toBe('public/redactor.js');
-    expect(v.functions['api/study.ts']?.includeFiles).toBe('public/redactor.js');
   });
 });
