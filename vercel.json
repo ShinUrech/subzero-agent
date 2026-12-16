@@ -5,7 +5,27 @@
   "installCommand": "npm install --omit=dev --ignore-scripts",
   "cleanUrls": true,
   "redirects": [
-    { "source": "/DOCS", "destination": "/docs", "permanent": false }
+    { "source": "/DOCS", "destination": "/docs", "permanent": false },
+    { "source": "/pilot", "destination": "/", "statusCode": 307 },
+    { "source": "/pilot.html", "destination": "/", "statusCode": 307 },
+    { "source": "/survey", "destination": "/", "statusCode": 307 },
+    { "source": "/survey.html", "destination": "/", "statusCode": 307 },
+    { "source": "/study-results", "destination": "/", "statusCode": 307 },
+    { "source": "/study-results.html", "destination": "/", "statusCode": 307 },
+    { "source": "/results", "destination": "/", "statusCode": 307 },
+    { "source": "/results.html", "destination": "/", "statusCode": 307 },
+    { "source": "/testing", "destination": "/", "statusCode": 307 },
+    { "source": "/testing.html", "destination": "/", "statusCode": 307 },
+    { "source": "/preview", "destination": "/", "statusCode": 307 },
+    { "source": "/preview.html", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-results", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-results.html", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-checkout", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-checkout.html", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-agent", "destination": "/", "statusCode": 307 },
+    { "source": "/preview-agent.html", "destination": "/", "statusCode": 307 },
+    { "source": "/checkout", "destination": "/", "statusCode": 307 },
+    { "source": "/checkout.html", "destination": "/", "statusCode": 307 }
   ],
   "rewrites": [
     { "source": "/api/reminders/cron", "destination": "/api/subs?reminders=cron" },
@@ -29,7 +49,7 @@
   },
   "headers": [
     {
-      "source": "/((?!preview-agent).*)",
+      "source": "/(.*)",
       "headers": [
         {
           "key": "X-Content-Type-Options",
@@ -46,27 +66,6 @@
         {
           "key": "Content-Security-Policy",
           "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src 'self' https://www.youtube-nocookie.com https://www.browserbase.com https://*.browserbase.com https://*.onkernel.com https://*.kernel.sh https://*.onkernel.com:8443 https://*.kernel.sh:8443; frame-ancestors 'none'"
-        }
-      ]
-    },
-    {
-      "source": "/preview-agent(.*)",
-      "headers": [
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "no-referrer"
-        },
-        {
-          "key": "X-Frame-Options",
-          "value": "SAMEORIGIN"
-        },
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src 'self' https://www.youtube-nocookie.com https://www.browserbase.com https://*.browserbase.com https://*.onkernel.com https://*.kernel.sh https://*.onkernel.com:8443 https://*.kernel.sh:8443; frame-ancestors 'self'"
         }
       ]
     },
