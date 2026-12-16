@@ -16,7 +16,7 @@ Functions (`api/`, six, within the 12 of the Vercel Hobby plan, checked by `test
 1. **Firebase**: create a project; Authentication -> Email/Password on (the accounts) and **Anonymous** on (only for the guest session, the "Try without an account" button; without it a made-up `guest-...@example.com` login stands in); Firestore database in an EU or Swiss region; Firestore rules: `allow read, write: if false;` (all access is server-side).
    Project settings -> Web API key = `FIREBASE_WEB_API_KEY`. Service accounts -> generate a key; paste the JSON as one line into `FIREBASE_SERVICE_ACCOUNT` (never commit it).
 2. **Model** (one of): `ANTHROPIC_API_KEY` (optional `AUDIT_MODEL`), or EPFL RCP: `AI_BASE_URL=https://inference-rcp.epfl.ch/v1`, `AI_MODEL=<id from the Model Hub>`, `AI_API_KEY`.
-3. **Vercel**: the project is connected to git: a push to `main` is a production deploy (`.github/workflows/vercel-deploy.yml` covers pushes by teammates). First time by hand: `npm i -g vercel@latest && vercel login && vercel` (project root = this repo root), add the variables below, `vercel --prod`. Build: `node build/stamp.mjs` (`docs/DEPLOY.md`, "Load time and the browser cache").
+3. **Vercel**: the project is connected to git: a push to `main` is a production deploy; Vercel's free plan blocks Git deploys of commits by anyone but the project owner, so the owner pushes or deploys with the CLI. First time by hand: `npm i -g vercel@latest && vercel login && vercel` (project root = this repo root), add the variables below, `vercel --prod`. Build: `node build/stamp.mjs` (`docs/DEPLOY.md`, "Load time and the browser cache").
 4. Optional: the cancel agent keys and the reminder keys (below).
 
 ## Environment variables
