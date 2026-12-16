@@ -30,7 +30,7 @@
   let opener = null, inerted = [], locked = false, active = false;
   let anims = [], runId = 0, raf = 0, samples = [], drag = null, swallow = null;
 
-  // ---- elements (adopted from index.html / preview.html, or created) ----
+  // ---- elements (adopted from index.html, or created) ----
   function ensure() {
     if (veil) return;
     veil = doc.getElementById('veil'); modal = doc.getElementById('modal') || (veil && veil.querySelector('.modal'));

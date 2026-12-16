@@ -129,10 +129,10 @@ describe('vercel.json Cache-Control', () => {
     expect(cc('/icons/icon-192.png?v=0123456789')).toEqual(IMM);
     expect(cc('/vendor/pdfjs-6.5.438/pdf.min.mjs')).toEqual(IMM);
     expect(cc('/vendor/tesseract-7.0.0/lang/eng.traineddata.gz')).toEqual(IMM);
-    for (const u of ['/app.js', '/app.js?v=1', '/app.js?v=0123456789abc', '/app.js?v=ZZZZZZZZZZ', '/app.js?x=0123456789', '/', '/privacy', '/install', '/index.html', '/pilot', '/offline', '/vendor/pdfjs/pdf.min.mjs']) expect(cc(u) ?? [], u).not.toContain(IMM[0]!);
+    for (const u of ['/app.js', '/app.js?v=1', '/app.js?v=0123456789abc', '/app.js?v=ZZZZZZZZZZ', '/app.js?x=0123456789', '/', '/privacy', '/install', '/index.html', '/docs', '/offline', '/vendor/pdfjs/pdf.min.mjs']) expect(cc(u) ?? [], u).not.toContain(IMM[0]!);
   });
   it('HTML pages and unstamped files are revalidated; the service worker and the manifest too', () => {
-    for (const u of ['/', '/privacy', '/install', '/pilot', '/survey', '/offline', '/preview', '/results', '/app.js', '/sw.js', '/manifest.webmanifest']) expect(cc(u), u).toEqual(['no-cache']);
+    for (const u of ['/', '/privacy', '/install', '/docs', '/contact', '/offline', '/redact-lab', '/app.js', '/sw.js', '/manifest.webmanifest']) expect(cc(u), u).toEqual(['no-cache']);
   });
   it('/api is never stored, not even with a ?v= that looks like a hash', () => {
     for (const u of ['/api/session', '/api/subs', '/api/config', '/api/audit', '/api/audit?v=0123456789', '/api/agent']) expect(cc(u), u).toEqual(['no-store']);
@@ -144,7 +144,6 @@ describe('vercel.json Cache-Control', () => {
       expect(h['X-Content-Type-Options'], u).toEqual(['nosniff']);
       expect(h['Referrer-Policy'], u).toEqual(['no-referrer']);
     }
-    expect(vercelHeaders('/preview-agent')['X-Frame-Options']).toEqual(['SAMEORIGIN']);
     expect(vercelHeaders('/')['X-Frame-Options']).toEqual(['DENY']);
   });
   it('the build command runs the stamp, the functions still ship redactor.js', () => {
@@ -167,8 +166,8 @@ describe('versioned vendor folders, the lazy loader and the favicon', () => {
     const pdf = JSON.parse(readFileSync(join(process.cwd(), 'node_modules/pdfjs-dist/package.json'), 'utf8')) as { version: string };
     expect(pdf.version).toBe('6.5.438');   // the folder name says which pdf.js it holds
   });
-  it('the front page and /preview load the five reader files only through lazy.js', () => {
-    for (const page of ['index.html', 'preview.html']) {
+  it('the front page loads the five reader files only through lazy.js', () => {
+    for (const page of ['index.html']) {
       const h = read(page);
       expect(h).toContain('<script src="/lazy.js"></script>');
       for (const f of ['anonymizer', 'redactor', 'statement-formats', 'redact-io', 'privacy']) expect(h, page + ' ' + f).not.toContain('src="/' + f + '.js"');

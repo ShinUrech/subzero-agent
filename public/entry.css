@@ -87,9 +87,3 @@
 .pv-ln.bad i { color:var(--ink); }
 .pv-text mark { background:var(--tint); color:var(--ink); border:1px solid var(--line-strong); border-radius:var(--r-s); padding:0 2px; font-weight:var(--fw-ui); }
 
-/* preview checkout page (preview-checkout.html loads style.css): the card's padding lived in an inline style, which a style-src 'self' policy drops */
-.panel.checkout { max-width:560px; padding:var(--s6); background:var(--ground); border:1px solid var(--line); border-top:2px solid var(--ice); border-radius:var(--r-m); box-shadow:none; }
-@media (max-width:560px) { .panel.checkout { padding:var(--s5); } }
-.checkout .checkout-note { margin:0; color:var(--ink); }
-.checkout .btns { margin-top:var(--s5); }
-.checkout .btns button.ghost { background:var(--ground); }

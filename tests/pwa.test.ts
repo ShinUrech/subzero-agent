@@ -69,8 +69,8 @@ describe('the <head> of every user-facing page', () => {
       expect(h).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);   // the CSP allows no inline script
     });
   }
-  it('the product page and /preview have the same footer line with the link to /install', () => {
-    for (const page of ['index.html', 'preview.html']) expect(read(page)).toContain('<p class="pwa-foot" id="pwa-foot"><a href="/install">Install Subzero on your phone</a>');
+  it('the product page has the footer line with the link to /install', () => {
+    expect(read('index.html')).toContain('<p class="pwa-foot" id="pwa-foot"><a href="/install">Install Subzero on your phone</a>');
   });
 });
 

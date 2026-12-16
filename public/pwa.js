@@ -1,4 +1,4 @@
-/* The installed app (PWA), on every user-facing page (index, pilot, survey, install, preview). Loaded before app.js.
+/* The installed app (PWA), on every user-facing page (index, pilot, survey, install). Loaded before app.js.
    - Registers the service worker /sw.js (see that file: it never caches app code). Not on localhost / 127.0.0.1, where the tests and `npm run dev`
      run, unless a test sets window.__SZ_SW = true before the page loads.
    - "Install Subzero" for Android and other Chromium browsers: keeps the browser's beforeinstallprompt event and shows every [data-pwa-install]

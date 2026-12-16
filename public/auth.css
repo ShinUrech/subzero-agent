@@ -78,9 +78,6 @@ html.is-auth .auth .alt a { color:var(--brand); font-weight:500; text-decoration
 .ex-act { color:var(--brand); font-weight:500; font-size:var(--fs-s); }
 @media (max-width:639px) { .auth-ex { padding:var(--s3); } .ex-row { padding:var(--s2) var(--s3); } }
 
-/* the preview page's test-account box sits under the form: keep it inside the card's column and on this look */
-html.is-auth #test-acct { max-width:none !important; margin:0 !important; border-radius:var(--r-s) !important; }
-
 @media (prefers-reduced-motion:reduce) { html.is-auth .authform input { transition:none; } }
 html.is-auth .auth-more { margin:calc(-1 * var(--s2)) 0 0; font-size:var(--fs-s); }
 html.is-auth .auth-more a { display:inline-flex; align-items:center; min-height:var(--tap); color:var(--brand); }

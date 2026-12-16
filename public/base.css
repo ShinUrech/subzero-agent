@@ -26,7 +26,7 @@ pre { white-space:pre-wrap; background:var(--soft); border-radius:var(--r-m); pa
 .badtxt { color:var(--bad); }
 [hidden] { display:none !important; }
 
-/* One focus ring for the whole product: 2px, offset 2px, brand blue, from tokens. A dark chip (the /preview bar) sets --ring itself. */
+/* One focus ring for the whole product: 2px, offset 2px, brand blue, from tokens. */
 :focus { outline:none; }
 :focus-visible { outline:var(--ring-w) solid var(--ring,var(--focus)); outline-offset:var(--ring-off); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { border-color:var(--focus); }
@@ -107,7 +107,7 @@ body .foot { padding-bottom:calc(var(--s5) + env(safe-area-inset-bottom, 0px)); 
 /* what scrolls under the status bar is hidden behind a strip of page colour, so the clock never sits on text */
 body::before { content:""; position:fixed; z-index:9; top:0; left:0; right:0; height:env(safe-area-inset-top, 0px); background:var(--ground); pointer-events:none; }
 /* Installed web app on a tablet (no browser bar, no tab strip): the header with the account button stays at the top while the list scrolls. A phone keeps its whole
-   height for the content. Below the preview tool button (10) and every dialog (20). */
+   height for the content. Below every dialog (20). */
 @media (display-mode:standalone) and (min-width:561px) and (min-height:600px) {
   body .top { position:sticky; top:env(safe-area-inset-top, 0px); z-index:8; background:var(--ground); box-shadow:0 0 0 100vmax var(--ground); clip-path:inset(0 -100vmax); }
 }
