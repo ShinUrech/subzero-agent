@@ -51,7 +51,6 @@ const signUp = async (p: Page, opts: { consent?: boolean } = {}) => {
   if (opts.consent !== false) await p.locator('#a-consent').check();
   await p.getByRole('button', { name: 'Create account' }).click();
 };
-const types = (m: Mock) => m.events.map((e) => e.type);
 /** Opt in for an own file: tick "Remove my personal details on my device first" and type the holder's name (needed for an own file, removed on the device, never sent). */
 const optIn = async (p: Page, name = 'Ada Muster') => { await p.locator('#f-anon').check(); await p.locator('#f-name').fill(name); };
 /** The sample statement is sent as it is (the default). With `clean` the box "Remove my personal details on my device first" is ticked: the on-device removal and its review screen come first (the sample needs no name). */
@@ -125,7 +124,7 @@ describe('the app page: account, reading a statement, cancel', () => {
     await p.getByRole('button', { name: 'I cancelled it' }).click();
     await p.clock.runFor(1000);
     await expect.poll(() => m.puts.at(-1)?.subs.find((s) => s.name === 'Netflix')?.cancelled).toBe(true);
-    expect(types(m)).toEqual(expect.arrayContaining(['cancel_confirm_opened', 'checklist_opened', 'marked_cancelled']));
+    expect(m.events).toEqual([]);   // the page records no usage events
     expect(await p.locator('#veil').isHidden()).toBe(true);   // nothing is asked after the cancellation
     await p.context().close();
   });
@@ -153,7 +152,7 @@ describe('the app page: account, reading a statement, cancel', () => {
     expect(await p.locator('.row').first().innerText()).toContain('Spotify');
     await p.clock.runFor(1000);
     await expect.poll(() => m.puts.at(-1)?.subs[0]?.name).toBe('Spotify');
-    expect(types(m)).toContain('subs_added_manual');
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -191,7 +190,7 @@ describe('the app page: account, reading a statement, cancel', () => {
     expect(sent).not.toMatch(/4521|XXXX 1234/);
     expect(sent).toContain('LOHN ACME AG');                              // only the holder's details are removed: the rest of the statement stays
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
-    expect(types(m)).toContain('privacy_review');
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -211,7 +210,7 @@ describe('the app page: account, reading a statement, cancel', () => {
     await p.locator('.row').first().waitFor();
     const sent = m.audits[0]!.statement!;
     expect(sent).toContain('NETFLIX'); expect(sent).toContain('SPOTIFY'); expect(sent).toContain('Kontoinhaber;[NAME]');
-    expect(m.events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped ?? false)).toEqual([true, false]);
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -296,8 +295,7 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     expect(m.audits[0]!.csvs).toEqual([PERSONAL]);                       // byte for byte what the user chose: nothing removed on the device
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('raw');
     expect(await anonCalls(p)).toEqual([]);                              // SZAnon was not called, not even to read the file
-    expect(types(m)).not.toContain('privacy_review');
-    expect(types(m)).not.toContain('m_privacy');
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -390,7 +388,7 @@ describe('upload paths: sent as it is (default) or personal details removed on t
     expect(sent).not.toMatch(/Ada|Muster|CH93/);
     expect(sent).toContain('14.02.2026;NETFLIX.COM;-18.90;1181.10');    // the rest stays as the bank wrote it
     expect(m.auditHeaders[0]!['x-anon-mode']).toBe('clean');
-    await expect.poll(() => m.events.find((e) => e.type === 'privacy_review')?.props).toMatchObject({ anon_mode: 'clean', sample: false, redacted: expect.stringMatching(/name \d+/), name_in_text: true, ocr: false });
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 });

@@ -81,7 +81,7 @@ describe('Renewals list and calendar file (every user, e-mail or not)', () => {
     await p.context().close();
   });
 
-  it('the calendar file is made on the device (no request), has the events and the alarm, and logs a lightweight event', async () => {
+  it('the calendar file is made on the device (no request), has the events and the alarm, and sends no event', async () => {
     const { p, m } = await openApp({ subs });
     const requests: string[] = []; p.on('request', (r) => requests.push(r.url()));
     const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Download calendar file (.ics)' }).click()]);
@@ -91,8 +91,8 @@ describe('Renewals list and calendar file (every user, e-mail or not)', () => {
     expect(text).not.toContain('Dated never'); expect(text).not.toContain('Gone');
     expect(text).toContain('TRIGGER:-P2DT15H');
     await p.waitForTimeout(150);
-    expect(requests.filter((u) => !u.includes('/api/event'))).toEqual([]);   // nothing else leaves the device
-    expect(m.events.filter((e) => e.type === 'ics_download')).toEqual([{ type: 'ics_download', props: { subs: 3 } }]);
+    expect(requests).toEqual([]);   // nothing leaves the device, not even an event
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -141,8 +141,7 @@ describe('E-mail reminders in the account sheet', () => {
     await box.uncheck();
     await sheet(p).locator('#remind-status').filter({ hasText: 'Off.' }).waitFor();
     expect(m.prefs[2]).toEqual({ enabled: false, daysBefore: 7 });
-    expect(m.events.filter((e) => e.type.startsWith('reminders_'))).toEqual([{ type: 'reminders_on', props: { days_before: 3 } }, { type: 'reminders_off', props: { days_before: 7 } }]);
-    expect(JSON.stringify(m.events)).not.toContain('ada@example.org');
+    expect(m.events).toEqual([]);
     await p.context().close();
   });
 
@@ -170,7 +169,7 @@ describe('E-mail reminders in the account sheet', () => {
     await sheet(p).getByLabel('E-mail me before a subscription renews').check();
     await sheet(p).locator('#remind-status').filter({ hasText: 'not switched on yet' }).waitFor();
     expect(await sheet(p).locator('#remind-on').isChecked()).toBe(false);
-    expect(m.events.filter((e) => e.type === 'reminders_on')).toEqual([]);   // nothing happened, nothing logged
+    expect(m.events).toEqual([]);   // nothing happened, nothing logged
     await p.context().close();
   });
 

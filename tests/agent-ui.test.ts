@@ -64,7 +64,6 @@ async function toLogin(p: Page) {
   await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
   await expect.poll(() => title(p).textContent()).toBe('Log in to Netflix');
 }
-const types = (events: Ev[]) => events.map((e) => e.type);
 
 describe('the hosted cancel agent in the page', () => {
   it('says what really happens before it starts; the footer says the agent asks before every click that is not plain navigation', async () => {
@@ -117,8 +116,7 @@ describe('the hosted cancel agent in the page', () => {
     await p.getByRole('button', { name: 'Yes, it is cancelled' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
     expect(await p.locator('.row').first().innerText()).toContain('Cancelled');
-    expect(types(events)).toEqual(expect.arrayContaining(['agent_started', 'agent_confirmed', 'marked_cancelled']));
-    expect(events.find((e) => e.type === 'marked_cancelled')!.props).toEqual({ service: 'Netflix', via: 'agent' });
+    expect(events).toEqual([]);   // the page records no usage events
     await p.context().close();
   });
 
@@ -155,7 +153,7 @@ describe('the hosted cancel agent in the page', () => {
     expect(calls.find((c) => c.action === 'decision')).toEqual({ action: 'decision', id: 'a1', approve: false });
     expect(calls.map((c) => c.action)).toEqual(['start', 'go', 'step', 'decision']);   // no step after the no
     expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click or choice. Check the Netflix account page if you want to be sure it is still active.');
-    expect(types(events)).toContain('agent_declined');
+    expect(events).toEqual([]);
     expect(await p.locator('.row').first().innerText()).not.toContain('Cancelled');
     await p.context().close();
   });
@@ -167,7 +165,7 @@ describe('the hosted cancel agent in the page', () => {
     await expect.poll(() => title(p).textContent()).toBe('Stopped');
     expect(calls.map((c) => c.action)).toEqual(['start', 'stop']);
     expect(calls[1]).toEqual({ action: 'stop', id: 'a1' });
-    expect(types(events)).toContain('agent_declined');
+    expect(events).toEqual([]);
     expect(await modal(p).innerText()).toContain('The agent stopped, and you did not allow any click or choice. Check the Netflix account page if you want to be sure it is still active.');
     await p.getByRole('button', { name: 'OK' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
