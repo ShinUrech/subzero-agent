@@ -24,7 +24,7 @@ export const isGuest = (email: string) => !email || /^guest-[a-z0-9]+@example\.c
 /** The calendar day in Zurich (YYYY-MM-DD): "today" for the reminders, whatever the server's own time zone is. */
 export const zurichDay = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
 
-/** The site's own address for links in e-mails: SITE_URL (the same variable the checkout uses), as an origin; null when unset or not a plain http(s) address. */
+/** The site's own address for links in e-mails: SITE_URL, as an origin; null when unset or not a plain http(s) address. */
 export const siteOrigin = (env: Env): string | null => {
   const u = (env.SITE_URL ?? '').trim().replace(/\/+$/, '');
   return /^https?:\/\/[^/\s]+$/.test(u) ? u : null;

@@ -13,7 +13,6 @@
     "test": "vitest run",
     "serve": "node --env-file-if-exists=.env --import tsx src/serve.ts",
     "wait": "node --import tsx scripts/wait-for-click.mts",
-    "stripe:setup": "node --import tsx scripts/stripe-setup.mts",
     "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts",
     "delete:account": "node --import tsx scripts/delete-account.mts",
     "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.mts",

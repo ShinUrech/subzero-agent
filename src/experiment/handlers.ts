@@ -9,7 +9,6 @@ import finalSurveyConfig, { isFinalRequired } from './final-survey.js';
 import { doneMoments, MOMENT_EVENT_TYPES } from './moments.js';
 import { ARMS, PRICE_CHF, VARIANTS, type Arm } from './plans.js';
 import { wilson } from './stats.js';
-import { verifyStripeSignature } from './stripe.js';
 import { mirrorToSheet, SHEET_EVENT_TYPES } from './sheet-row.js';
 import { pickVariant, type EventProps, type Store, type SubRow, type UserDoc } from './store.js';
 import type { StudyStore } from '../study/handler.js';
@@ -212,78 +211,6 @@ export async function handleAuditAuthed(request: Request, d: Deps, call?: ModelC
     } catch { /* the answer still goes back to the user */ }
   }
   return res;
-}
-
-/** POST /api/checkout: a Stripe Checkout session for the user's price group. Refuses live keys unless explicitly allowed. */
-export async function handleCheckout(request: Request, d: Deps): Promise<Response> {
-  const who = await authenticate(request, d.verify);
-  if (!who) return json({ error: 'Please log in.' }, 401);
-  const user = await d.store.getUser(who.uid);
-  if (!user) return json({ error: 'Open the site first.' }, 409);
-  const key = d.env.STRIPE_SECRET_KEY, price = d.env[`STRIPE_PRICE_${user.arm.toUpperCase()}`];
-  if (!key || !price) return json({ error: 'Payments are not set up yet.' }, 503);
-  if (key.startsWith('sk_live') && d.env.ALLOW_LIVE_PAYMENTS !== 'yes') return json({ error: 'Live payments are switched off for this experiment.' }, 503);
-  const origin = d.env.SITE_URL || new URL(request.url).origin;
-  const form = new URLSearchParams({
-    mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: who.uid, ...(user.email ? { customer_email: user.email } : {}),
-    success_url: `${origin}/?checkout=success`, cancel_url: `${origin}/?checkout=cancel`, 'metadata[uid]': who.uid, 'metadata[arm]': user.arm,
-    // The subscription carries the account too, so its end (customer.subscription.deleted / .updated) finds the account even if the paid checkout's webhook was lost.
-    'subscription_data[metadata][uid]': who.uid, 'subscription_data[metadata][arm]': user.arm,
-    // Shown on Stripe's page itself, so our offer can lead straight to checkout like the real product would.
-    'custom_text[submit][message]': 'Class experiment: nothing is charged. Pay with the test card 4242 4242 4242 4242, any future date, any 3 digits.',
-  });
-  const r = await d.fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/x-www-form-urlencoded' }, body: form });
-  if (!r.ok) return json({ error: 'Could not start the checkout.' }, 502);
-  const s = await r.json() as { url?: string };
-  if (!s.url) return json({ error: 'Could not start the checkout.' }, 502);
-  // "Reached checkout" on /results: recorded here, when Stripe has given a checkout page, not by the page (which leaves for Stripe right after).
-  await d.store.addEvent({ uid: who.uid, arm: user.arm, type: 'checkout_started', ts: d.now(), props: {} });
-  return json({ url: s.url });
-}
-
-/** Subscription states after which the ad-free plan is over (Stripe: the subscription was cancelled, or its payment failed for good). */
-export const ENDED_STATUSES = new Set(['canceled', 'unpaid', 'incomplete_expired']);
-type StripeObject = { id?: string; client_reference_id?: string; payment_status?: string; customer?: unknown; subscription?: unknown; status?: string; metadata?: Record<string, unknown> };
-const idOf = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
-
-/**
- * POST /api/stripe-webhook (signed by Stripe; needs the exact raw body for the signature):
- *  - checkout.session.completed, paid: ads off for that account; the Stripe customer and subscription ids are kept on the account. Event checkout_completed.
- *    A subscription already stored on the account is ignored (a redelivery, or a replay after the subscription ended), so an ended plan is never switched back on.
- *  - customer.subscription.deleted, or customer.subscription.updated to canceled / unpaid / incomplete_expired: ads on again. Event subscription_ended { status, via }.
- *    The account is found by the subscription's metadata uid (set at checkout) or else by the stored subscription id. The end of an older subscription
- *    than the one stored on the account changes nothing, and an account that already has ads is not changed or counted again.
- * Every other event is answered 200 and ignored.
- */
-export async function handleWebhook(request: Request, d: Deps): Promise<Response> {
-  const secret = d.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret) return json({ error: 'Not set up.' }, 503);
-  const raw = await request.text();
-  if (!verifyStripeSignature(raw, request.headers.get('stripe-signature'), secret, Math.floor(d.now() / 1000))) return json({ error: 'Bad signature.' }, 400);
-  let ev: { type?: string; data?: { object?: StripeObject } };
-  try { ev = JSON.parse(raw); } catch { return json({ error: 'Bad body.' }, 400); }
-  const o = ev.data?.object;
-  if (ev.type === 'checkout.session.completed') {
-    const uid = o?.client_reference_id;
-    if (uid && (o?.payment_status === 'paid' || o?.payment_status === 'no_payment_required')) {
-      const user = await d.store.getUser(uid);
-      const subId = idOf(o.subscription);
-      // The same subscription is already on the account: a repeated delivery, or (after customer.subscription.deleted) a replayed old event, which must not give ad-free back.
-      if (user && !(subId && user.stripeSubscription === subId)) {
-        await d.store.setAdFree(uid, true, { customer: idOf(o.customer), subscription: subId });
-        await d.store.addEvent({ uid, arm: user.arm, type: 'checkout_completed', ts: d.now(), props: {} });
-        await copyToSheet(d, uid);
-      }
-    }
-  } else if (ev.type === 'customer.subscription.deleted' || (ev.type === 'customer.subscription.updated' && ENDED_STATUSES.has(String(o?.status)))) {
-    const sub = idOf(o?.id), metaUid = idOf(o?.metadata?.uid);
-    const user = (metaUid ? await d.store.getUser(metaUid) : null) ?? (sub ? await d.store.findByStripeSubscription(sub) : null);
-    if (user && user.adFree && (!user.stripeSubscription || user.stripeSubscription === sub)) {
-      await d.store.setAdFree(user.uid, false);
-      await d.store.addEvent({ uid: user.uid, arm: user.arm, type: 'subscription_ended', ts: d.now(), props: { status: String(o?.status ?? 'unknown').slice(0, 40), via: ev.type === 'customer.subscription.deleted' ? 'deleted' : 'updated' } });
-    }
-  }
-  return json({ received: true });
 }
 
 const distinct = (evs: { uid: string; type: string }[], type: string) => new Set(evs.filter((e) => e.type === type).map((e) => e.uid));

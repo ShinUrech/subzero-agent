@@ -1,10 +1,8 @@
-import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ARMS, PRICE_CHF } from '../src/experiment/plans.js';
-import { cleanSubs, handleAgent, handleAuditAuthed, handleCheckout, handleEvent, handleResults, handleSession, handleSubs, handleWebhook, type Deps } from '../src/experiment/handlers.js';
+import { cleanSubs, handleAgent, handleAuditAuthed, handleEvent, handleResults, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
 import { wilson } from '../src/experiment/stats.js';
-import { verifyStripeSignature } from '../src/experiment/stripe.js';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
 function mk(env: Deps['env'] = {}, fetchImpl?: typeof fetch) {
@@ -189,132 +187,6 @@ describe('POST /api/audit (logged in)', () => {
     expect(seen).toContain('NETFLIX.COM');
     expect(seen).not.toMatch(/Ada|Muster|CH93|Saldo|1181|LOHN|Keller|4521/);
     expect(JSON.stringify([...store.events, ...store.users.values(), ...store.subs.values()])).not.toMatch(/Ada|CH93|NETFLIX\.COM Karte|Keller/);
-  });
-});
-
-describe('POST /api/checkout', () => {
-  const env = { STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_PRICE_P290: 'price_a', STRIPE_PRICE_P390: 'price_b', STRIPE_PRICE_P590: 'price_c', SITE_URL: 'https://subzero.example' };
-  it('asks Stripe for a subscription checkout at the account\'s own price, tagged with the account', async () => {
-    let sent: { url: string; body: URLSearchParams; auth: string } | undefined;
-    const f = (async (url: string, init: RequestInit) => { sent = { url, body: init.body as URLSearchParams, auth: (init.headers as Record<string, string>).authorization! }; return new Response(JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' })); }) as unknown as typeof fetch;
-    const { deps, store } = mk(env, f);
-    await handleSession(post({}), deps);
-    const res = await handleCheckout(post({}), deps);
-    expect(await res.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
-    const arm = store.users.get('u1')!.arm;
-    expect(sent!.url).toBe('https://api.stripe.com/v1/checkout/sessions');
-    expect(sent!.auth).toBe('Bearer sk_test_123');
-    expect(sent!.body.get('line_items[0][price]')).toBe({ p290: 'price_a', p390: 'price_b', p590: 'price_c' }[arm]);
-    expect(sent!.body.get('client_reference_id')).toBe('u1');
-    expect(sent!.body.get('mode')).toBe('subscription');
-    expect(sent!.body.get('success_url')).toBe('https://subzero.example/?checkout=success');
-    expect(sent!.body.get('custom_text[submit][message]')).toContain('4242 4242 4242 4242');   // the test-card hint lives on Stripe's page
-    expect(sent!.body.get('subscription_data[metadata][uid]')).toBe('u1');                    // the subscription can find the account when it ends
-    expect(store.events.filter((e) => e.type === 'checkout_started')).toEqual([{ uid: 'u1', arm, type: 'checkout_started', ts: NOW, props: {} }]);   // "Reached checkout" is recorded here
-  });
-  it('is off without keys, refuses live keys unless allowed, and hides Stripe errors', async () => {
-    let { deps } = mk({}); await handleSession(post({}), deps);
-    expect((await handleCheckout(post({}), deps)).status).toBe(503);
-    ({ deps } = mk({ ...env, STRIPE_SECRET_KEY: 'sk_live_999' })); await handleSession(post({}), deps);
-    expect((await handleCheckout(post({}), deps)).status).toBe(503);
-    ({ deps } = mk(env, (async () => new Response('{"error":{"message":"secret detail"}}', { status: 400 })) as unknown as typeof fetch)); await handleSession(post({}), deps);
-    const r = await handleCheckout(post({}), deps);
-    expect(r.status).toBe(502);
-    expect(await r.text()).not.toContain('secret detail');
-    expect(((deps.store as MemoryStore).events).some((e) => e.type === 'checkout_started')).toBe(false);   // no checkout page, no "reached checkout"
-  });
-});
-
-describe('POST /api/stripe-webhook', () => {
-  const secret = 'whsec_test';
-  const sign = (raw: string, t: number) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex')}`;
-  const event = (over: object = {}) => JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference_id: 'u1', payment_status: 'paid', ...over } } });
-  const hook = (raw: string, sig: string) => new Request('http://x/api/stripe-webhook', { method: 'POST', body: raw, headers: { 'stripe-signature': sig } });
-
-  it('a correctly signed paid checkout turns the account ad-free; anything else changes nothing', async () => {
-    const { deps, store } = mk({ STRIPE_WEBHOOK_SECRET: secret });
-    await handleSession(post({}), deps);
-    const t = Math.floor(NOW / 1000), raw = event();
-    expect((await handleWebhook(hook(raw, `t=${t},v1=${'0'.repeat(64)}`), deps)).status).toBe(400);          // wrong signature
-    expect((await handleWebhook(hook(raw, sign(raw, t - 1000)), deps)).status).toBe(400);                    // too old
-    expect((await handleWebhook(hook(raw, ''), deps)).status).toBe(400);
-    expect(store.users.get('u1')!.adFree).toBe(false);
-    const unpaid = event({ payment_status: 'unpaid' });
-    expect((await handleWebhook(hook(unpaid, sign(unpaid, t)), deps)).status).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(false);
-    expect((await handleWebhook(hook(raw, sign(raw, t)), deps)).status).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(true);
-    expect(store.events.at(-1)).toMatchObject({ type: 'checkout_completed', uid: 'u1' });
-  });
-  const sub = (type: string, over: object = {}) => JSON.stringify({ type, data: { object: { id: 'sub_1', object: 'subscription', customer: 'cus_1', status: 'canceled', metadata: {}, ...over } } });
-  const paidUp = async () => {
-    const { deps, store } = mk({ STRIPE_WEBHOOK_SECRET: secret });
-    await handleSession(post({}), deps);
-    const t = Math.floor(NOW / 1000), raw = event({ customer: 'cus_1', subscription: 'sub_1' });
-    expect((await handleWebhook(hook(raw, sign(raw, t)), deps)).status).toBe(200);
-    const send = async (r: string) => (await handleWebhook(hook(r, sign(r, t)), deps)).status;
-    return { deps, store, t, send };
-  };
-  it('keeps the Stripe customer and subscription of a paid checkout on the account', async () => {
-    const { store } = await paidUp();
-    expect(store.users.get('u1')).toMatchObject({ adFree: true, stripeCustomer: 'cus_1', stripeSubscription: 'sub_1' });
-    expect(await store.findByStripeSubscription('sub_1')).toMatchObject({ uid: 'u1' });
-    expect(await store.findByStripeSubscription('sub_other')).toBeNull();
-  });
-  it('a deleted subscription turns the ads back on, once, found by the stored subscription id', async () => {
-    const { store, t, send } = await paidUp();
-    const raw = sub('customer.subscription.deleted');
-    expect((await handleWebhook(hook(raw, `t=${t},v1=${'0'.repeat(64)}`), (await paidUp()).deps)).status).toBe(400);   // the signature is still checked
-    expect(await send(raw)).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(false);
-    expect(store.events.at(-1)).toEqual({ uid: 'u1', arm: store.users.get('u1')!.arm, type: 'subscription_ended', ts: NOW, props: { status: 'canceled', via: 'deleted' } });
-    expect(await send(raw)).toBe(200);                                                     // Stripe may send it again: counted once
-    expect(store.events.filter((e) => e.type === 'subscription_ended')).toHaveLength(1);
-  });
-  it('a replayed or repeated checkout.session.completed does not switch an ended subscription back on or count twice', async () => {
-    const { store, t, send } = await paidUp();
-    const again = event({ customer: 'cus_1', subscription: 'sub_1' });
-    expect(await send(again)).toBe(200);
-    expect(store.events.filter((e) => e.type === 'checkout_completed')).toHaveLength(1);   // a redelivery while paid: counted once
-    expect(await send(sub('customer.subscription.deleted'))).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(false);
-    expect(await send(again)).toBe(200);                                                   // the old event comes again
-    expect(store.users.get('u1')!.adFree).toBe(false);
-    const fresh = event({ customer: 'cus_1', subscription: 'sub_2' });                     // a new purchase is a new subscription
-    expect((await handleWebhook(hook(fresh, sign(fresh, t)), (await paidUp()).deps)).status).toBe(200);
-    expect(await send(fresh)).toBe(200);
-    expect(store.users.get('u1')).toMatchObject({ adFree: true, stripeSubscription: 'sub_2' });
-  });
-  it('an updated subscription ends the plan only when canceled, unpaid or incomplete_expired', async () => {
-    for (const status of ['canceled', 'unpaid', 'incomplete_expired']) {
-      const { store, send } = await paidUp();
-      expect(await send(sub('customer.subscription.updated', { status }))).toBe(200);
-      expect(store.users.get('u1')!.adFree).toBe(false);
-      expect(store.events.at(-1)).toMatchObject({ type: 'subscription_ended', props: { status, via: 'updated' } });
-    }
-    for (const status of ['active', 'past_due', 'trialing', 'incomplete']) {
-      const { store, send } = await paidUp();
-      expect(await send(sub('customer.subscription.updated', { status, cancel_at_period_end: true }))).toBe(200);
-      expect(store.users.get('u1')!.adFree).toBe(true);
-      expect(store.events.some((e) => e.type === 'subscription_ended')).toBe(false);
-    }
-  });
-  it('finds the account by the subscription metadata too, and ignores the end of an older or unknown subscription', async () => {
-    let { store, send } = await paidUp();
-    expect(await send(sub('customer.subscription.deleted', { id: 'sub_old', metadata: { uid: 'u1' } }))).toBe(200);   // an older subscription of the same account
-    expect(await send(sub('customer.subscription.deleted', { id: 'sub_nobody' }))).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(true);
-    ({ store, send } = await paidUp());
-    store.users.get('u1')!.stripeSubscription = undefined;                                 // e.g. paid before the ids were kept
-    expect(await send(sub('customer.subscription.deleted', { id: 'sub_9', metadata: { uid: 'u1' } }))).toBe(200);
-    expect(store.users.get('u1')!.adFree).toBe(false);
-  });
-  it('is off without a secret, and verifies signatures exactly', async () => {
-    expect((await handleWebhook(hook('{}', 'x'), mk({}).deps)).status).toBe(503);
-    const raw = '{"a":1}';
-    expect(verifyStripeSignature(raw, sign(raw, 1000), secret, 1000)).toBe(true);
-    expect(verifyStripeSignature(raw + ' ', sign(raw, 1000), secret, 1000)).toBe(false);   // a changed body fails
-    expect(verifyStripeSignature(raw, sign(raw, 1000), 'other', 1000)).toBe(false);
   });
 });
 
