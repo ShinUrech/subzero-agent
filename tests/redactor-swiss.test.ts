@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { checkRedacted, ResidualPiiError, residualBody } from '../src/hosted/redacted.js';
-import { handleAuditAuthed, handleEvent, handleSession, type Deps } from '../src/experiment/handlers.js';
+import { handleAuditAuthed, handleSession, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
 
 interface Item { str: string; x: number; y: number; w: number; h?: number; page: number }
@@ -258,25 +258,14 @@ describe('the server runs the same final check', () => {
     expect(residualBody(e as ResidualPiiError)).toEqual({ error: 'residual_pii', kinds: ['iban', 'phone'], lines: [6] });
     expect(JSON.stringify(e)).not.toMatch(/CH93|555/);
   });
-  it('a logged-in read stopped by it is counted as redact_blocked (where, kinds, how many lines), not as a failed read, and no value is stored', async () => {
-    const store = new MemoryStore(() => 0.5);
+  it('a logged-in read stopped by it answers 422 (kinds and lines only), and no value is stored', async () => {
+    const store = new MemoryStore();
     const deps: Deps = { store, now: () => Date.UTC(2026, 11, 4, 12), env: {}, fetch: async () => new Response('{}', { status: 500 }), verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: `${t.slice(4)}@example.org` } : null) };
     const auth = { 'x-anon-mode': 'clean', authorization: 'Bearer tok-u1' };
     await handleSession(req({}, auth), deps);
     const res = await withBlindRedactor(() => handleAuditAuthed(req({ statement: LEAKY }, auth), deps, call()));
     expect(res.status).toBe(422);
-    expect(store.events.filter((e) => e.type === 'statement_failed')).toEqual([]);
-    const blocked = store.events.filter((e) => e.type === 'redact_blocked');
-    expect(blocked).toHaveLength(1);
-    expect(blocked[0]!.props).toEqual({ where: 'server', kinds: 'iban, phone', hits_count: 1 });
-    expect(JSON.stringify([...store.events, ...store.users.values()])).not.toMatch(/CH93|555|0076/);
-  });
-  it('the page can post redact_blocked itself (kinds only), and the event takes no other shape', async () => {
-    const store = new MemoryStore(() => 0.5);
-    const deps: Deps = { store, now: () => Date.UTC(2026, 11, 4, 12), env: {}, fetch: async () => new Response('{}', { status: 500 }), verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: `${t.slice(4)}@example.org` } : null) };
-    const post = (body: unknown) => new Request('http://x/api/event', { method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer tok-u1' } });
-    await handleSession(post({}), deps);
-    expect((await handleEvent(post({ type: 'redact_blocked', props: { where: 'device', kinds: 'iban, phone', hits_count: 2, sample: false } }), deps)).status).toBe(200);
-    expect(store.events.find((e) => e.type === 'redact_blocked')!.props).toEqual({ where: 'device', kinds: 'iban, phone', hits_count: 2, sample: false });
+    expect(await res.json()).toEqual({ error: 'residual_pii', kinds: ['iban', 'phone'], lines: [6] });
+    expect(JSON.stringify([...store.users.values(), ...store.subs.values()])).not.toMatch(/CH93|555|0076/);
   });
 });

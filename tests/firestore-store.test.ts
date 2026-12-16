@@ -1,9 +1,8 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
 import { FirestoreStore } from '../src/experiment/firestore-store.js';
-import { USER_EVENTS_MAX } from '../src/experiment/store.js';
 
-/** A tiny in-memory stand-in for the Admin SDK calls the store uses: collection/doc get, set (merge), add, where().limit().get(), runTransaction. */
+/** A tiny in-memory stand-in for the Admin SDK calls the store uses: collection/doc get, set (merge), update, add, where().get(), runTransaction. */
 function fakeDb() {
   const data = new Map<string, Record<string, any>>();   // 'users/u1' -> doc
   let auto = 0;
@@ -29,38 +28,27 @@ function fakeDb() {
 }
 
 describe('FirestoreStore (against a stand-in for Firestore)', () => {
-  it('creates a user once with an arm and a privacy variant, and both balance counters survive each other (merge)', async () => {
+  it('creates a user once with only the slim fields: no price group, no privacy screen, no counters', async () => {
     const { db, data } = fakeDb(), s = new FirestoreStore(db);
-    const a = await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
-    const again = await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 2 });
+    const a = await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', now: 1 });
+    const again = await s.getOrCreateUser({ uid: 'u1', email: 'changed@x.org', now: 2 });
     expect(again).toEqual(a);
-    expect(['review', 'summary']).toContain(a.variant);
-    const b = await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: true, now: 3 });
-    expect(b.variant).not.toBe(a.variant);                         // balanced: the smaller side first
-    const meta = data.get('meta/arms')!;
-    expect(meta.pv_review).toBe(1); expect(meta.pv_summary).toBe(1);
-    expect(Object.entries(meta).filter(([k]) => k.startsWith('p')  && !k.startsWith('pv_')).reduce((n, [, v]) => n + Number(v), 0)).toBe(2);   // the price-group counters kept counting
+    expect(data.get('users/u1')).toEqual({ uid: 'u1', email: 'a@x.org', emailVerified: false, consentAt: 1, createdAt: 1 });
+    expect(data.has('meta/arms')).toBe(false);
   });
 
-  it('userEvents returns only that account\'s events, at most USER_EVENTS_MAX; setFinal and setAdFree merge into the user', async () => {
+  it('an old account document with experiment fields is read as it is and keeps them when the account changes', async () => {
     const { db, data } = fakeDb(), s = new FirestoreStore(db);
-    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
-    await s.addEvent({ uid: 'u1', arm: 'p390', type: 'm_signup', ts: 1, props: { skipped: true } });
-    await s.addEvent({ uid: 'u2', arm: 'p390', type: 'm_signup', ts: 2, props: {} });
-    expect((await s.userEvents('u1')).map((e) => e.type)).toEqual(['m_signup']);
-    for (let i = 0; i < USER_EVENTS_MAX + 5; i++) await s.addEvent({ uid: 'u1', arm: 'p390', type: 'x', ts: i, props: {} });
-    expect((await s.userEvents('u1')).length).toBe(USER_EVENTS_MAX);
-    await s.setFinal('u1', 99); await s.setAdFree('u1', true);
-    expect(data.get('users/u1')).toMatchObject({ uid: 'u1', email: 'a@x.org', finalAt: 99, adFree: true });
-    expect((await s.allEvents()).length).toBe(USER_EVENTS_MAX + 7);
+    data.set('users/old', { uid: 'old', email: 'o@x.org', arm: 'p290', adFree: true, variant: 'summary', contactOk: true, finalAt: 5, stripeCustomer: 'cus_1', consentAt: 1, createdAt: 1 });
+    expect(await s.getOrCreateUser({ uid: 'old', email: 'o@x.org', now: 9 })).toMatchObject({ arm: 'p290', adFree: true, stripeCustomer: 'cus_1' });
+    await s.setEmailVerified('old', true);
+    expect(data.get('users/old')).toMatchObject({ arm: 'p290', adFree: true, finalAt: 5, emailVerified: true });
   });
 
-  it('privacy: the opt-in time and emailVerified at sign-up, one deletion request per account that marks it (and never a half-empty account), daily limits, contact messages', async () => {
+  it('privacy: emailVerified at sign-up, one deletion request per account that marks it (and never a half-empty account), daily limits, contact messages', async () => {
     const { db, data } = fakeDb(), s = new FirestoreStore(db);
-    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: true, emailVerified: false, now: 5 });
-    expect(data.get('users/u1')).toMatchObject({ contactOk: true, contactAt: 5, emailVerified: false });
-    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: false, now: 6 });
-    expect('contactAt' in data.get('users/u2')!).toBe(false);   // Firestore refuses undefined values: the field is left out
+    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', emailVerified: false, now: 5 });
+    expect(data.get('users/u1')).toMatchObject({ emailVerified: false, consentAt: 5 });
     await s.setEmailVerified('u1', true);
     expect(data.get('users/u1')!.emailVerified).toBe(true);
     expect(await s.requestDeletion({ uid: 'u1', email: 'a@x.org', at: 10 })).toEqual({ at: 10, created: true });
@@ -68,32 +56,18 @@ describe('FirestoreStore (against a stand-in for Firestore)', () => {
     expect(data.get('users/u1')).toMatchObject({ email: 'a@x.org', deletionRequestedAt: 10 });
     await s.requestDeletion({ uid: 'ghost', email: 'g@x.org', at: 30 });
     expect(data.has('users/ghost')).toBe(false);
-    expect((await s.allDeletionRequests()).map((r) => r.uid).sort()).toEqual(['ghost', 'u1']);
+    expect([...data.keys()].filter((k) => k.startsWith('deletionRequests/')).sort()).toEqual(['deletionRequests/ghost', 'deletionRequests/u1']);
     expect(data.get('users/u1')).toBeDefined();                  // a request deletes nothing
     expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(true); expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(true);
     expect(await s.bumpLimit('k', '2026-12-05', 2)).toBe(false); expect(await s.bumpLimit('k', '2026-12-06', 2)).toBe(true);
     await s.addContactMessage({ at: 1, uid: null, accountEmail: null, replyTo: null, message: 'hi' });
-    expect(await s.allContactMessages()).toEqual([{ at: 1, uid: null, accountEmail: null, replyTo: null, message: 'hi' }]);
-  });
-
-  it('setAdFree keeps the Stripe ids of a paid checkout, findByStripeSubscription finds the account, and turning ads on again keeps the ids', async () => {
-    const { db, data } = fakeDb(), s = new FirestoreStore(db);
-    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
-    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: false, now: 1 });
-    await s.setAdFree('u1', true, { customer: 'cus_1', subscription: 'sub_1' });
-    expect(data.get('users/u1')).toMatchObject({ adFree: true, stripeCustomer: 'cus_1', stripeSubscription: 'sub_1', email: 'a@x.org' });
-    expect((await s.findByStripeSubscription('sub_1'))?.uid).toBe('u1');
-    expect(await s.findByStripeSubscription('sub_2')).toBeNull();
-    await s.setAdFree('u1', false);
-    expect(data.get('users/u1')).toMatchObject({ adFree: false, stripeSubscription: 'sub_1' });
-    await s.setAdFree('ghost', true, { subscription: 'sub_3' });
-    expect(data.has('users/ghost')).toBe(false);                         // no half-empty account
+    expect([...data].filter(([k]) => k.startsWith('contactMessages/')).map(([, v]) => v)).toEqual([{ at: 1, uid: null, accountEmail: null, replyTo: null, message: 'hi' }]);
   });
 
   it('renewal reminders: the choice and the sent-markers survive each other; an unknown account is not created; only accounts with it on are listed', async () => {
     const { db, data } = fakeDb(), s = new FirestoreStore(db);
-    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', contactOk: false, now: 1 });
-    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', contactOk: false, now: 1 });
+    await s.getOrCreateUser({ uid: 'u1', email: 'a@x.org', now: 1 });
+    await s.getOrCreateUser({ uid: 'u2', email: 'b@x.org', now: 1 });
     await s.setReminders('ghost', { enabled: true, daysBefore: 3, updatedAt: 5 });
     expect(data.has('users/ghost')).toBe(false);
     await s.markReminderSent('u1', 'netflix-m-chf', '2026-12-18');           // nothing to mark before it was ever turned on

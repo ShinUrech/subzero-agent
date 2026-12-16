@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import '../public/renewals.js';
-import { handleEvent, handleSession, type Deps } from '../src/experiment/handlers.js';
+import { handleSession, type Deps } from '../src/experiment/handlers.js';
 import { handleCron, handleReminderPrefs, handleUnsubscribe, reminderRoute, resendMailer, type Mailer } from '../src/experiment/reminders.js';
 import { MemoryStore, type SubRow, type UserDoc } from '../src/experiment/store.js';
 import { cronAuthorized, dueReminders, reminderEmail, remindersOn, unsubscribeToken, unsubscribeUrl, verifyUnsubscribeToken, zurichDay } from '../src/reminders.js';
@@ -12,7 +12,7 @@ const R = (globalThis as unknown as { SZRenewals: { next(s: unknown, t: string):
 
 const ENV = { RESEND_API_KEY: 're_test_key', REMINDER_FROM: 'Subzero <reminders@example.org>', CRON_SECRET: 'cron-secret-for-tests', SITE_URL: 'https://subzero.example/' };
 const sub = (over: Partial<SubRow> = {}): SubRow => ({ name: 'Netflix', amount: 18.9, cycle: 'month', currency: 'CHF', lastCharge: '2026-11-18', manual: false, cancelled: false, sample: false, how: null, hint: null, cancelUrl: null, ...over });
-const user = (over: Partial<UserDoc> = {}): UserDoc => ({ uid: 'u1', email: 'ada@example.org', arm: 'p390', adFree: false, contactOk: false, consentAt: 1, createdAt: 1, emailVerified: true, reminders: { enabled: true, daysBefore: 3, updatedAt: 1 }, ...over });
+const user = (over: Partial<UserDoc> = {}): UserDoc => ({ uid: 'u1', email: 'ada@example.org', consentAt: 1, createdAt: 1, emailVerified: true, reminders: { enabled: true, daysBefore: 3, updatedAt: 1 }, ...over });
 
 describe('the date rule (public/renewals.js)', () => {
   it('next renewal: last charge plus the cycle; today counts; month ends are clamped; yearly works', () => {
@@ -166,7 +166,7 @@ describe('the e-mail', () => {
 // ---- the routes ----
 const NOW = Date.UTC(2026, 11, 15, 6, 0, 0);   // 07:00 in Zurich on 2026-12-15
 function mk(env: Record<string, string | undefined> = ENV) {
-  const store = new MemoryStore(() => 0.5);
+  const store = new MemoryStore();
   const sent: Mail[] = [];
   const mail: Mailer = async (m) => { sent.push(m); return true; };
   const deps: Deps = { store, now: () => NOW, env, fetch: async () => { throw new Error('the network must not be used'); }, mail,
@@ -176,7 +176,7 @@ function mk(env: Record<string, string | undefined> = ENV) {
 const req = (url: string, init: Omit<RequestInit, 'body'> & { token?: string; body?: unknown } = {}) => new Request('http://x' + url, { method: init.method ?? 'GET', headers: { ...(init.token ? { authorization: 'Bearer ' + init.token } : {}), ...(init.headers as Record<string, string> | undefined), 'content-type': 'application/json' }, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
 const cronReq = (secret = ENV.CRON_SECRET) => req('/api/reminders/cron', { headers: { authorization: 'Bearer ' + secret } });
 async function addAccount(t: ReturnType<typeof mk>, uid: string, subs: SubRow[], over: Partial<UserDoc> = {}) {
-  await t.store.getOrCreateUser({ uid, email: `${uid}@example.org`, contactOk: false, emailVerified: true, now: 1 });
+  await t.store.getOrCreateUser({ uid, email: `${uid}@example.org`, emailVerified: true, now: 1 });
   Object.assign(t.store.users.get(uid)!, { reminders: { enabled: true, daysBefore: 3, updatedAt: 1 }, ...over });
   await t.store.putSubs(uid, subs);
 }
@@ -283,7 +283,7 @@ describe('unsubscribe link', () => {
 describe('PUT /api/subs?reminders=prefs (the account menu)', () => {
   const put = (t: ReturnType<typeof mk>, body: unknown, token = 'tok-u1') => handleReminderPrefs(req('/api/subs?reminders=prefs', { method: 'PUT', token, body }), t.deps);
   it('turns it on with a lead time, off again, and /api/session reports it; off by default', async () => {
-    const t = mk(); await t.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', contactOk: false, emailVerified: true, now: 1 });
+    const t = mk(); await t.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', emailVerified: true, now: 1 });
     const s0 = await (await handleSession(req('/api/session', { method: 'POST', token: 'tok-u1', body: {} }), t.deps)).json() as { reminders: unknown };
     expect(s0.reminders).toEqual({ enabled: false, daysBefore: 3 });
     const on = await put(t, { enabled: true, daysBefore: 7 });
@@ -296,30 +296,20 @@ describe('PUT /api/subs?reminders=prefs (the account menu)', () => {
     expect(t.store.users.get('u1')!.reminders).toMatchObject({ enabled: false, daysBefore: 1 });
   });
   it('is refused for a guest, an unconfirmed address, a site without keys; bad input is a 400; nothing is stored then; turning off always works', async () => {
-    const t = mk(); await t.store.getOrCreateUser({ uid: 'g', email: '', contactOk: false, now: 1 });
+    const t = mk(); await t.store.getOrCreateUser({ uid: 'g', email: '', now: 1 });
     expect((await put(t, { enabled: true }, 'tok-g')).status).toBe(403);
-    await t.store.getOrCreateUser({ uid: 'un', email: 'un@example.org', contactOk: false, now: 1 });
+    await t.store.getOrCreateUser({ uid: 'un', email: 'un@example.org', now: 1 });
     const un = await put(t, { enabled: true }, 'tok-un');
     expect(un.status).toBe(403); expect(await un.json()).toMatchObject({ code: 'unverified' });
-    await t.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', contactOk: false, emailVerified: true, now: 1 });
+    await t.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', emailVerified: true, now: 1 });
     for (const body of [{ enabled: 'yes' }, { daysBefore: 2 }, { daysBefore: '3' }]) expect((await put(t, body)).status, JSON.stringify(body)).toBe(400);
     expect((await handleReminderPrefs(req('/api/subs?reminders=prefs', { method: 'PUT', body: {} }), t.deps)).status).toBe(401);
     expect([...t.store.users.values()].some((u) => u.reminders)).toBe(false);
-    const off = mk({}); await off.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', contactOk: false, emailVerified: true, now: 1 });
+    const off = mk({}); await off.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', emailVerified: true, now: 1 });
     const r = await put(off, { enabled: true });
     expect(r.status).toBe(503); expect(await r.json()).toMatchObject({ code: 'off' });
     Object.assign(off.store.users.get('u1')!, { reminders: { enabled: true, daysBefore: 3, updatedAt: 1 } });
     expect((await put(off, { enabled: false })).status).toBe(200);
-  });
-});
-
-describe('events', () => {
-  it('reminders_on, reminders_off and ics_download are accepted, with a small number and no personal data', async () => {
-    const t = mk(); await t.store.getOrCreateUser({ uid: 'u1', email: 'u1@example.org', contactOk: false, now: 1 });
-    for (const [type, props] of [['reminders_on', { days_before: 3 }], ['reminders_off', { days_before: 3 }], ['ics_download', { subs: 4 }]] as const) {
-      expect((await handleEvent(req('/api/event', { method: 'POST', token: 'tok-u1', body: { type, props } }), t.deps)).status, type).toBe(200);
-    }
-    expect(t.store.events.map((e) => e.type)).toEqual(['reminders_on', 'reminders_off', 'ics_download']);
   });
 });
 

@@ -20,7 +20,7 @@ function mk(opts: { createError?: Error } = {}) {
   const client = { messages: { create: async () => { calls.model++; throw new Error('no model calls in these tests'); } } } as unknown as AgentKit['client'];
   const runs = new MemoryAgentRuns();
   const agent: AgentKit = { browser, runs, client, model: 'test-model', perDay: 2 };
-  const deps: Deps = { store: new MemoryStore(() => 0.5), now: () => NOW, env: {}, fetch: async () => new Response('{}', { status: 500 }), agent,
+  const deps: Deps = { store: new MemoryStore(), now: () => NOW, env: {}, fetch: async () => new Response('{}', { status: 500 }), agent,
     verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: `${t.slice(4)}@example.org` } : null) };
   return { deps, runs, calls };
 }

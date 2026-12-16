@@ -1,27 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { ARMS, PRICE_CHF } from '../src/experiment/plans.js';
-import { cleanSubs, handleAgent, handleAuditAuthed, handleEvent, handleResults, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
+import { cleanSubs, handleAgent, handleAuditAuthed, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
-import { wilson } from '../src/experiment/stats.js';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
 function mk(env: Deps['env'] = {}, fetchImpl?: typeof fetch) {
-  const store = new MemoryStore(() => 0.5);
+  const store = new MemoryStore();
   const deps: Deps = { store, now: () => NOW, env, fetch: fetchImpl ?? (async () => new Response('{}', { status: 500 })),
     verify: async (t) => (t.startsWith('tok-') ? { uid: t.slice(4), email: `${t.slice(4)}@example.org` } : null) };
   return { store, deps };
 }
 const post = (body: unknown, token: string | null = 'tok-u1', method = 'POST', extra: Record<string, string> = {}) => new Request('http://x/api', { method, body: method === 'GET' ? undefined : JSON.stringify(body), headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra } });
 
-describe('price groups', () => {
-  it('stay balanced: 31 accounts end up within one of each other, and an account keeps its group', async () => {
+describe('accounts', () => {
+  it('are created once and nothing is overwritten after sign-up', async () => {
     const { store } = mk();
-    for (let i = 0; i < 31; i++) await store.getOrCreateUser({ uid: `u${i}`, email: `u${i}@x.org`, contactOk: false, now: NOW });
-    const counts = ARMS.map((a) => [...store.users.values()].filter((u) => u.arm === a).length);
-    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
-    const again = await store.getOrCreateUser({ uid: 'u0', email: 'changed@x.org', contactOk: true, now: NOW + 1 });
-    expect(again.arm).toBe(store.users.get('u0')!.arm);
-    expect(again.email).toBe('u0@x.org');   // nothing is overwritten after sign-up
+    const first = await store.getOrCreateUser({ uid: 'u0', email: 'u0@x.org', now: NOW });
+    expect(first).toEqual({ uid: 'u0', email: 'u0@x.org', emailVerified: false, consentAt: NOW, createdAt: NOW });
+    const again = await store.getOrCreateUser({ uid: 'u0', email: 'changed@x.org', now: NOW + 1 });
+    expect(again.email).toBe('u0@x.org');
+    expect(again.consentAt).toBe(NOW);
   });
 });
 
@@ -38,72 +35,24 @@ describe('POST /api/session: id and guest', () => {
 });
 
 describe('POST /api/session', () => {
-  it('needs a valid login, creates the account on the first call and shows the same price on the next', async () => {
+  it('needs a valid login, creates the account on the first call and returns only the slim account shape', async () => {
     const { deps, store } = mk();
     expect((await handleSession(post({}, null), deps)).status).toBe(401);
     expect((await handleSession(post({}, 'nope'), deps)).status).toBe(401);
-    const a = await (await handleSession(post({ contactOk: true }), deps)).json() as { arm: string; priceChf: number; adFree: boolean };
-    expect(a.priceChf).toBe(PRICE_CHF[a.arm as keyof typeof PRICE_CHF]);
-    expect(a.adFree).toBe(false);
-    const b = await (await handleSession(post({ contactOk: false }), deps)).json() as { arm: string };
-    expect(b.arm).toBe(a.arm);
-    expect(store.users.get('u1')!.contactOk).toBe(true);   // the contact choice was made at sign-up and is not flipped later
-    expect(store.users.get('u1')!.emailInSheet).toBeUndefined();   // not sent at sign-up: the e-mail stays out of the sheet
-    await handleSession(post({ emailInSheet: true }), deps);
-    expect(store.users.get('u1')!.emailInSheet).toBeUndefined();   // only the call that creates the account sets it, as the sign-up form does
-    await handleSession(post({ emailInSheet: true }, 'tok-u2'), deps);
-    expect(store.users.get('u2')!.emailInSheet).toBe(true);
-  });
-});
-
-describe('POST /api/event', () => {
-  it('stores known events with the account\'s group, and refuses anything else', async () => {
-    const { deps, store } = mk();
+    const a = await (await handleSession(post({ contactOk: true, emailInSheet: true }), deps)).json();
+    expect(a).toEqual({ id: 'u1', email: 'u1@example.org', guest: false, emailVerified: false, deletionRequestedAt: null, reminders: { enabled: false, daysBefore: 3 } });
+    // nothing from the experiment is written any more, whatever an old page sends
+    expect(store.users.get('u1')).toEqual({ uid: 'u1', email: 'u1@example.org', emailVerified: false, consentAt: NOW, createdAt: NOW });
     await handleSession(post({}), deps);
-    expect((await handleEvent(post({ type: 'offer_shown', props: { where: 'ad_video' } }), deps)).status).toBe(200);
-    expect(store.events[0]).toMatchObject({ uid: 'u1', type: 'offer_shown', props: { where: 'ad_video' }, ts: NOW });
-    expect(store.events[0]!.arm).toBe(store.users.get('u1')!.arm);
-    for (const bad of [{ type: 'delete_everything' }, { type: 'survey', props: { 'Bad Key': 1 } }, { type: 'survey', props: { a: { nested: 1 } } }, { type: 'survey', props: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`k${'a'.repeat(i)}`, 1])) }]) {
-      expect((await handleEvent(post(bad), deps)).status).toBe(400);
-    }
-    expect((await handleEvent(post({ type: 'logout' }, 'tok-stranger'), deps)).status).toBe(409);   // no account yet
-    expect((await handleEvent(post({ type: 'logout' }, null), deps)).status).toBe(401);
-    expect(store.events).toHaveLength(1);
-    // the post-payment survey: a long comment is allowed for the one free-text field, every other value is clipped
-    await handleEvent(post({ type: 'survey', props: { bargain_chf: 2.5, too_expensive_chf: 99999, reason: 'x'.repeat(200), comment: 'y'.repeat(400) } }), deps);
-    const s = store.events.at(-1)!.props;
-    expect(String(s.reason)).toHaveLength(80); expect(String(s.comment)).toHaveLength(280); expect(s.bargain_chf).toBe(2.5); expect(s.too_expensive_chf).toBeUndefined();   // an absurd price answer is dropped
+    expect(store.users.get('u1')!.consentAt).toBe(NOW);   // set on the server at sign-up, not changed later
   });
 
-  it('the guess before the results and the questions after them: counts are whole numbers up to 200, and the results compare and sum them up', async () => {
-    const { deps, store } = mk({ ADMIN_CODE: 'team-code' });
-    for (let i = 0; i < 4; i++) await handleSession(post({}, `tok-u${i}`), deps);
-    const ev = (i: number, type: string, props: Record<string, unknown>) => handleEvent(post({ type, props }, `tok-u${i}`), deps);
-    await ev(0, 'guess', { guess_count: 5.5, found_count: 999, guess_chf: 5000 });
-    expect(store.events.at(-1)!.props).toEqual({});                       // a fraction, a huge count and a huge amount are all dropped
-    // u0 guessed 3 and 40 CHF and Subzero found 6 and 80 CHF; u1 guessed 8 and Subzero found 6; u2 skipped the guess; u3 guessed but never got results
-    await ev(0, 'guess', { guess_count: 3, guess_chf: 40 }); await ev(0, 'guess_result', { found_count: 6, found_chf: 80 });
-    await ev(1, 'guess', { guess_count: 8 }); await ev(1, 'guess_result', { found_count: 6, found_chf: 50 });
-    await ev(2, 'guess', { skipped: true }); await ev(2, 'guess_result', { found_count: 4, found_chf: 30 });
-    await ev(3, 'guess', { guess_count: 2 });
-    // after the results
-    await ev(0, 'habits', { unused_count: 2, unused_chf: 30, surprise: 'month', surprise_chf: 20, cancel_time: 'lt30m' });
-    await ev(1, 'habits', { unused_count: 0, unused_chf: 0, surprise: 'never', surprise_chf: 99, cancel_time: 'days' });
-    await ev(2, 'habits', { skipped: true });
-    type Out = { guess: { guesses: number; compared: number; guessCount: { median: number }; foundCount: { median: number }; gapCount: { n: number; median: number; mean: number }; foundMore: { k: number; n: number }; guessChf: { n: number }; gapChf: { median: number } };
-      habits: { answers: number; unused: { median: number; any: number; n: number }; unusedChf: { median: number }; surpriseWhen: Record<string, number>; surpriseAmount: { n: number; median: number }; cancelTime: Record<string, number> } };
-    const out = await (await handleResults(new Request('http://x/api/results', { headers: { 'x-admin-code': 'team-code' } }), deps)).json() as Out;
-    expect(out.guess.guesses).toBe(3);                                      // u0, u1 and u3 gave a guess; u2 skipped
-    expect(out.guess.compared).toBe(2);                                     // u3 never got results, u2 gave no guess: only u0 and u1 are compared
-    expect(out.guess.gapCount).toMatchObject({ n: 2, median: 0.5, mean: 0.5 });   // (6 - 3) and (6 - 8)
-    expect(out.guess.foundMore).toMatchObject({ k: 1, n: 2 });
-    expect(out.guess.guessChf.n).toBe(1); expect(out.guess.gapChf.median).toBe(40);   // only u0 gave a monthly total
-    expect(out.habits.answers).toBe(2);                                     // the skip is not an answer
-    expect(out.habits.unused).toMatchObject({ median: 1, any: 1, n: 2 });
-    expect(out.habits.unusedChf.median).toBe(15);
-    expect(out.habits.surpriseWhen).toEqual({ month: 1, never: 1 });
-    expect(out.habits.surpriseAmount).toMatchObject({ n: 1, median: 20 });   // "never had one" does not count an amount
-    expect(out.habits.cancelTime).toEqual({ lt30m: 1, days: 1 });
+  it('copes with an old account document that still has the experiment fields, and leaves them alone', async () => {
+    const { deps, store } = mk();
+    store.users.set('u1', { uid: 'u1', email: 'u1@example.org', consentAt: 1, createdAt: 1, arm: 'p390', adFree: true, variant: 'review', contactOk: true, contactAt: 2, finalAt: 3, stripeCustomer: 'cus_1', emailInSheet: true, reminders: { enabled: true, daysBefore: 3, updatedAt: 5 } } as never);
+    const out = await (await handleSession(post({}), deps)).json() as Record<string, unknown>;
+    expect(out).toEqual({ id: 'u1', email: 'u1@example.org', guest: false, emailVerified: false, deletionRequestedAt: null, reminders: { enabled: true, daysBefore: 3 } });
+    expect(store.users.get('u1')).toMatchObject({ arm: 'p390', adFree: true, finalAt: 3, stripeCustomer: 'cus_1' });
   });
 });
 
@@ -152,29 +101,13 @@ describe('/api/subs keeps names and prices only', () => {
 describe('POST /api/audit (logged in)', () => {
   const CSV = ['Date,Description,Amount', '2026-09-03,NETFLIX.COM,-18.90', '2026-10-03,NETFLIX.COM,-18.90'].join('\n');
   const model = async () => ({ text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-10-03' }] }), costUsd: 0 });
-  it('needs a login, ignores the old access code, caps at 10 a day and records the read', async () => {
-    const { deps, store } = mk({ ACCESS_CODE: 'old-code' });
+  it('needs a login, ignores the old access code and caps at 10 a day', async () => {
+    const { deps } = mk({ ACCESS_CODE: 'old-code' });
     expect((await handleAuditAuthed(post({ csv: CSV }, null), deps, model)).status).toBe(401);
     await handleSession(post({}), deps);
     for (let i = 0; i < 10; i++) expect((await handleAuditAuthed(post({ csv: CSV }), deps, model)).status).toBe(200);
     const eleventh = await handleAuditAuthed(post({ csv: CSV }), deps, model);
     expect(eleventh.status).toBe(429);
-    expect(store.events.filter((e) => e.type === 'statement_read')).toHaveLength(10);
-    expect(store.events[0]!.props).toMatchObject({ subs: 1 });
-  });
-
-  it('records how the statement was prepared (x-anon-mode: raw | clean) on the read; any other value is not recorded', async () => {
-    const { deps, store } = mk();
-    await handleSession(post({}), deps);
-    for (const mode of ['raw', 'clean', 'bogus', undefined]) expect((await handleAuditAuthed(post({ csv: CSV }, 'tok-u1', 'POST', mode ? { 'x-anon-mode': mode } : {}), deps, model)).status).toBe(200);
-    expect(store.events.filter((e) => e.type === 'statement_read').map((e) => e.props.anon_mode)).toEqual(['raw', 'clean', undefined, undefined]);
-  });
-
-  it('marks a read of the built-in sample statement (x-sample: 1 | 0) on the read; without the header (an older page) nothing is recorded', async () => {
-    const { deps, store } = mk();
-    await handleSession(post({}), deps);
-    for (const v of ['1', '0', 'yes', undefined]) expect((await handleAuditAuthed(post({ csv: CSV }, 'tok-u1', 'POST', v ? { 'x-anon-mode': 'raw', 'x-sample': v } : { 'x-anon-mode': 'raw' }), deps, model)).status).toBe(200);
-    expect(store.events.filter((e) => e.type === 'statement_read').map((e) => e.props.sample)).toEqual([true, false, undefined, undefined]);
   });
 
   it('a statement sent as it is (raw, with names, IBAN and balances) is cut down on the server before the model sees it, and is never stored', async () => {
@@ -186,57 +119,7 @@ describe('POST /api/audit (logged in)', () => {
     await handleAuditAuthed(post({ csvs: [raw] }, 'tok-u1', 'POST', { 'x-anon-mode': 'raw' }), deps, spy);
     expect(seen).toContain('NETFLIX.COM');
     expect(seen).not.toMatch(/Ada|Muster|CH93|Saldo|1181|LOHN|Keller|4521/);
-    expect(JSON.stringify([...store.events, ...store.users.values(), ...store.subs.values()])).not.toMatch(/Ada|CH93|NETFLIX\.COM Karte|Keller/);
-  });
-});
-
-describe('GET /api/results', () => {
-  it('needs the team code and reports shares with honest intervals per price group', async () => {
-    const { deps, store } = mk({ ADMIN_CODE: 'team-code' });
-    for (let i = 0; i < 6; i++) await handleSession(post({}, `tok-u${i}`), deps);
-    const armOf = (i: number) => store.users.get(`u${i}`)!.arm;
-    const ev = async (i: number, type: string, props = {}) => { await handleEvent(post({ type, props }, `tok-u${i}`), deps); };
-    for (let i = 0; i < 6; i++) await ev(i, 'offer_shown');
-    await ev(0, 'offer_clicked'); await ev(1, 'offer_clicked'); await ev(2, 'offer_clicked');
-    expect((await handleEvent(post({ type: 'checkout_started' }, 'tok-u2'), deps)).status).toBe(400);   // only /api/checkout records it: the page cannot fake "Reached checkout"
-    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_started', ts: NOW, props: {} });     // what /api/checkout records
-    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'checkout_completed', ts: NOW, props: {} });   // what the webhook records
-    await store.addEvent({ uid: 'u1', arm: armOf(1), type: 'subscription_ended', ts: NOW + 1, props: { status: 'canceled', via: 'deleted' } });   // the plan ended later: still paid once
-    await ev(1, 'm_price', { plan_choice: 'premium_290', price_bargain: 2, price_too_much: 6, decision: 'paid', paid: true });
-    await ev(0, 'm_price', { price_bargain: 3, price_too_much: 5, decision: 'checkout_unavailable', paid: false });
-    await ev(2, 'm_price', { skipped: true, decision: 'checkout_cancelled', paid: false });          // a skip is not an answer
-    const get = (code: string | null) => new Request('http://x/api/results', { headers: code ? { 'x-admin-code': code } : {} });
-    expect((await handleResults(get(null), deps)).status).toBe(401);
-    expect((await handleResults(get('nope'), deps)).status).toBe(401);
-    expect((await handleResults(get('team-code'), mk({}).deps)).status).toBe(503);
-    const out = await (await handleResults(get('team-code'), deps)).json() as { accounts: number; balanced: boolean; arms: { arm: string; accounts: number; sawOffer: number; clickedOffer: { k: number; n: number; lo: number; hi: number }; paidTest: { k: number } }[] };
-    expect(out.accounts).toBe(6);
-    expect(out.balanced).toBe(true);
-    expect(out.arms.reduce((s, a) => s + a.accounts, 0)).toBe(6);
-    expect(out.arms.reduce((s, a) => s + a.clickedOffer.k, 0)).toBe(3);
-    type Arms = { arm: string; reachedCheckout: { k: number }; paidTest: { k: number }; planEnded: number }[];
-    const a1 = (out.arms as unknown as Arms).find((a) => a.arm === armOf(1))!;
-    expect([a1.reachedCheckout.k, a1.paidTest.k, a1.planEnded]).toEqual([1, 1, 1]);   // counted from the events, though u1 has ads again
-    expect((out.arms as unknown as Arms).reduce((s, a) => s + a.reachedCheckout.k, 0)).toBe(1);   // u2's posted checkout_started was refused
-    expect(out.arms.reduce((s, a) => s + a.paidTest.k, 0)).toBe(1);
-    type Sv = { arm: string; survey: { answers: number; declined: number; bargain: { n: number; median: number | null }; tooExpensive: { n: number; median: number | null }; decision: Record<string, number> } };
-    const all = out.arms as unknown as Sv[], surveys = all.find((a) => a.arm === armOf(1))!.survey;
-    expect(all.reduce((s, a) => s + a.survey.answers, 0)).toBe(2);                         // the m_price answers, not the skip
-    expect(surveys.bargain).toEqual({ n: armOf(0) === armOf(1) ? 2 : 1, median: armOf(0) === armOf(1) ? 2.5 : 2 });
-    expect(surveys.tooExpensive.n).toBe(armOf(0) === armOf(1) ? 2 : 1);
-    expect(surveys.declined).toBe(armOf(0) === armOf(1) ? 1 : 0);
-    expect(surveys.decision).toEqual(armOf(0) === armOf(1) ? { paid: 1, checkout_unavailable: 1 } : { paid: 1 });
-    const a0 = out.arms.find((a) => a.arm === armOf(0))!;
-    expect(a0.clickedOffer.n).toBe(a0.sawOffer);
-    expect(a0.clickedOffer.lo).toBeLessThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);
-    expect(a0.clickedOffer.hi).toBeGreaterThanOrEqual(a0.clickedOffer.k / a0.clickedOffer.n);
-  });
-  it('wilson intervals behave: wide for small groups, centred for large ones', () => {
-    const small = wilson(2, 20), large = wilson(200, 2000);
-    expect(small.hi - small.lo).toBeGreaterThan(large.hi - large.lo);
-    expect(wilson(0, 0)).toEqual({ p: 0, lo: 0, hi: 0 });
-    expect(wilson(0, 40).lo).toBe(0);
-    expect(wilson(40, 40).hi).toBe(1);
+    expect(JSON.stringify([...store.users.values(), ...store.subs.values()])).not.toMatch(/Ada|CH93|NETFLIX\.COM Karte|Keller/);
   });
 });
 
