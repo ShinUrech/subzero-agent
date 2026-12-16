@@ -1,13 +1,53 @@
-# Subzero agent
+# Subzero
 
-MVP to test the **technical feasibility** and **operating cost** of an agent that logs in to a subscription service and walks through its cancellation, stopping before the final confirm click so the account owner approves.
+Subzero is a free web app, with no ads and no payments, that finds the subscriptions hiding in a bank statement, keeps the list, helps cancel them and can remind the user before a renewal. It is part of the CS-500 AI Product Management project (EPFL, Group 11). The live site is `/` (the app), `/docs` (the project page), `/privacy`, `/contact` and `/install`.
 
-Part of the CS-500 AI Product Management project (Group 11). The fake-door site and pricing test live in a separate project; this repository only holds the agent.
+## What the product does
+- **Reads a statement**: CSV, text, PDF (also scanned) or photo, Excel, camt XML. By default "Remove my personal details on my device first" is ticked: the browser redacts the statement (`public/redactor.js`, `docs/REDACTOR.md`), shows what was removed and checks the exact text once more before anything is sent. Unticked, the file is sent as it is, cut down on the server (`src/audit.ts`) and not stored. An AI model from Anthropic names the subscriptions. At most 10 statements per account per day.
+- **Keeps the list** (names, prices, cycle; never the statement) in Firestore, per account. Rows can be added by hand and marked cancelled.
+- **Helps cancel**: a checklist with the service's cancel page (`public/cancel-pages.json`), or "Cancel it for me": a cloud browser (Kernel or Browserbase) where the user logs in and an AI agent clicks, asking before every click that is not plain navigation (`docs/HOSTED.md`).
+- **Renewal reminders**: a Renewals list and a calendar file made on the device; optional e-mails before a renewal (daily cron, Resend, one-click unsubscribe), which work only when `RESEND_API_KEY`, `REMINDER_FROM`, `CRON_SECRET` and `SITE_URL` are set.
+- **Accounts and guests**: e-mail and password (Firebase), or "Try without an account" (a Firebase anonymous session). "Delete my data" sends a deletion request; the team deletes by hand within 30 days. Nothing is ever deleted automatically.
+- **Installable**: a web app manifest, icons and a minimal service worker (it caches the app files and shows an offline page; it never touches `/api/*`); install guide at `/install`.
 
-## Pilot study and on-device anonymizer (December 2026)
-- **Statement upload in the product (`/`)**: with "Remove my personal details on my device first" unticked, the file the user chooses is sent as it is to our server over HTTPS; the server does not store it and passes only the date, a cleaned description and the amount of repeating payments to the AI model (`src/audit.ts`). That box is ticked by default (beta, may miss some; Dec 2026): then `public/anonymizer.js` (CSV and PDF) removes personal details in the browser and `public/privacy.js` shows a review screen before anything is sent. What is removed, the layouts studied and the accuracy: `docs/ANONYMIZER.md`.
-- **Renewal reminders** (free): a Renewals list and a calendar file (made on the device) for everyone, and, for accounts that switch it on, an e-mail before a subscription renews (daily cron, Resend, one-click unsubscribe). The e-mail part works only when `RESEND_API_KEY`, `REMINDER_FROM`, `CRON_SECRET` and `SITE_URL` are set; see docs/HOSTED.md.
-- **Installable web app**: `public/manifest.webmanifest` + icons in `public/icons/` (SVG sources; PNGs from `node --import tsx scripts/render-icons.mts`), `public/sw.js` (only an offline page for page loads; never caches app code, never touches `/api/*`, POSTs or other sites; not registered on localhost), `public/pwa.js` ("Install Subzero" where the browser offers it, the same for every price group). Install guide for iPhone, iPad and Android browsers: `/install`.
+## Repository
+| Where | What |
+|---|---|
+| `public/` | the static site (no build step except content-hash stamping): `index.html` + `app.js` (the app), `privacy.html`, `contact.html`, `install.html`, `docs.html`, `redact-lab.html` (a test page for the redactor), styles, `sw.js` |
+| `api/` | the six Vercel functions: `agent`, `audit`, `config`, `contact`, `session`, `subs` |
+| `src/experiment/` | endpoint logic and the Firestore store (the folder keeps its old name), `src/hosted/` the statement reader and the cancel agent runs, `src/agent/` the agent's tools and gate, `src/reminders.ts` the reminder rules |
+| `scripts/` | team tools (below) |
+| `tests/` | unit tests and browser tests (`vitest`, Playwright with Chrome) |
+| `docs/` | `HOSTED.md` (setup, environment variables, operations), `REDACTOR.md`, `ANONYMIZER.md`, `DEPLOY.md`, and the notes of the local demo |
+
+## Run, test, deploy
+```bash
+npm install
+npm run typecheck                    # tsc --noEmit
+npm test                             # vitest run: unit tests and the Chrome UI tests (BROWSER_CHANNEL, default "chrome")
+npx vitest run tests/privacy-pages-ui.test.ts   # one file
+npm run test:emulator                # the Firestore store against the local emulator (Firebase CLI + Java)
+```
+The site is static files plus functions, deployed on Vercel from git: a push to `main` is a production deploy (previews are behind Vercel login). Setup of Firebase, the model, Vercel and the optional agent and reminders, and every environment variable: `docs/HOSTED.md` (section "Environment variables"). `.env.example` lists the variables for local use.
+
+## Team scripts (by hand; all but the first two need `FIREBASE_SERVICE_ACCOUNT`)
+| Command | Does |
+|---|---|
+| `npm run redact -- <file>` | redacts a statement on this computer like the browser does |
+| `node --import tsx scripts/render-icons.mts` | renders the app icons (`public/icons/*.png`) from their SVGs |
+| `npm run inbox` | read-only: contact messages and pending deletion requests |
+| `npm run export:data -- <outdir>` | read-only local JSONL dump of all collections (personal data) |
+| `npm run delete:account -- <e-mail or uid> [--yes]` | deletes one person's data (`--pending` lists requests, `--request <id>` works from one); dry run unless `--yes`; procedure in `docs/HOSTED.md` |
+| `npm run wipe:experiment` | the manual bulk wipe of ALL accounts and data; never run automatically; dry run unless `--yes`; ask the owner first |
+
+## Docs
+`docs/HOSTED.md` (the hosted site), `docs/REDACTOR.md` and `docs/ANONYMIZER.md` (on-device removal of personal details), `docs/DEPLOY.md` (caching and the local demo's VM deploy), `docs/PLAN.md`, `docs/DEMO.md`, `docs/DATA-INGESTION.md` (project notes).
+
+---
+
+# The local CS-500 demo (feasibility of the cancel agent)
+
+The repository started as a local MVP to test the **technical feasibility** and **operating cost** of an agent that logs in to a subscription service and walks through its cancellation, stopping before the final confirm click so the account owner approves. That code (`src/cli.ts`, `src/server.ts`, `src/product.ts`, `src/runner.ts`, `src/db.ts`, `src/flows/`, `web/`, `Dockerfile`) is separate from the hosted site above and is described below.
 
 ## Scope (agreed)
 - Services: Netflix, Spotify, Disney+, GitHub

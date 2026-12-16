@@ -2,20 +2,18 @@
 
 `public/redactor.js` (rules), `public/redact-io.js` (reading files, OCR), test page `/redact-lab`, command line `npm run redact -- <file>`.
 Used by:
-- **The product (`/` and the demo `/preview`), Dec 2026**, on the opt-in path only: when the user ticks "Remove my personal details
-  on my device first" (`#f-anon`). Name first (`#f-name`, not needed for the sample statement), then the statement (CSV/TXT, text PDF,
+- **The product (`/`), Dec 2026**, on the path where "Remove my personal details
+  on my device first" (`#f-anon`) is ticked, which it is when the user starts. Name first (`#f-name`, not needed for the sample statement), then the statement (CSV/TXT, text PDF,
   scanned PDF or photo; the OCR files load only on this path, and only when a scan or photo needs them). The privacy screen (`SZPrivacy.redactedPanel` with
-  `product: true`, both A/B variants) lists what was removed; the `review` variant also offers "Show exactly what will be sent".
+  `product: true`) lists what was removed and offers "Show exactly what will be sent".
   On continue the redacted statement goes to `POST /api/audit` as `{ statement }` with `x-anon-mode: clean`; the server
-  (`src/hosted/redacted.ts`) runs the redactor over it once more and the AI model reads it whole. Unticked (the default), the file is
-  sent as it is, as before. `/preview` has no model: its mock in `public/preview.js` reads the redacted text with simple rules.
-- **The stand-alone pilot (`/pilot`, task 1)** was removed; it used to pass the redacted text through `/api/study` (action `detect`).
+  (`src/hosted/redacted.ts`) runs the redactor over it once more and the AI model reads it whole. Unticked, the file is
+  sent as it is.
 
 **The person's name is always asked first** (decided Dec 2026). A name has no shape or check digit, so the rules find the holder only
 from context (a label, the postal address under it); a statement that prints the name with neither would send it. The test page
 therefore takes the name before the file (a file dropped first waits for it; joint accounts: both names, comma-separated, or
-"Joe and Jane Smith"), and warns when the typed name does not occur in the text. The pilot and the product do the same: in the
-product a real file is not read without the name ("Type your name first (it is removed on this device)."). The typed name is
+"Joe and Jane Smith"), and warns when the typed name does not occur in the text. The product does the same: a real file is not read without the name ("Type your name first (it is removed on this device)."). The typed name is
 kept in memory only, never sent, tracked or stored, and cleared once a read used it and on logout. The server's second pass runs
 without it, so it catches patterns, labels and the address block, not a holder name printed with neither.
 
@@ -48,13 +46,12 @@ the person typed or the redactor found (exact, any case, not inside a longer wor
 KIND and the line number of each hit, never the value.
 - **Browser** (`app.js` `readRedacted`, `privacy.js` `leakCheck` / `redactedPanel`): if it finds anything, "Find my subscriptions" is disabled, the screen lists "Line 12: an IBAN" ...,
   opens the exact text with line numbers and the offending lines marked, and says what to do (remove the line from the file or choose a period without it, read it again, or
-  "Stop, send nothing"). No override. The event `redact_blocked` (`where: device`, `kinds: "iban, phone"`, `hits_count`, `sample`) is recorded; no value. `/pilot` does the same
-  (its Continue is disabled).
+  "Stop, send nothing"). No override. Nothing is recorded about it.
 - **Server** (`src/hosted/redacted.ts` `checkRedacted`, used by `POST /api/audit` with `statement`): after its own redaction pass it runs the same
   check; a hit throws `ResidualPiiError` and the handler answers `422 { error: "residual_pii", kinds: [...], lines: [...] }` (first 20 lines). Nothing reaches the model; no value is in the
-  answer or in a log. `handleAuditAuthed` records it as `redact_blocked` (`where: server`, kinds, `hits_count`), not as `statement_failed`. The page shows a plain message
+  answer or in a log. The page shows a plain message
   (`SZPrivacy.blockedMessage`) and the person is back on the upload screen.
-- Not changed: the unticked path (the file is sent as it is and cut down on the server); no Google Sheet column and no metric changed (`redact_blocked` is not copied to the sheet).
+- Not changed: the unticked path (the file is sent as it is and cut down on the server).
 - False-positive risk: a card-shaped (Luhn-valid) 13-19 digit number that is really a long reference, and numbers that look like an AHV number or an IBAN of CH, LI, DE, FR, IT or AT
   by shape, stop the read. The redactor removes the same shapes first, so in practice the check only fires when the redactor missed something.
 `tests/redactor-swiss.test.ts` (fixture `tests/fixtures/fake-swiss-statement.csv`: every name and number is invented) covers the redactor on that statement in six layouts and the
