@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { chromium, devices, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { preMarkPreview } from './helpers/moments.js';
+import { mockProduct, type MockOpts } from './helpers/product-mock.js';
 import { openAccount } from './helpers/account.js';
 import { vercelHeaders } from './helpers/vercel.js';
 
 // The installed app (PWA) in a real Chrome: install criteria, the service worker and its offline page, the guide /install, the "Install Subzero"
-// button, the checkout from inside the installed app, and the layout at iPad sizes. Static files only, with the headers of vercel.json, as on Vercel.
+// button, the installed app's own screen, and the layout at iPad sizes. Static files only, with the headers of vercel.json, as on Vercel.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 beforeAll(async () => {
@@ -28,7 +28,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser.close(); server.close(); });
 
 /** A page with its errors (uncaught errors and console errors, which include CSP violations). `standalone`: as inside the installed app on iPhone. */
-async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean; standalone?: boolean; live?: string[] } = {}): Promise<{ p: Page; errors: string[] }> {
+async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean; standalone?: boolean; mock?: MockOpts } = {}): Promise<{ p: Page; errors: string[] }> {
   const ctx = await browser.newContext(o.ctx);
   if (o.sw) await ctx.addInitScript('window.__SZ_SW = true');
   if (o.standalone) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true }));
@@ -36,9 +36,7 @@ async function open(path: string, o: { ctx?: BrowserContextOptions; sw?: boolean
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/404 \(Not Found\)/.test(m.text())) errors.push(m.text()); });
-  await preMarkPreview(p, o.live);
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
-  await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
+  await mockProduct(p, { subs: [], ...o.mock });   // the product's API is answered here; /install and the other static pages never ask for it
   await p.goto(base + path);
   return { p, errors };
 }
@@ -50,7 +48,7 @@ const fakeInstallPrompt = (p: Page) => p.evaluate(() => {
   dispatchEvent(e);
   return e.defaultPrevented;
 });
-const login = async (p: Page) => { await p.getByRole('button', { name: 'Fill it in' }).click(); await p.getByRole('button', { name: 'Log in' }).click(); await p.locator('.drop').waitFor(); };
+const login = async (p: Page) => { await p.locator('.drop').waitFor(); };   // logged in already (a refresh token in the browser), nothing read yet
 
 describe('installable: Chrome finds the manifest and has nothing against installing', () => {
   it('the manifest parses without errors and Chrome reports no installability error', async () => {
@@ -84,9 +82,9 @@ describe('service worker', () => {
     expect(await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.scope))).toBe(base + '/');
     await p.waitForFunction(() => !!navigator.serviceWorker.controller);   // clients.claim()
     await p.context().setOffline(true);
-    await p.goto(base + '/?checkout=success').catch(() => undefined);
+    await p.goto(base + '/?ref=dp').catch(() => undefined);
     await expect.poll(() => p.locator('h1').innerText()).toBe('You are offline');
-    expect(await p.getByRole('link', { name: 'Try again' }).getAttribute('href')).toBe('');   // reloads the same address, ?checkout=... included
+    expect(await p.getByRole('link', { name: 'Try again' }).getAttribute('href')).toBe('');   // reloads the same address, its query included
     await p.context().setOffline(false);
     await p.goto(base + '/install');
     expect(await p.locator('h1').innerText()).toBe('Install Subzero');
@@ -179,9 +177,9 @@ describe('/install: the visitor sees their own steps first', () => {
   });
 });
 
-describe('the product: install entry points, and the checkout from inside the installed app', () => {
+describe('the product: install entry points, and the installed app', () => {
   it('footer and account sheet link the guide; "Install Subzero" shows only while the browser offers it; the footer one can be hidden', async () => {
-    const { p, errors } = await open('/preview');
+    const { p, errors } = await open('/');
     await login(p);
     expect(await p.locator('#pwa-foot a').getAttribute('href')).toBe('/install');
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);
@@ -198,75 +196,21 @@ describe('the product: install entry points, and the checkout from inside the in
     await fakeInstallPrompt(p);
     await p.getByRole('button', { name: 'Hide the install button' }).click();
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);
-    await p.reload(); await p.locator('.drop').waitFor(); await fakeInstallPrompt(p);   // /preview keeps the login
+    await p.reload(); await p.locator('.drop').waitFor(); await fakeInstallPrompt(p);   // the login is kept
     expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);   // stays hidden
     expect(await p.locator('#pwa-foot a').isVisible()).toBe(true);           // the guide link stays
     expect(errors).toEqual([]);
   });
 
-  /** /preview inside the installed app, logged in, a fake statement read: the ad's offer link is on screen. `left` counts loads of the fake Stripe page. */
-  async function inAppOffer(live: string[] = []) {
-    const { p, errors } = await open('/preview', { standalone: true, live });
-    const seen = { left: 0 };
-    await p.route('**/preview-checkout', (r) => { seen.left++; return r.abort('aborted'); });   // the fake Stripe page: an aborted load keeps this page, as the window on top of the app does
+  it('inside the installed app: no install links in the footer or the account sheet', async () => {
+    const { p, errors } = await open('/', { standalone: true });
     await login(p);
-    expect(await p.locator('#pwa-foot').isVisible()).toBe(false);   // no install links inside the installed app
+    expect(await p.locator('#pwa-foot').isVisible()).toBe(false);
+    await fakeInstallPrompt(p);
+    expect(await p.locator('#pwa-foot .pwa-offer').isVisible()).toBe(false);
     await openAccount(p);
     expect(await p.locator('#modal .acct-app').count()).toBe(0);
-    await p.keyboard.press('Escape');
-    const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
-    const file = join(tmpdir(), `fake-pwa-${Date.now()}-${Math.random()}.csv`);
-    await dl.saveAs(file);
-    await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
-    await p.getByRole('button', { name: 'Read my statement' }).click();
-    return { p, errors, seen };
-  }
-  /** The event types /preview recorded for the logged-in account (its stand-in for /api/event). */
-  const events = (p: Page) => p.evaluate(() => { const d = JSON.parse(localStorage.getItem('sz-preview-v2') || '{}'); return ((d.accounts?.[d.current]?.events ?? []) as { type: string; props: Record<string, unknown> }[]); });
-  const types = async (p: Page) => (await events(p)).map((e) => e.type);
-
-  it('inside the installed app: no install links; the offer explains the payment window; Close (the window closed with Done) counts as a cancelled checkout; the price questions come after a cancellation', async () => {
-    const { p, errors, seen } = await inAppOffer(['price']);
-    await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
-    await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
-    await expect.poll(() => seen.left).toBe(1);
-    const sheet = await p.locator('#modal').innerText();
-    expect(sheet).toContain('should bring you back here');
-    expect(sheet).not.toMatch(/CHF|\d\.\d\d/);   // the same words for every price group
-    await p.getByRole('button', { name: 'Check my payment' }).click();
-    await p.getByText('No payment has arrived yet.').waitFor();
-    expect(await types(p)).not.toContain('checkout_cancelled');   // the payment may still be on its way: nothing counted yet
-    await p.getByRole('button', { name: 'Close' }).click();
-    await expect.poll(async () => (await types(p)).filter((t) => t === 'checkout_cancelled')).toHaveLength(1);   // counted once, as on /?checkout=cancel
-    expect(await p.getByRole('heading', { name: 'No problem' }).count()).toBe(0);   // the price questions: after a cancellation (Dec 2026), with this decision
-    expect((await events(p)).filter((e) => e.type === 'm_price')).toEqual([]);
-    expect(errors).toEqual([]);
-  });
-
-  it('inside the installed app: price questions answered before, Close counts the cancelled checkout and goes back to the ad', async () => {
-    const { p, errors } = await inAppOffer();
-    await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
-    await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
-    await p.getByRole('button', { name: 'Close' }).click();
-    await p.getByRole('link', { name: /^Remove ads for CHF/ }).waitFor();   // back to the ad that offered it
-    await expect.poll(async () => (await types(p)).filter((t) => t === 'checkout_cancelled').length).toBe(1);
-    expect(errors).toEqual([]);
-  });
-
-  it('inside the installed app: when Stripe\'s own return already ran (/?checkout=... cleared the mark), Close only goes back and counts nothing', async () => {
-    const { p, errors } = await inAppOffer(['price']);
-    await p.getByRole('link', { name: /^Remove ads for CHF/ }).click();
-    await p.getByRole('heading', { name: 'Finish in the payment window' }).waitFor();
-    expect(await p.evaluate(() => (window as unknown as { SZPwa: { checkoutOpen: () => boolean } }).SZPwa.checkoutOpen())).toBe(true);
-    await p.evaluate(() => localStorage.removeItem('sz-checkout-open'));   // what pwa.js does on /?checkout=cancel in the payment window
-    await p.getByRole('button', { name: 'Close' }).click();
-    await p.getByRole('link', { name: /^Remove ads for CHF/ }).waitFor();
-    expect(await types(p)).not.toContain('checkout_cancelled');
-    expect(await p.getByRole('heading', { name: 'No problem' }).count()).toBe(0);
-    const back = await open('/preview?checkout=cancel', { standalone: true });
-    await back.p.evaluate(() => localStorage.setItem('sz-checkout-open', '1'));
-    await back.p.reload();
-    expect(await back.p.evaluate(() => localStorage.getItem('sz-checkout-open'))).toBeNull();
+    expect(await p.locator('#modal').getByRole('link', { name: 'How to install the app on your phone' }).count()).toBe(0);
     expect(errors).toEqual([]);
   });
 });
@@ -277,8 +221,10 @@ describe('iPad and split-screen sizes: nothing runs off the side', () => {
     it(`${name} (${width}x${height}): login, list screen, account sheet and /install fit the width`, async () => {
       const ctx = { viewport: { width, height }, isMobile: false, hasTouch: true };
       const fits = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
-      const { p, errors } = await open('/preview', { ctx });
-      expect(await fits(p)).toBe(true);
+      const out = await open('/', { ctx, mock: { loggedIn: false } });
+      await out.p.locator('.authform').waitFor();
+      expect(await fits(out.p)).toBe(true);
+      const { p, errors } = await open('/', { ctx });
       await login(p);
       expect(await fits(p)).toBe(true);
       await openAccount(p);
@@ -287,7 +233,7 @@ describe('iPad and split-screen sizes: nothing runs off the side', () => {
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       const g = await open('/install', { ctx });
       expect(await fits(g.p)).toBe(true);
-      expect(errors).toEqual([]);
+      expect([...errors, ...out.errors]).toEqual([]);
     });
   }
 });

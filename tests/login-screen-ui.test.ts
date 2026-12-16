@@ -4,10 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { preMarkPreview } from './helpers/moments.js';
+import { mockProduct } from './helpers/product-mock.js';
 import { logOutViaChip } from './helpers/account.js';
 
-// The login / sign-up screen (design "Day", public/auth.css), run on /preview: only static files, no backend.
+// The login / sign-up screen (design "Day", public/auth.css), static files from public/ with a mocked backend (tests/helpers/product-mock.ts).
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 beforeAll(async () => {
@@ -23,17 +23,15 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser.close(); server.close(); });
 
-async function open(width = 1280): Promise<{ p: Page; errors: string[] }> {
+async function open(width = 1280): Promise<{ p: Page; errors: string[]; mock: Awaited<ReturnType<typeof mockProduct>> }> {
   const ctx = await browser.newContext({ viewport: { width, height: 900 } });
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
-  await preMarkPreview(p);
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
-  await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
-  await p.goto(base + '/preview');
+  const mock = await mockProduct(p, { loggedIn: false, subs: [] });
+  await p.goto(base + '/');
   await p.locator('#a-email').waitFor();
-  return { p, errors };
+  return { p, errors, mock };
 }
 const bg = (p: Page, sel: string) => p.evaluate((s) => getComputedStyle(document.querySelector(s)!).backgroundColor, sel);
 const lum = (rgb: string) => { const c = (rgb.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
@@ -52,18 +50,19 @@ describe('login screen: design "Day"', () => {
     expect(await ex.innerText()).not.toMatch(/\d/);                              // no amounts, no dates: nothing in the example is stated as a fact
     const copy = await p.locator('.auth-copy').innerText();
     expect(copy).not.toMatch(/we cancel|cancels (them|every)|automatic/i);
-    expect(await p.locator('.foot').innerText()).toContain('test mode');
+    expect(await p.locator('.foot').innerText()).toMatch(/free/i);
+    expect(await p.locator('body').innerText()).not.toMatch(/experiment|\bads?\b|test mode|simulated/i);
     expect(await p.locator('.pill').first().isVisible()).toBe(false);            // no "Preview/Prototype" pill on white
     expect(errors).toEqual([]);
   });
 
   it('keeps the ids, the exact consent wording, 44px targets and the switch to sign-in and back', async () => {
     const { p } = await open();
-    for (const id of ['a-email', 'a-pw', 'a-consent', 'a-contact']) expect(await p.locator('#' + id).count()).toBe(1);
-    // /preview only simulates: its consent must not say that anything is sent anywhere (the real consent is checked in tests/privacy-pages-ui.test.ts)
-    expect(await p.locator('label[for=a-consent]').innerText()).toBe('I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent anywhere; it all stays in this browser. I can clear this site\'s data in the browser to remove it.');
-    expect(await p.locator('label[for=a-contact]').innerText()).toBe('Optional: you may email me about Subzero later.');
-    for (const sel of ['#a-email', '#a-pw', '.auth-btn', 'label[for=a-consent]', 'label[for=a-contact]', '.alt a']) expect((await p.locator(sel).first().boundingBox())!.height).toBeGreaterThanOrEqual(44 - 0.5 - (sel === '.alt a' ? 100 : 0));
+    for (const id of ['a-email', 'a-pw', 'a-consent']) expect(await p.locator('#' + id).count()).toBe(1);
+    expect(await p.locator('#a-contact').count()).toBe(0);                       // no optional e-mail box any more
+    expect(await p.locator('label[for=a-consent]').innerText()).toBe('I agree to the terms in the privacy policy and that Subzero processes my e-mail and my subscription list to run the service.');
+    expect(await p.locator('label[for=a-consent] a').getAttribute('href')).toBe('/privacy');
+    for (const sel of ['#a-email', '#a-pw', '.auth-btn', 'label[for=a-consent]', '.alt a']) expect((await p.locator(sel).first().boundingBox())!.height).toBeGreaterThanOrEqual(44 - 0.5 - (sel === '.alt a' ? 100 : 0));
     await p.getByRole('link', { name: 'Log in' }).click();
     expect(await p.locator('h2').first().innerText()).toBe('Log in');
     expect(await p.locator('#a-consent').count()).toBe(0);
@@ -136,7 +135,8 @@ describe('login screen: design "Day"', () => {
 
   it('after login the whole product stays on the same white ground (no dark page), and the login-only class goes away; back on log out', async () => {
     const { p, errors } = await open();
-    await p.getByRole('button', { name: 'Fill it in' }).click();
+    await p.getByRole('link', { name: 'Log in' }).click();
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse');
     await p.getByRole('button', { name: 'Log in' }).click();
     await p.locator('.drop').waitFor();
     expect(await p.evaluate(() => document.documentElement.classList.contains('is-auth'))).toBe(false);
@@ -153,6 +153,18 @@ describe('login screen: design "Day"', () => {
     expect(await p.evaluate(() => document.documentElement.classList.contains('is-auth'))).toBe(true);
     expect(await bg(p, 'html')).toBe('rgb(255, 255, 255)');
     expect(errors).toEqual([]);
+  });
+
+  it('sign-up needs the consent box, then opens the account with an empty session request (no contact or sheet flags)', async () => {
+    const { p, mock } = await open();
+    await p.locator('#a-email').fill('new@example.org'); await p.locator('#a-pw').fill('long enough pw');
+    await p.getByRole('button', { name: 'Create account' }).click();
+    expect(await p.locator('#e-consent').innerText()).toBe('Please tick the box to continue.');
+    expect(mock.sessionBodies).toEqual([]);
+    await p.locator('#a-consent').check();
+    await p.getByRole('button', { name: 'Create account' }).click();
+    await p.locator('.drop').waitFor();
+    expect(mock.sessionBodies).toEqual([{}]);
   });
 
   it('phone width: one column, form reachable before the example, nothing sideways', async () => {

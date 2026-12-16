@@ -1,15 +1,14 @@
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { chromium, devices, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { preMarkPreview } from './helpers/moments.js';
+import { mockProduct, type MockOpts } from './helpers/product-mock.js';
 
 // The product on an iPad (Safari or the installed web app), portrait and landscape: nothing scrolls sideways, every dialog fits the window, the cancel agent's live view
 // keeps the 16:10 shape of its 1280x800 browser and uses the width, the on-screen keyboard shrinks the open dialog, the chart tip works with a finger, taps are 44px.
-// Playwright's iPad descriptors (touch, mobile viewport) on Chrome, like the other page tests; the /preview simulation reaches every screen without a server.
+// Playwright's iPad descriptors (touch, mobile viewport) on Chrome, like the other page tests; the backend is mocked (tests/helpers/product-mock.ts), so every screen is reached without a server.
 let server: Server, base: string, browser: Browser;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
 const RULES = (JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] }).headers;
@@ -35,30 +34,18 @@ afterAll(async () => { await browser.close(); server.close(); });
 const ipad = (name: string): BrowserContextOptions => { const { defaultBrowserType: _, ...d } = devices[name]!; return d; };
 const SIZES: [string, BrowserContextOptions][] = [['iPad (gen 7) portrait 810x1080', ipad('iPad (gen 7)')], ['iPad Pro 11 landscape 1194x834', ipad('iPad Pro 11 landscape')]];
 
-async function open(device: BrowserContextOptions, path = '/preview', init?: () => void): Promise<{ p: Page; errors: string[] }> {
+async function open(device: BrowserContextOptions, o: MockOpts = {}, init?: () => void): Promise<{ p: Page; errors: string[] }> {
   const ctx = await browser.newContext(device);
   const p = await ctx.newPage();
   if (init) await p.addInitScript(init);
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
   await p.clock.install();
-  await preMarkPreview(p, []);
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
-  await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
-  await p.goto(base + path);
+  await mockProduct(p, o);
+  await p.goto(base + '/');
   return { p, errors };
 }
 async function toDashboard(p: Page) {
-  await p.getByRole('button', { name: 'Fill it in' }).click();
-  await p.getByRole('button', { name: 'Log in' }).click();
-  await p.locator('.drop').waitFor();
-  const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl-fake').click()]);
-  const file = join(tmpdir(), `fake-ipad-${Date.now()}.csv`);
-  await dl.saveAs(file);
-  await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(file);
-  await p.getByRole('button', { name: 'Read my statement' }).click();
-  await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
-  await p.clock.runFor(2000);
   await p.locator('.row').first().waitFor();
   await p.clock.runFor(1000);
 }
@@ -85,22 +72,20 @@ const fits = async (p: Page, where: string) => {
 describe('the product on an iPad', () => {
   for (const [name, device] of SIZES) {
     it(`${name}: login, upload, list, cancel sheet, checklist, account sheet and add form fit; no page scrolls sideways`, async () => {
-      const { p, errors } = await open(device);
+      const { p, errors } = await open(device, { loggedIn: false });
       await p.locator('.authform').waitFor();
       await noSideways(p, 'login');
-      await p.getByRole('button', { name: 'Fill it in' }).click();
-      await p.getByRole('button', { name: 'Log in' }).click();
-      await p.locator('.drop').waitFor();
-      await noSideways(p, 'upload');
       await p.context().close();
+      const up = await open(device, { subs: [] });
+      await up.p.locator('.drop').waitFor();
+      await noSideways(up.p, 'upload');
+      await up.p.context().close();
       const o = await open(device);
       await toDashboard(o.p);
       await noSideways(o.p, 'list and insights');
       await o.p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
       await fits(o.p, 'cancel confirm');
       await o.p.getByRole('button', { name: "I'll do it myself" }).click();
-      await fits(o.p, 'ad');
-      await o.p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
       await fits(o.p, 'checklist');
       await o.p.keyboard.press('Escape'); await o.p.locator('#veil').waitFor({ state: 'hidden' });
       await o.p.locator('#acct .acct-chip').click();
@@ -117,7 +102,6 @@ describe('the product on an iPad', () => {
       await toDashboard(p);
       await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
       await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
-      await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
       await until(p, 'Start the agent');
       await fits(p, 'agent login');
       const m = await p.evaluate(() => {
@@ -148,7 +132,6 @@ describe('the product on an iPad', () => {
       await toDashboard(p);
       await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
       await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
-      await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
       await until(p, 'Start the agent');
       await fits(p, 'agent login');
       const m = await p.evaluate(() => {
@@ -164,7 +147,7 @@ describe('the product on an iPad', () => {
 
   it('the on-screen keyboard: the open dialog moves into the part of the window above it, and back when it closes; the agent\'s live view stays put', async () => {
     // A keyboard cannot be opened in a test: a stand-in window.visualViewport (installed before the page's scripts) reports what iPadOS reports while one is up.
-    const { p, errors } = await open(ipad('iPad (gen 7)'), '/preview', () => {
+    const { p, errors } = await open(ipad('iPad (gen 7)'), {}, () => {
       const t = new EventTarget() as EventTarget & { height: number; offsetTop: number; scale: number; width: number };
       Object.assign(t, { height: innerHeight, offsetTop: 0, scale: 1, width: innerWidth });
       Object.defineProperty(window, 'visualViewport', { value: t, configurable: true });
@@ -189,7 +172,6 @@ describe('the product on an iPad', () => {
     await p.keyboard.press('Escape'); await p.locator('#veil').waitFor({ state: 'hidden' });
     await p.locator('.row', { hasText: 'Netflix' }).getByRole('button', { name: 'Cancel' }).click();
     await p.getByRole('button', { name: 'Yes, cancel it for me' }).click();
-    await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
     await until(p, 'Start the agent');
     const frame = () => p.locator('iframe.agent-live').evaluate((f) => { const b = f.getBoundingClientRect(); return [b.top, b.width, b.height]; });
     const still = await frame();
@@ -252,15 +234,15 @@ describe('the product on an iPad', () => {
     // a 24px status bar at the top (env(safe-area-inset-top)) and the 20px home indicator at the bottom.
     const ctx = await browser.newContext(ipad('iPad Pro 11 landscape'));
     const p = await ctx.newPage();
-    await p.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());       // nothing leaves the machine (the ad's video frame included)
+    await p.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());       // nothing leaves the machine
     await p.route(base + '/**/*.css', async (r) => {
       const res = await r.fetch();
       const css = (await res.text()).replace(/\(display-mode:standalone\)/g, 'all').replace(/env\(safe-area-inset-top, 0px\)/g, '24px').replace(/env\(safe-area-inset-bottom, 0px\)/g, '20px');
       return r.fulfill({ response: res, body: css });
     });
     await p.clock.install();
-    await preMarkPreview(p, []);
-    await p.goto(base + '/preview');
+    await mockProduct(p);
+    await p.goto(base + '/');
     await toDashboard(p);
     await p.evaluate(() => scrollTo(0, 900));
     const m = await p.evaluate(() => ({ y: scrollY, top: document.querySelector('.top')!.getBoundingClientRect().top, strip: getComputedStyle(document.body, '::before').height, foot: getComputedStyle(document.querySelector('.foot')!).paddingBottom }));
@@ -270,20 +252,5 @@ describe('the product on an iPad', () => {
     expect(m.foot).toBe('44px');                                                // 24px of its own + the home indicator
     await noSideways(p, 'standalone');
     await ctx.close();
-  });
-
-  it('/pilot, /survey and /results fit both iPad sizes; the questionnaire chips and its consent box are 44px targets', async () => {
-    for (const [name, device] of SIZES) {
-      for (const path of ['/pilot', '/survey', '/results', '/preview-results']) {
-        const { p } = await open(device, path);
-        await p.clock.runFor(800);
-        await noSideways(p, name + ' ' + path);
-        if (path === '/survey') {
-          const small = await p.locator('#stage .chip:visible, #stage label.check:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height).filter((h) => h < 44));
-          expect(small, name).toEqual([]);
-        }
-        await p.context().close();
-      }
-    }
   });
 });
