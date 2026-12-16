@@ -1,4 +1,4 @@
-// /contact: a message to the team (POST /api/contact { kind: 'message', message, replyTo }). Stored in Firestore (contactMessages) and shown on /results.
+// /contact: a message to the team (POST /api/contact { kind: 'message', message, replyTo }). Stored in Firestore (contactMessages) and read by the team with npm run inbox.
 // When this browser has a Subzero login (auth.js, the same saved login as the app), the message carries it, so the team sees which account wrote.
 // The server limits messages per IP and per account each day. No e-mail address of the team is published.
 (() => {
