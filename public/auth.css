@@ -1,13 +1,13 @@
 /* Login / sign-up screen, design "Day" (white ground, ink text, brand blue the single accent, ice a small highlight, sharp corners, Onest).
    The whole product has this look now (tokens.css, base.css: ground, fonts, header, footer, buttons, fields), so this file only holds what is particular to the login screen.
-   Load after entry.css (it overrides the old .authform / .alt rules) and before moments.css. Reads tokens.css.
+   Load after entry.css (it overrides the old .authform / .alt rules). Reads tokens.css.
    The layout rules at the top are scoped to html.is-auth, a class app.js sets only while the login screen is showing (and while a browser with no saved login boots), so the dashboard chrome
    (title, total, account chip, "Prototype" pill, the card around the list) is hidden from the first paint and no other screen is touched.
    Nothing here is keyed on an A/B variant or price arm. */
 
 /* ---- page: a wider column, the footer pinned to the bottom of the window, the dashboard chrome out of the way ---- */
 html.is-auth .wrap { max-width:1360px; padding:0 clamp(20px,5.5vw,80px) var(--bar-h,0px); min-height:100vh; min-height:100svh; display:flex; flex-direction:column; }
-html.is-auth main > h1, html.is-auth .total, html.is-auth .top .pill, html.is-auth .acct, html.is-auth .ins, html.is-auth .mm-host, html.is-auth .hab { display:none; }
+html.is-auth main > h1, html.is-auth .total, html.is-auth .top .pill, html.is-auth .acct, html.is-auth .ins { display:none; }
 html.is-auth .top { min-height:72px; padding:0; justify-content:flex-start; }
 html.is-auth .panel { flex:1; background:none; box-shadow:none; border:0; border-radius:0; padding:0; }
 html.is-auth .empty p { color:var(--ink2); }

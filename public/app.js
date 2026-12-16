@@ -8,8 +8,8 @@
   };
 
   // ---- state ----
-  let me = null;                       // { email, arm, priceChf, adFree } once logged in
-  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], ads = [], adIx = 0, authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, emailReminders = false, declinedOffer = false, gating = false, guessPending = false;   // guessPending: a guess was given, compare it with what the statement shows
+  let me = null;                       // the /api/session answer once logged in ({ id, email, guest, emailVerified, deletionRequestedAt, reminders })
+  let subs = [], currency = 'CHF', seconds = null, stage = 'boot', auditErr = '', picked = [], pages = [], authMode = 'up', authErr = '', locked = false, agentOn = false, agentBy = null, emailReminders = false;
   const initials = (n) => n.replace(/[^A-Za-z0-9+ ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   // Every row keeps the currency of the statement it came from (saved with it). `currency` is the one of the latest read (or of the first saved row):
   // new rows typed by hand get it, and the charts count only rows in it. Amounts in different currencies are never added together.
@@ -66,7 +66,7 @@
 
   // ---- dialog ----
   // SZSheet (sheet.js) owns the dialog: the page behind it is inert, Escape / a click outside / a drag down close it (unless locked), focus goes back to where it was.
-  // #modal is a dialog (role and aria-modal in index.html) named by its first heading; moments toggle .wide on it.
+  // #modal is a dialog (role and aria-modal in index.html) named by its first heading; .wide is set on it for the wide screens.
   const modal = $('modal');
   let dismissed = null;   // called when the dialog is closed any other way than by its own buttons (Escape, a click outside, a drag down)
   const lock = (b) => { locked = b; SZSheet.setDismissable(!b); };   // locked: Escape, a click outside and a drag do nothing
@@ -76,16 +76,12 @@
     SZSheet.open(kids.filter((k) => k !== false && k != null), { dismissable: !locked, onClose });
   };
   const close = () => SZSheet.close();
-  // The feedback moments (moments.js, docs/MOMENTS.md) use the same dialog, API calls and account.
-  SZMoments.init({ api, track, show: (...k) => show(...k), close, lock, wide: (b) => modal.classList.toggle('wide', b), me: () => me });
-  // Renewals list and renewal e-mails (reminders.js): the same for every price group and plan. emailReminders: the server can send e-mail (GET /api/config).
+  // Renewals list and renewal e-mails (reminders.js). emailReminders: the server can send e-mail (GET /api/config).
   if (window.SZRemind) SZRemind.init({ api, track, me: () => me, on: () => emailReminders, change: () => render(), openAcct: () => openAcct() });
-  const ctxOf = () => ({ stage, subs: counted(subs), me, currency, money, monthly, sumOf });
 
-  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, the Ad-free badge, whether the e-mail address is confirmed
-  // (with a button that sends Firebase's confirmation link again), "Final feedback" (while it is open to this account), "Delete my data" (a request to the team)
+  // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, whether the e-mail address is confirmed
+  // (with a button that sends Firebase's confirmation link again), "Delete my data" (a request to the team)
   // and "Log out". A guest (/testing: an anonymous session, no e-mail address; session `guest`) sees a short note instead of the e-mail and the confirmation.
-  // The debrief "About this test" is not offered any more (the team's decision, Dec 2026; see public/moments/final.js).
   // The chip is kept (only its letter changes) so that a sheet opened from it can give the keyboard back to it.
   function updateAcct() {
     const a = $('acct');
@@ -100,21 +96,19 @@
     if (!me) return;
     const chip = $('acct').querySelector('.acct-chip');
     if (chip) chip.focus({ preventScroll: true });   // the sheet gives the focus back to the element that was active when it opened
-    const final = SZMoments.ready('final') && !SZMoments.isDone('final');
     const sent = h('p', { class: 'acct-note', id: 'acct-sent', role: 'status' });
     const resend = async (ev) => {
       const b = ev.currentTarget; b.disabled = true;
       try { await SZAuth.verifyEmail(); sent.textContent = 'Sent to ' + me.email + '. Open the link in that e-mail.'; } catch (x) { b.disabled = false; sent.textContent = x.message; }
     };
     show(h('h2', {}, 'Account'),
-      h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.guest ? 'Test session (no account)' : me.email), me.adFree ? h('span', { class: 'badge' }, 'Ad-free') : false),
+      h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.guest ? 'Test session (no account)' : me.email)),
       h('div', { class: 'btns' },
-        final ? h('button', { type: 'button', onclick: openFinal }, 'Final feedback') : false,
         me.deletionRequestedAt ? false : h('button', { type: 'button', class: 'ghost', onclick: openDelete }, 'Delete my data'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')),
       me.guest ? h('p', { class: 'acct-note', id: 'acct-guest' }, 'You are testing without an account, so Subzero has no e-mail address for you. Logging out ends this test session for good.') : false,
       !me.guest && me.emailVerified === false ? h('div', { class: 'acct-verify' },
-        h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.' + (me.contactOk ? ' Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.' : '')),
+        h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.'),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,
       me.deletionRequestedAt ? h('p', { class: 'acct-note', id: 'acct-deletion' }, 'You asked for deletion on ' + new Date(me.deletionRequestedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. ' + deletionDone()) : false,
       window.SZRemind ? SZRemind.acctItems() : false,   // renewal e-mails: the toggle and the lead time, or why there is none (a guest has no e-mail address; the server has no keys)
@@ -122,9 +116,7 @@
       h('p', { class: 'acct-note' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')));
   }
   // "Delete my data" records a request (POST /api/contact { kind: 'deletion' }, one per account); the team deletes by hand. Nothing is deleted automatically.
-  // /preview only simulates the request (public/preview.js keeps it in this browser): it must not say the team has it.
-  const PREVIEW_CONSENT = 'I understand this is a preview of a student experiment: ads are simulated and no real payment is taken. Nothing I enter here is sent anywhere; it all stays in this browser. I can clear this site\'s data in the browser to remove it.';
-  const deletionDone = () => (agentBy === 'preview' ? 'Preview: nothing was sent. In the real product the team would have your request.' : 'The team has your request and will delete your account and data by hand.');
+  const deletionDone = () => 'The team has your request and will delete your account and data by hand.';
   function openDelete() {
     const err = h('p', { class: 'err', role: 'alert' });
     const send = async (ev) => {
@@ -135,112 +127,41 @@
       show(h('h2', {}, 'Request received'), h('p', {}, deletionDone()), h('div', { class: 'btns' }, h('button', { type: 'button', onclick: close }, 'OK')));
     };
     show(h('h2', {}, 'Delete my data'),
-      h('p', {}, (agentBy === 'preview' ? 'Preview: nothing is sent, this only pretends. In the real product this sends a request to the Subzero team. ' : 'This sends a request to the Subzero team. ') + 'The team then deletes your account and your data by hand, so it does not happen at once. Until then you can keep using Subzero.'),
+      h('p', {}, 'This sends a request to the Subzero team. The team then deletes your account and your data by hand, so it does not happen at once. Until then you can keep using Subzero.'),
       err,
       h('div', { class: 'btns' }, h('button', { type: 'button', onclick: send }, 'Send the request'), h('button', { type: 'button', class: 'ghost', onclick: openAcct }, 'Back')));
   }
-  /** The notes this browser keeps with the e-mail address in them (sz-offer-pending, sz-<moment>-<e-mail>, sz-visit-<e-mail>) go with the login. */
+  /** The notes this browser keeps with the e-mail address in them (sz-visit-<e-mail>, and any older sz-*-<e-mail>) go with the login. */
   function forgetNotes(email) {
     try {
-      localStorage.removeItem('sz-offer-pending'); sessionStorage.removeItem('sz-price-pending');
       if (email) for (const k of Object.keys(localStorage)) if (k.startsWith('sz-') && k.endsWith('-' + email)) localStorage.removeItem(k);
     } catch { /* blocked storage: nothing was kept */ }
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
-  function signOut() { forgetNotes(acctKey()); SZAuth.signOut(); me = null; pendingPrice = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = true; }
-  // The price questions (moment "price") come after the cancellation has been tried (Dec 2026), so they are about the whole product. What happened at the
-  // remove-ads offer (went on with ads, left the checkout, paid) is kept here until then; the latest one wins. Without a cancellation they come before the
-  // final feedback. The tab keeps it through a reload (sessionStorage, with the account's e-mail, gone at log-out); without one it is 'paid' for an ad-free
-  // account, else 'ad_continue'.
-  let pendingPrice = null;
-  const PRICE_KEY = 'sz-price-pending';
-  const setPrice = (p) => { pendingPrice = p; try { sessionStorage.setItem(PRICE_KEY, JSON.stringify({ email: acctKey(), p })); } catch { /* blocked storage: this page still has it */ } };
-  const heldPrice = () => { if (pendingPrice) return pendingPrice; try { const v = JSON.parse(sessionStorage.getItem(PRICE_KEY) || 'null'); return v && me && v.email === acctKey() ? v.p : null; } catch { return null; } };
-  const askPrice = () => { const p = heldPrice() || { decision: me && me.adFree ? 'paid' : 'ad_continue', paid: !!(me && me.adFree) }; pendingPrice = null; try { sessionStorage.removeItem(PRICE_KEY); } catch {} return SZMoments.run('price', p); };
-  // The final feedback after the price questions: offered once by itself at the end of the first cancellation (per account and browser); it stays on the
-  // dashboard card and in the account area until it is answered.
-  const offerFinal = () => {
-    const key = 'sz-final-offered-' + acctKey();
-    try { if (localStorage.getItem(key)) return Promise.resolve(); localStorage.setItem(key, '1'); } catch { /* storage blocked: offer it anyway */ }
-    return SZMoments.run('final', { early: true, logout }).then(() => { updateAcct(); finalCard(); });
-  };
-  function logout() { track('logout'); signOut(); SZMoments.reset(); guessPending = false; declinedOffer = false; stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
-  // Final feedback (moment "final"): open it early at any time from the account area; mandatory (checkGate) once the server says finalRequired.
-  const openFinal = () => askPrice().then(() => SZMoments.run('final', { early: true, logout })).then((r) => { if (r.status === 'unavailable' || r.status === 'done') close(); updateAcct(); finalCard(); });   // nothing to show: do not leave the account sheet open
-  let gate = null;   // the promise of the mandatory final feedback while it is open
-  function checkGate() {
-    if (gating || !me || !SZMoments.finalRequired() || !SZMoments.ready('final')) return;
-    gating = true;
-    gate = SZMoments.run('final', { forced: true, logout }).then((r) => { gating = false; gate = null; if (r.status === 'answered') { me.finalRequired = false; updateAcct(); } });
-  }
-
+  function signOut() { forgetNotes(acctKey()); SZAuth.signOut(); me = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = true; }
+  function logout() { track('logout'); signOut(); stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
   // ---- account ----
-  // emailInSheet: sent by the sign-up form, whose consent says the study sheet's copy has the e-mail address; the server keeps it only for a new account.
-  async function startSession(contactOk, emailInSheet) {
-    const r = await api('/api/session', 'POST', { contactOk: !!contactOk, emailInSheet: !!emailInSheet });
+  async function startSession() {
+    const r = await api('/api/session', 'POST', {});
     if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; signOut(); stage = 'auth'; return render(); }
-    me = r.data; SZMoments.session(me); updateAcct();
+    me = r.data; updateAcct();
     sendVisit();
-    const signup = SZMoments.run('signup');   // moment "signup": right after the account exists, before anything else
     const s = await api('/api/subs');
     subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, currency: curOf(x.currency), id: 'r' + Math.random() })) : [];
     currency = subs.length ? subs[0].currency : 'CHF';
     stage = subs.length ? 'list' : 'empty';
     render(); foot();
-    await signup;
-    const q = new URLSearchParams(location.search).get('checkout');
-    if (q) { offerPending(false); history.replaceState(null, '', location.pathname); if (q === 'success') afterCheckout(); else if (q === 'cancel') leftCheckout(); }
-    else if (offerPending(false) && !me.adFree) leftCheckout('back');   // already ad-free (the payment went through): the mark is only cleared   // went to Stripe, came back without its links (browser Back, or the tab closed and opened later)
   }
-  /** Left the checkout without paying: through Stripe's back link (?checkout=cancel), or (via 'back') any other way. Kept as the decision for the price questions (asked after the cancellation). */
-  function leftCheckout(via) { if (window.SZPwa) SZPwa.checkoutMark(false); track('checkout_cancelled', via ? { via } : undefined); setPrice({ decision: 'checkout_cancelled', paid: false }); return Promise.resolve(); }   // the price questions: after the cancellation (Dec 2026)
-  // Set just before going to Stripe; cleared by any way back. Kept per account e-mail, for a day (Stripe's checkout page expires after 24 hours).
-  const OFFER_KEY = 'sz-offer-pending', OFFER_MAX_MS = 864e5;
-  /** offerPending(true) marks this account as gone to Stripe; offerPending(false) clears the mark and says whether it was there (this account, under a day old). */
-  function offerPending(set) {
-    try {
-      if (set) { localStorage.setItem(OFFER_KEY, JSON.stringify({ at: Date.now(), email: acctKey() })); return true; }
-      const v = JSON.parse(localStorage.getItem(OFFER_KEY) || 'null');
-      localStorage.removeItem(OFFER_KEY);
-      return !!(v && me && v.email === acctKey() && Date.now() - v.at < OFFER_MAX_MS);
-    } catch { return false; }
-  }
-  let offerBack = null;   // where openOffer goes back to (the ad again, or on) if this page comes back from the back/forward cache
-  // Back from Stripe with the browser's Back button, the page restored as it was (still "Opening checkout…"): the price questions, then back to where it was.
-  addEventListener('pageshow', async (e) => {
-    if (window.SZPwa && SZPwa.standalone() && SZPwa.checkoutOpen()) return;   // the installed app's own sheet (checkoutFromApp) handles the way back
-    if (!e.persisted || !me || !offerPending(false)) return;
-    const back = offerBack; offerBack = null;
-    if (!me.adFree) await leftCheckout('back');   // already ad-free: only the mark is cleared (offerPending above)
-    if (back) back(); else close();
-  });
-  async function afterCheckout() {
-    // The mandatory final feedback owns the screen: nothing here may replace it with a dialog that can be closed. Wait until it is answered (or the user logs out).
-    if (gate) await gate;
-    if (!me) return;
-    show(h('h2', {}, 'Thank you'), h('p', {}, 'Checking your payment…'));
-    for (let i = 0; i < 8 && !me.adFree; i++) { await new Promise((r) => setTimeout(r, 1500)); const r = await api('/api/session', 'POST', {}); if (r.ok) { me = r.data; SZMoments.session(me); } }
-    updateAcct();
-    if (me.adFree) {   // the price questions come later, after the cancellation test (pendingPrice, Dec 2026)
-      setPrice({ decision: 'paid', paid: true });
-      show(h('h2', {}, 'Thank you, ads are off'), h('p', {}, 'This was a test payment, nothing was charged.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
-      return;
-    }
-    // Back from a completed checkout, but Stripe has not confirmed it yet: kept as the decision for the price questions (asked after the cancellation), and this note.
-    setPrice({ decision: 'paid_pending', paid: false });
-    show(h('h2', {}, 'Almost there'), h('p', {}, 'The payment is still being confirmed. Reload this page in a minute.'), h('div', { class: 'btns' }, h('button', { onclick: close }, 'Continue')));
-  }
-
   // The login screen (design "Day"): copy and an example list on the left, the form on the right; the page is white everywhere now; html.is-auth (see render) only hides the dashboard chrome on this screen; styled in auth.css.
   // Field problems sit under their field (aria-invalid + a "!" badge, no red); problems that belong to no field (wrong password, expired session, reset sent) go in the one role=alert line, .err.
-  const AUTH_FOOT = 'Subzero is a student experiment. Ads are simulated and payments run in test mode, so nothing is charged.';
+  const AUTH_FOOT = 'Subzero is free. It finds the subscriptions in a bank statement and shows you the way to cancel them.';
   function renderAuth(panel) {
     const up = authMode === 'up';
     $('total').textContent = '';
     const mkField = (id, label, input, errId) => h('div', { class: 'field' }, h('label', { for: id }, label), input, h('p', { class: 'field__error', id: errId, hidden: true }));
     const email = h('input', { type: 'email', id: 'a-email', name: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-describedby': 'e-email' });
     const pw = h('input', { type: 'password', id: 'a-pw', name: 'password', autocomplete: up ? 'new-password' : 'current-password', placeholder: up ? '8 characters or more' : false, 'aria-describedby': 'e-pw' });
-    const consent = h('input', { type: 'checkbox', id: 'a-consent', 'aria-describedby': 'e-consent' }), contact = h('input', { type: 'checkbox', id: 'a-contact' });
+    const consent = h('input', { type: 'checkbox', id: 'a-consent', 'aria-describedby': 'e-consent' });
     const err = h('div', { class: 'err', id: 'a-err', role: 'alert' }, authErr);
     const fields = [[email, 'e-email'], [pw, 'e-pw'], [consent, 'e-consent']];
     const fieldError = (input, msg) => {
@@ -263,17 +184,15 @@
       if (first) { first.focus(); return; }
       btn.disabled = true;
       try { if (up) await SZAuth.signUp(e, p); else await SZAuth.signIn(e, p); } catch (x) { btn.disabled = false; say(x.message); return; }
-      startSession(contact.checked, up);
+      startSession();
     };
     const submitBtn = h('button', { type: 'submit', class: 'auth-btn' }, up ? 'Create account' : 'Log in');
     const form = h('form', { class: 'authform', id: 'auth', novalidate: '', 'aria-labelledby': 'auth-h', onsubmit: (ev) => { ev.preventDefault(); submit(submitBtn); } },
       h('h2', { id: 'auth-h' }, up ? 'Create your account' : 'Log in'),
-      h('p', { class: 'auth-intro' }, up ? 'Subzero is free with ads. It is a student experiment: the ads are simulated and payments run in test mode, so nothing is ever charged.' : 'Log in to see your subscriptions.'),
+      h('p', { class: 'auth-intro' }, up ? 'Subzero is free. Create an account to keep your subscription list and to read your bank statements.' : 'Log in to see your subscriptions.'),
       mkField('a-email', 'Email', email, 'e-email'),
       mkField('a-pw', 'Password', pw, 'e-pw'),
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, agentBy === 'preview' ? PREVIEW_CONSENT : 'I understand this is a student experiment: ads are simulated and no real payment is taken. A bank statement I upload is not stored: by default my personal details are removed on my device first (this can miss some), then an AI model reads it to find my subscriptions. The team keeps my e-mail address with my answers and what I do in the app, for the course project; I can ask for deletion in the account menu.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
-      up ? h('p', { class: 'auth-more' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy: what is stored and where it goes')) : false,
-      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-contact' }, contact, h('span', {}, 'Optional: you may email me about Subzero later.'))) : false,
+      up ? h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-consent' }, consent, h('span', {}, 'I agree to the terms in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy policy'), ' and that Subzero processes my e-mail and my subscription list to run the service.')), h('p', { class: 'field__error', id: 'e-consent', hidden: true })) : false,
       err,
       h('div', { class: 'auth-actions' }, submitBtn),
       h('p', { class: 'alt' }, up ? 'Already have an account? ' : 'New here? ', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); authMode = up ? 'in' : 'up'; authErr = ''; render(); } }, up ? 'Log in' : 'Create an account'),
@@ -297,108 +216,12 @@
         h('ul', { class: 'ex-list', 'aria-hidden': 'true' }, exRow('Video streaming', 'every month'), exRow('Music app', 'every month'), exRow('Gym membership', 'every month'), exRow('Cloud storage', 'every year')))));
   }
 
-  // ---- ads: simulated, YouTube clips from /ads.json. Every ad carries the offer. ----
-  const AD_SECONDS = 15;
-  function playAd(reason) {
-    if (!me || me.adFree) return Promise.resolve();
-    return new Promise((resolve) => {
-      const ad = ads.length ? ads[adIx++ % ads.length] : null;
-      let elapsed = 0, timer = 0;
-      const render1 = () => {
-        elapsed = 0; clearInterval(timer); lock(true);
-        const left = h('div', { class: 'adleft' }, String(AD_SECONDS));
-        const bar = h('i', {});
-        const row = h('div', { class: 'btns', hidden: true },
-          h('button', { onclick: () => { declinedOffer = true; close(); resolve(); } }, 'Continue'),
-          h('button', { class: 'ghost', onclick: () => openOffer('ad_end', () => { close(); resolve(); }) }, 'Remove ads, CHF ' + me.priceChf.toFixed(2) + ' / month'));
-        show(h('h2', {}, 'One moment'), h('p', {}, 'Subzero is free. Watch a short ad, then continue.'),
-          h('div', { class: 'ad' }, h('small', {}, 'Ad · simulated for a class experiment'),
-            ad ? h('iframe', { class: 'adframe', title: 'Ad', allow: 'autoplay; encrypted-media', referrerpolicy: 'strict-origin-when-cross-origin', src: 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(ad.id) + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&start=' + (ad.start || 0) + '&end=' + ((ad.start || 0) + AD_SECONDS) }) : false,
-            left, h('div', { class: 'prog' }, bar)),
-          h('a', { href: '#', class: 'offer', onclick: (e) => { e.preventDefault(); clearInterval(timer); openOffer('ad_video', render1); } }, 'Remove ads for CHF ' + me.priceChf.toFixed(2) + ' a month'),
-          row);
-        requestAnimationFrame(() => { bar.style.transitionDuration = AD_SECONDS + 's'; bar.style.width = '100%'; });
-        timer = setInterval(() => {
-          elapsed += 1; left.textContent = String(Math.max(AD_SECONDS - elapsed, 0));
-          if (elapsed < AD_SECONDS) return;
-          clearInterval(timer); lock(false); row.hidden = false; left.textContent = 'Done';
-          track('ad_finished', { reason, ad: ad ? ad.id : 'none', completed: true });
-        }, 1000);
-      };
-      track('ad_started', { reason, ad: ad ? ad.id : 'none' });
-      track('offer_shown', { where: 'ad' });
-      render1();
-    });
-  }
-
-  // ---- the offer: straight to Stripe Checkout (TEST mode), as in the real product. The price questions come once the offer is decided. ----
-  // The server records checkout_started when Stripe gives a checkout page. When the checkout cannot open, OK keeps the decision checkout_unavailable for the price
-  // questions (moment "price", asked after the cancellation) and goes back to where it was (the ad again, or on). They are asked once per account: SZMoments skips a moment already done.
-  async function openOffer(from, back) {
-    track('offer_clicked', { where: from });
-    show(h('h2', {}, 'Opening checkout…'), h('p', {}, 'One moment.'));
-    const r = await api('/api/checkout', 'POST', {});
-    if (!r.ok || !r.data.url) {
-      let went = false;
-      const ok = async () => {
-        dismissed = null;
-        if (went) return;
-        went = true;
-        setPrice({ decision: 'checkout_unavailable', paid: false });   // the price questions: after the cancellation (Dec 2026)
-        if (back) back(); else close();
-      };
-      show(h('h2', {}, 'Checkout is not available'), h('p', {}, r.data.error || 'Could not open the checkout. Try again in a moment.'), h('div', { class: 'btns' }, h('button', { onclick: ok }, 'OK')));
-      dismissed = ok;   // closed with Escape or a click outside: the same as OK (back)
-      return;
-    }
-    offerPending(true); offerBack = back || null;
-    if (window.SZPwa && SZPwa.standalone()) { SZPwa.checkoutMark(true); checkoutFromApp(back); }
-    location.href = r.data.url;
-  }
-  // Inside the installed app (pwa.js) Stripe's page is outside the app: iPhone/iPad show it in a Safari window on top of the app, Android in the app
-  // window with a browser bar (https://developer.apple.com/videos/play/wwdc2023/10120/ ; https://developer.mozilla.org/docs/Web/Progressive_web_apps/Manifest/Reference/scope).
-  // Stripe's return to /?checkout=... normally brings the app back; if the user closes that window first, this sheet is what they find, with a
-  // way to check the payment (the same session call as afterCheckout): once paid, the page loads /?checkout=success, exactly as Stripe's own return does.
-  // Close is "left the checkout" (Done/✕ on that window is the usual way out, and then Stripe's cancel_url never loads): unless a payment has arrived
-  // (then /?checkout=success, as above), it does what the website does on /?checkout=cancel: track checkout_cancelled and keep the decision
-  // checkout_cancelled for the price moment (asked after the cancellation, Dec 2026); then back to the ad (or closed). If Stripe's return already ran (SZPwa.checkoutOpen()
-  // false: pwa.js clears it on /?checkout=...), Close only goes back. "Check my payment" without a payment counts nothing: the payment may still be
-  // on its way (the note says so), and Close stays the way out. Same words for every price group.
-  function checkoutFromApp(back, note) {
-    const goBack = () => { if (back) back(); else close(); };
-    const paid = async () => { const r = await api('/api/session', 'POST', {}); if (r.ok && r.data.adFree) { location.replace('/?checkout=success'); return true; } return false; };
-    const check = async () => { dismissed = null; if (!(await paid())) checkoutFromApp(back, 'No payment has arrived yet. If you have just paid, wait a moment and check again.'); };
-    const leave = async () => {
-      dismissed = null;
-      if (!SZPwa.checkoutOpen()) return goBack();
-      if (await paid()) return;
-      SZPwa.checkoutMark(false); offerPending(false);
-      track('checkout_cancelled');
-      setPrice({ decision: 'checkout_cancelled', paid: false });   // the price questions: after the cancellation (Dec 2026)
-      goBack();
-    };
-    show(h('h2', {}, 'Finish in the payment window'),
-      h('p', {}, 'The payment page opens in a browser window on top of Subzero. When you pay or cancel there, it should bring you back here.'),
-      h('p', {}, 'If you closed it before that, you are back in Subzero: check your payment below, or close this.'),
-      note ? h('p', { class: 'note', role: 'status' }, note) : false,
-      h('div', { class: 'btns' }, h('button', { type: 'button', onclick: check }, 'Check my payment'), h('button', { type: 'button', class: 'ghost', onclick: leave }, 'Close')));
-    dismissed = leave;   // Escape, a tap outside or a drag down: the same as Close
-  }
-
-  // The price questions (moment "price", public/moments/price.js) come after the offer is decided: back from a paid checkout (confirmed or not yet),
-  // back from a cancelled one (Stripe's link, or the browser's Back button / a later visit: see offerPending), after a checkout that could not open, or after an ad was continued without the offer. The guess (moment "guess") comes before a statement is chosen, the habits card and the checks of the
-  // found subscriptions (moment "results") after the results, see readStatement.
-  /** Before a statement is chosen. `next` runs after the answer, the skip, or at once when this was asked before. */
-  const askGuess = (next) => SZMoments.run('guess').then((r) => { if (r.status === 'answered') guessPending = true; next(); });
-  // Moment "sample": why the sample statement instead of their own (once per account; the moment always settles, so the sample is always read after it).
-  const askSample = (next) => SZMoments.run('sample').then(() => next());
-
   // ---- uploading ----
   // Several statements can be added (other months, accounts or banks). With the box UNticked a CSV is sent as it is; a PDF, an Excel (.xlsx) or camt XML
   // file, a scan or a photo is first turned into rows of text on this device (scans and photos with text recognition), see SZPrivacy.readRaw; the server
-  // cuts them down (src/audit.ts). With "Remove my personal details on my device first" ticked (anon; ticked by default since Dec 2026, so everyone
-  // sees the privacy screen of their group and its questions unless they untick it) are
-  // they read ON THIS DEVICE by the redactor, as in /pilot (redactor.js, redact-io.js, SZPrivacy.readStatements): CSV/TXT, text PDF, and scans or photos
+  // cuts them down (src/audit.ts). With "Remove my personal details on my device first" ticked (anon; ticked by default, so everyone
+  // sees the privacy screen (the exact rows to be sent) unless they untick it) they are
+  // read ON THIS DEVICE by the redactor (redactor.js, redact-io.js, SZPrivacy.readStatements): CSV/TXT, text PDF, and scans or photos
   // through text recognition (loaded only then). The holder's name (optional since Dec 2026: typed here, never sent or kept; without it the redactor looks
   // for the holder itself, which can miss) and identifiers are replaced by tags, the user sees what was
   // removed, and only that redacted statement is sent (body { statement }); the server redacts it once more and the AI model reads it whole.
@@ -407,7 +230,7 @@
   /** Files sent byte for byte (CSV/TXT); every other kind is turned into rows on this device first, and its rows are what is measured. */
   const sentAsIs = (f) => !SZPrivacy.isPdf(f) && !SZPrivacy.isImage(f) && !SZFormats.isXlsx(f) && !SZFormats.isXml(f);
   const MAX_STATEMENT = 150_000;   // characters of one redacted statement the server takes (src/hosted/redacted.ts)
-  let anon = true, anonMode = 'raw';   // anon: the checkbox (ticked at every visit, Dec 2026); anonMode: how the latest read was done
+  let anon = true, anonMode = 'raw';   // anon: the checkbox (ticked at every visit); anonMode: how the latest read was done
   let holderName = '';   // the name typed for the redactor: in memory only (never sent, tracked or stored), cleared once a read used it and on every sign-out (signOut)
   /** The statement readers (SZPrivacy, SZFormats, SZAnon, SZRedact, SZRedactIO) are loaded on first use, see lazy.js; false when they could not be loaded (auditErr says so). */
   const readers = () => SZLazy.load().then(() => true, (e) => { auditErr = e.message; return false; });
@@ -470,7 +293,7 @@
   const readNow = (sample) => (anon ? readRedacted(sample) : sendAsIs(sample));
 
   // ---- the opt-in: the redactor, on this device ----
-  /** The holder's name(s) as typed, as /pilot reads them (pilot.js): several separated by a comma; "Joe and Jane Smith" -> Joe Smith, Jane Smith. */
+  /** The holder's name(s) as typed, several separated by a comma; "Joe and Jane Smith" -> Joe Smith, Jane Smith. */
   const typedNames = () => holderName.split(/[,;]/).map((x) => x.trim()).filter((x) => /\p{L}.*\p{L}.*\p{L}/u.test(x)).flatMap((part) => {
     const pair = part.split(/\s+(?:and|&|\+|und|et|e|y|en)\s+/i);
     if (pair.length !== 2) return [part];
@@ -489,25 +312,20 @@
     catch (e) { close(); auditErr = (e && e.message) || 'Could not read that file.'; return render(); }
     finally { if (!sample) { holderName = ''; const f = $('f-name'); if (f) f.value = ''; } }   // used: the name is not kept, not even in the field
     if (st.text.length > MAX_STATEMENT) { close(); auditErr = 'That statement is too long to send (150,000 characters at most). Use a shorter period or fewer files.'; return render(); }
-    let opened = false, strip = null;
-    // asked: true on this screen's privacy_review when it showed the privacy questions (asked once, until answered), so the sheet knows which screen
-    // the answers are about (src/experiment/sheet-row.ts, Dec 2026). The strip stays empty when the moment was answered before.
-    const asked0 = () => !!(strip && strip.childElementCount);
+    let opened = false;
     // The final check, over the exact text that would be sent: if an IBAN, phone number, e-mail address, card, AHV number ... is still in it, Send is off (the server runs
     // the same check). The event carries the kinds and how many lines, never a value.
     const leak = SZPrivacy.leakCheck(st);
     if (!leak.ok) track('redact_blocked', { where: 'device', kinds: leak.kinds.join(', '), hits_count: leak.hits.length, sample: !!sample });
     const send = h('button', { disabled: leak.ok ? false : 'disabled', 'aria-disabled': leak.ok ? false : 'true', onclick: () => {
       if (!leak.ok) return;
-      const asked = asked0();                    // this screen showed the privacy questions (before flush: the strip may change once sent)
-      if (strip) SZMoments.flush(strip);        // feedback typed in the strip but not sent is sent now, not lost
       // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
-      track('privacy_review', { anon_mode: 'clean', variant: SZMoments.variant(), rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto, ...(asked ? { asked: true } : {}) });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
+      track('privacy_review', { anon_mode: 'clean', rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
-      SZPrivacy.redactedPanel(st, { product: true, variant: me && me.variant === 'summary' ? 'summary' : 'review', sample: !!sample, typed: names, leak, onExpand: () => { opened = true; }, feedback: (host) => { strip = host; SZMoments.mount('privacy', host, { variant: SZMoments.variant(), sample: !!sample }); } }),
-      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { const asked = asked0(); if (strip) SZMoments.flush(strip); track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample, variant: SZMoments.variant(), ...(asked ? { asked: true } : {}) }); close(); } }, 'Stop, send nothing')));
+      SZPrivacy.redactedPanel(st, { product: true, sample: !!sample, typed: names, leak, onExpand: () => { opened = true; } }),
+      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample }); close(); } }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 
@@ -546,20 +364,6 @@
       const base = counted(subs), inCur = base.filter((s) => curOf(s.currency) === currency), other = base.filter((s) => !s.cancelled && curOf(s.currency) !== currency).length;
       SZInsights.render($('insights'), stage === 'list' ? inCur : [], { money, currency, note: other ? 'Only ' + currency + ' subscriptions are counted here: ' + other + (other === 1 ? ' subscription' : ' subscriptions') + ' in another currency ' + (other === 1 ? 'is' : 'are') + ' not.' : null });
     }
-    SZMoments.rendered(ctxOf());
-    finalCard();
-    checkGate();
-  }
-  // The final feedback, in plain sight on the dashboard (Dec 2026: the account area alone was easy to miss, and a tab closed without logging out never saw it):
-  // a card under the list while it is not answered. Same as the account area's entry: the price questions first if they were never asked.
-  function finalCard() {
-    const host = $('final-card');
-    if (!host) return;
-    const on = stage === 'list' && !!me && SZMoments.ready('final') && !SZMoments.isDone('final');
-    host.hidden = !on;
-    if (on && host.childElementCount) return;   // drawn already: keep its button, so a dialog opened from it can give the focus back to it
-    host.replaceChildren(...(on ? [h('div', {}, h('b', {}, 'Tell us what you think of Subzero'), h('p', {}, 'The final feedback: about 2 minutes, every question optional. It helps our course project the most.')),
-      h('div', { class: 'btns' }, h('button', { onclick: openFinal }, 'Give feedback'))] : []));
   }
   function renderMain() {
     const panel = $('list');
@@ -575,11 +379,11 @@
       $('total').textContent = 'Find out what you pay for every month.';
       const input = h('input', { type: 'file', accept: ACCEPT, multiple: '', hidden: true, id: 'f-file', onchange: (e) => { pick(e.target.files); e.target.value = ''; } });
       const zone = h('div', { class: 'drop' + (picked.length ? ' has' : ''), id: 'f-drop', tabindex: '0', role: 'button', 'aria-label': dropLabel(),
-        onclick: () => { readers(); askGuess(() => input.click()); },   // the readers load while the file dialog is open
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); readers(); askGuess(() => input.click()); } },
+        onclick: () => { readers(); input.click(); },   // the readers load while the file dialog is open
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); readers(); input.click(); } },
         ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); },
         ondragleave: () => zone.classList.remove('over'),
-        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const dropped = Array.from(e.dataTransfer.files); askGuess(() => pick(dropped)); } },
+        ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const dropped = Array.from(e.dataTransfer.files); pick(dropped); } },
         picked.length
           ? [h('b', {}, picked.length === 1 ? '1 statement added' : picked.length + ' statements added'), h('small', {}, 'click or drop to add more · up to ' + MAX_FILES + ' files')]
           : [h('b', {}, 'Drop your bank statement here'), h('small', {}, dropHint())]);
@@ -590,10 +394,10 @@
         anonChoice(),
         auditErr ? h('div', { class: 'err' }, auditErr) : false,
         h('div', { class: 'btns' },
-          h('button', { disabled: !picked.length, onclick: () => askGuess(() => readNow()) }, 'Read my statement'),
+          h('button', { disabled: !picked.length, onclick: () => readNow() }, 'Read my statement'),
           h('button', { class: 'ghost', onclick: openAnonymise }, 'What happens to my statement?'),
           h('button', { class: 'ghost', onclick: startManual }, 'Enter manually')),
-        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); askGuess(() => askSample(() => fetch('/sample.csv').then((r) => r.text()).then((t) => readNow(t)))); } }, 'Use a sample statement'),
+        h('p', { class: 'alt' }, 'No statement at hand? ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); fetch('/sample.csv').then((r) => r.text()).then((t) => readNow(t)); } }, 'Use a sample statement'),
           subs.length ? [' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); stage = 'list'; render(); foot(); } }, 'Back to my list')] : false)));
       return;
     }
@@ -615,7 +419,7 @@
     h('div', { class: 'addrow' }, h('button', { class: 'ghost add', onclick: openAdd }, '+ Add a subscription'), ' ', h('button', { class: 'ghost add', onclick: () => { auditErr = ''; stage = 'empty'; render(); foot(); } }, 'Upload statements')));
   }
   function foot() {
-    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Your statement was read in ' + seconds + ' seconds. ' : '') + (agentOn ? 'Prototype: the agent asks you before every click that is not plain navigation and before every choice.' : 'Prototype: Subzero does not cancel anything for you.') + ' Ads are simulated and payments are in test mode.' : stage === 'auth' ? AUTH_FOOT : '';
+    $('foot').textContent = me ? (stage === 'list' && seconds != null ? 'Your statement was read in ' + seconds + ' seconds. ' : '') + (agentOn ? 'Prototype: the agent asks you before every click that is not plain navigation and before every choice.' : 'Prototype: Subzero does not cancel anything for you.') : stage === 'auth' ? AUTH_FOOT : '';
   }
 
   // input: the CSV texts as they are (default path), or ONE redacted statement as a string (the opt-in path, body { statement }).
@@ -625,10 +429,7 @@
     const csvs = typeof input === 'string' ? null : input;
     anonMode = mode;
     auditErr = ''; stage = 'reading'; render();
-    if (!spending) declinedOffer = false;   // only the ad of THIS read counts as "carried on without the offer"
-    const adDone = spending ? Promise.resolve() : playAd('statement');   // the ad plays while the statement is read (not again on the resend)
     const res = api('/api/audit', 'POST', csvs ? { csvs, ...(spending ? { spending } : {}) } : { statement: input }, { headers: { 'x-anon-mode': mode, 'x-sample': sample ? '1' : '0', 'x-statement': sample ? 'sample' : 'own' }, keepalive: false });
-    await adDone;
     const r = await res;
     if (r.status === 401) { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; updateAcct(); return render(); }
     if (csvs && r.status === 422 && r.data.code === 'ambiguous-direction') {
@@ -662,27 +463,12 @@
     subs = sample ? [...merged, ...subs.filter((o) => !o.sample)] : merged;
     currency = cur; seconds = d.stats ? d.stats.seconds : null; stage = 'list'; picked = [];
     saveSubs(); render(); foot();
-    // found_chf only when the statement is in CHF; sample: true when the guess is compared with the sample statement, not their own
-    if (guessPending) { guessPending = false; track('guess_result', { found_count: fresh.length, ...(cur === 'CHF' ? { found_chf: Math.round(fresh.reduce((t, x) => t + monthly(x), 0) * 100) / 100 } : {}), ...(sample ? { sample: true } : {}) }); }
-    // Moment "results": right after the AI results appear. Then, if the offer in the ad was passed by, moment "price" (after the decision, never before).
-    await SZMoments.run('results', { ...ctxOf(), anonMode, sample, found: fresh, host: $('m-results'), refresh: () => { render(); foot(); } });
-    if (declinedOffer) { declinedOffer = false; if (!heldPrice()) setPrice({ decision: 'ad_continue', paid: false }); }   // asked after the cancellation test (Dec 2026)
   }
 
-  // Moment "cancel": after the cancel step ends (checklist or agent), whether or not the subscription got cancelled.
-  // Then, once: "About your subscriptions" (the habits card, opened as a dialog so it is not missed), the price questions, the final feedback. Each is asked
-  // once per account (an answered or skipped one says 'done' at once), so later cancellations only ask the cancel questions.
-  const afterCancel = async (s, via, outcome) => {
-    await SZMoments.run('cancel', { service: s.name, via, outcome });
-    await SZMoments.run('habits');
-    await askPrice();
-    await offerFinal();
-  };
-
-  // ---- cancelling. Free and ad-free accounts get the same two ways: the agent does it (and asks before every click that is not plain navigation), or a checklist. ----
+  // ---- cancelling. Two ways: the agent does it (and asks before every click that is not plain navigation), or a checklist. ----
   function confirmCancel(s) {
     track('cancel_confirm_opened', { service: s.name });
-    const later = async () => { await playAd('checklist'); openChecklist(s); };
+    const later = () => openChecklist(s);
     const info = cancelInfo(s);
     const agentHere = agentOn && !NOT_ONLINE.has(info.how);   // phone or in person: only the checklist, the agent cannot do it
     const maybeNot = info.how === 'varies' ? 'It may not be possible to cancel ' + s.name + ' online: ' + (info.hint || 'the way to cancel depends on your contract.') + ' ' : '';
@@ -690,8 +476,7 @@
       h('p', {}, 'Do you really want to cancel your ' + s.name + ' subscription (' + money(s.amount, s.currency) + ' per ' + s.cycle + ')?'),
       agentOn && !agentHere ? h('p', { class: 'hintbox' }, s.name + ' is cancelled ' + (info.how === 'phone' ? 'by phone' : 'in person') + ', not on a web page, so the agent cannot do it. ' + (info.hint ? info.hint + ' ' : '')) : false,
       h('p', { class: 'note' }, !agentHere ? (agentOn ? 'Next you get a short checklist.' : 'Subzero does not cancel it for you. Next you get the cancel page and a short checklist.')
-        : maybeNot + (agentBy === 'preview' ? 'Preview: the agent is simulated. A made-up account page opens here instead of ' + s.name + ', with nothing to log in to, and nothing real is clicked or cancelled. Or do it yourself with a short checklist.'
-        : 'Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one, and before it chooses any option, such as a reason in a cancel survey. It cannot type anything. ' + browserNote() + ' Or do it yourself with a short checklist.')),
+        : maybeNot + ('Subzero can do it for you. A browser opens here and you log in to ' + s.name + ' yourself: Subzero never asks for your password and does not keep it. Then its AI agent goes through the cancel pages and asks you before every click that is not plain navigation, including the final one, and before it chooses any option, such as a reason in a cancel survey. It cannot type anything. ' + browserNote() + ' Or do it yourself with a short checklist.')),
       h('div', { class: 'btns' },
         agentHere ? [h('button', { onclick: () => runAgent(s) }, 'Yes, cancel it for me'), h('button', { class: 'ghost', onclick: later }, "I'll do it myself")] : h('button', { onclick: later }, 'Yes, show me how'),
         h('button', { class: 'ghost', onclick: close }, 'No, keep it')));
@@ -716,11 +501,10 @@
     : 'No video is made of the browser.') + agentData;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const sessionEnded = () => { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); render(); };
-  // The agent runs in a cloud browser (Kernel or Browserbase; simulated in /preview) that the server drives one step at a time; the page shows that browser (live view) and asks the tester.
+  // The agent runs in a cloud browser (Kernel or Browserbase) that the server drives one step at a time; the page shows that browser (live view) and asks the tester.
   async function runAgent(s) {
     track('agent_started', { service: s.name });
     const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null });
-    await playAd('agent');                                   // an account without ad-free sees an ad while the browser opens
     lock(true); show(h('h2', {}, 'Opening a browser…'), h('p', {}, 'One moment.'));
     const r = await started;
     if (r.status === 401) return sessionEnded();
@@ -740,8 +524,7 @@
       agentStopped(s, 'This took too long, so the agent stopped.', approved ? 'You allowed at least one click or choice, so check the ' + s.name + ' account page to see whether it is still active.' : null);
     }, 17 * 60_000);
     const off = () => { on = false; clearTimeout(deadline); };
-    const ownSite = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch { return false; } };   // /preview shows a page of this site
-    if (!v.liveUrl || !(isHttps(v.liveUrl) || ownSite(v.liveUrl))) { clearTimeout(deadline); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent could not open a browser.'); }
+    if (!v.liveUrl || !isHttps(v.liveUrl)) { clearTimeout(deadline); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent could not open a browser.'); }
     const frame = h('iframe', { class: 'agent-live', src: v.liveUrl, title: s.name + ' in a browser run for Subzero', sandbox: 'allow-same-origin allow-scripts', allow: 'clipboard-read; clipboard-write' });
     const title = h('h2', {}), body = h('div', {}), btns = h('div', { class: 'btns' }), steps = h('ul', { class: 'steps' });
     const paint = (t, kids, buttons) => {
@@ -758,7 +541,7 @@
     };
     const stopped = () => show(h('h2', {}, 'Stopped'),
       h('p', {}, approved ? 'The agent stopped. You allowed at least one click or choice, so check the ' + s.name + ' account page to see whether it is still active.' : 'The agent stopped, and you did not allow any click or choice. Check the ' + s.name + ' account page if you want to be sure it is still active.'),
-      h('div', { class: 'btns' }, h('button', { onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'OK')));
+      h('div', { class: 'btns' }, h('button', { onclick: close }, 'OK')));
     const stop = async (e) => {
       if (!on) return;
       off(); e.target.disabled = true;
@@ -781,7 +564,7 @@
         if (!r.ok || !r.data.status) { off(); api('/api/agent', 'POST', { action: 'stop', id }); return agentStopped(s, 'The agent stopped working.', r.data.error); }   // close the browser if the server can still be reached
         const same = (r.data.steps || []).length === (v.steps || []).length;
         v = r.data;
-        if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, agentBy === 'preview' ? 'Nothing to log in to in the preview: the window below shows a made-up account page. Press "Start the agent".' : 'Log in in the window below, as you normally do. When you see your account, press "Start the agent". If the window stays empty, press Stop and try again.')],
+        if (v.status === 'login') return paint('Log in to ' + s.name, [h('p', {}, 'Log in in the window below, as you normally do. When you see your account, press "Start the agent". If the window stays empty, press Stop and try again.')],
           [h('button', { onclick: async (e) => { e.target.disabled = true; working(); drive(await call({ action: 'go' })); } }, 'Start the agent'), stopBtn()]);
         if (v.status === 'awaiting_approval') {
           const p = v.pending || { name: '?', why: '' }, choice = p.kind === 'choose';   // a choice: option p.option in the dropdown p.name, or the radio button / checkbox p.name
@@ -798,11 +581,9 @@
         }
         off(); lock(false);                                    // an end state: the server has closed the browser
         if (v.status === 'finished') return show(h('h2', {}, 'The agent is done'), h('ul', { class: 'steps' }, (v.steps || []).map((x) => h('li', {}, x))), v.message ? h('p', {}, v.message) : false,
-          h('p', { class: 'ask' }, agentBy === 'preview'
-            ? 'In the real product you would now check your e-mail or the ' + s.name + ' account page for the confirmation. Mark ' + s.name + ' as cancelled in this preview?'
-            : 'Is your ' + s.name + ' subscription cancelled now? Check your e-mail or the ' + s.name + ' account page for the confirmation.'),
+          h('p', { class: 'ask' }, 'Is your ' + s.name + ' subscription cancelled now? Check your e-mail or the ' + s.name + ' account page for the confirmation.'),
           h('div', { class: 'btns' },
-            h('button', { onclick: () => { markCancelled(s, 'agent'); close(); afterCancel(s, 'agent', 'cancelled'); } }, 'Yes, it is cancelled'),
+            h('button', { onclick: () => { markCancelled(s, 'agent'); close(); } }, 'Yes, it is cancelled'),
             h('button', { class: 'ghost', onclick: () => agentStopped(s, 'Not cancelled yet') }, 'No')));
         if (v.status === 'declined' || v.status === 'stopped') return stopped();
         return agentStopped(s, 'The agent could not finish.', v.message);
@@ -816,7 +597,7 @@
   function agentStopped(s, title, detail, hint) {
     lock(false);
     show(h('h2', {}, title), detail ? h('p', {}, detail) : false, hint ? h('p', { class: 'hintbox' }, hint) : false, h('p', { class: 'note' }, 'You can still do it yourself with the checklist.'),
-      h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'agent', 'not_cancelled'); } }, 'Close')));
+      h('div', { class: 'btns' }, h('button', { onclick: () => openChecklist(s) }, 'Show me how'), h('button', { class: 'ghost', onclick: close }, 'Close')));
   }
   // The steps come from the service's entry in cancel-pages.json: its own steps when it has them, else steps built from how it is cancelled, its pages and its hint.
   function checklistSteps(s, info) {
@@ -841,8 +622,8 @@
       h('ol', { class: 'how' }, checklistSteps(s, info).map((t) => h('li', {}, t))),
       h('div', { class: 'btns' },
         link ? ext(link, 'Open the account page') : help ? ext(help, 'Open the ' + s.name + ' help page') : ext(search, 'Search how to cancel'),
-        h('button', { class: 'ghost', onclick: () => { close(); markCancelled(s, 'checklist'); afterCancel(s, 'checklist', 'cancelled'); } }, 'I cancelled it'),
-        h('button', { class: 'ghost', onclick: () => { close(); afterCancel(s, 'checklist', 'not_cancelled'); } }, 'Not yet')));
+        h('button', { class: 'ghost', onclick: () => { close(); markCancelled(s, 'checklist'); } }, 'I cancelled it'),
+        h('button', { class: 'ghost', onclick: close }, 'Not yet')));
   }
 
   // ---- manual entry ----
@@ -901,12 +682,11 @@
   (async () => {
     render();
     fetch('/cancel-pages.json').then((r) => r.json()).then((p) => { pages = p; }).catch(() => {});
-    fetch('/ads.json').then((r) => r.json()).then((a) => { ads = a; }).catch(() => {});
     const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
-    emailReminders = cfg.emailReminders === true; agentOn = cfg.agent === true; agentBy = cfg.agentBy || null;   // agentBy: 'Kernel', 'Browserbase' or 'preview' (the simulation in /preview)
+    emailReminders = cfg.emailReminders === true; agentOn = cfg.agent === true; agentBy = cfg.agentBy || null;   // agentBy: 'Kernel' or 'Browserbase'
     if (!cfg.firebaseApiKey) { stage = 'auth'; authErr = 'The site is not set up yet. Please try again later.'; return render(); }
     SZAuth.init(cfg.firebaseApiKey);
-    if (await SZAuth.restore()) return startSession(false);
+    if (await SZAuth.restore()) return startSession();
     stage = 'auth'; authMode = 'up'; render();
   })();
 })();

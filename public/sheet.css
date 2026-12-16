@@ -1,4 +1,4 @@
-/* Dialog chrome: .veil .modal .btns .opts .check .ad .offer .prog .steps and the survey/question controls used inside dialogs.
+/* Dialog chrome: .veil .modal .btns .opts .check .prog .steps and the survey/question controls used inside dialogs.
    Look "Day": a white card with a hairline ring and the 2px ice rule on top (like the login card), sharp corners, light tight headings, outlined chips, no heavy shadow, errors without red. Reads tokens.css. */
 .veil { position:fixed; inset:0; background:var(--scrim); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur); display:grid; place-items:center; padding:20px; z-index:20; }
 .modal { background:#fff; border-radius:var(--r-l); border-top:2px solid var(--ice); max-width:460px; width:100%; padding:28px; box-shadow:var(--float); max-height:92vh; max-height:92dvh; overflow:auto; overscroll-behavior:contain; }   /* dvh: the part of the window not under the browser's bars (iPad Safari, Android Chrome); vh first for older browsers */
@@ -31,9 +31,6 @@
 /* errors without red: ink text led by a "!" badge (ink on white 17:1). Shared with the moments (.mm-err, .mm-qerr in moments.css). */
 .modal .err:not(:empty)::before, .mm-err:not(:empty)::before, .mm-qerr:not(:empty)::before { content:"!"; flex:none; display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:var(--ink); color:#fff; font:600 .6875rem/1 var(--font-text); transform:translateY(-1px); }
 .modal .err:not(:empty), .mm-err:not(:empty), .mm-qerr:not(:empty) { display:flex; gap:var(--s2); align-items:baseline; }
-/* the ad: a soft panel in a hairline frame (no dashes; the dialog around it already carries the ice rule) */
-.ad { border:1px solid var(--line); border-radius:var(--r-m); padding:30px 18px; text-align:center; background:var(--soft); }
-.ad small { display:block; color:var(--ink3); letter-spacing:.08em; text-transform:uppercase; font-size:var(--fs-2xs); font-weight:var(--fw-ui); margin-bottom:6px; }
 .prog { height:4px; border-radius:var(--r-s); background:var(--line-strong); overflow:hidden; margin-top:14px; }
 .prog i { display:block; height:100%; width:0; background:var(--brand); transition:width 1s linear; }   /* width is set from app.js; a scaleX version needs that file */
 .steps { list-style:none; padding:0; margin:4px 0 6px; }
@@ -44,16 +41,12 @@
 .how { margin:4px 0 12px; padding-left:22px; color:var(--ink2); font-size:var(--fs-s); }
 .how li { margin:0 0 9px; }
 .how b { color:var(--ink); font-weight:var(--fw-strong); }
-.ad { padding:18px 18px 22px; }
-.adframe { display:block; width:100%; aspect-ratio:16/9; border:0; border-radius:var(--r-m); background:var(--panel); margin:6px 0 12px; }
 .mform label { display:block; font-size:var(--fs-s); font-weight:var(--fw-ui); color:var(--ink); margin:0 0 4px; }
 .ask { color:var(--ink); margin:12px 0 0 !important; }
 .warn { color:var(--ink); font-weight:var(--fw-strong); }   /* a caution is ink and heavier, not red */
 .hintbox { background:var(--soft); border:1px solid var(--line); border-radius:var(--r-m); padding:12px 14px; color:var(--ink); }
 .modal h2 + .how, .modal h2 + .hintbox { margin-top:14px; }
 .hintbox + .how { margin-top:14px; }
-.offer { display:flex; align-items:center; justify-content:center; min-height:var(--tap); text-align:center; color:var(--brand); font-weight:var(--fw-ui); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.22em; margin:8px 0 0; }
-.adleft { font:var(--fw-display) 2.25rem/1 var(--font-display); letter-spacing:var(--tr-display); font-variant-numeric:tabular-nums; }
 .fs { border:0; padding:0; margin:12px 0 0; }
 .fs legend { font-weight:var(--fw-ui); font-size:var(--fs-s); color:var(--ink); padding:0; margin-bottom:6px; }
 .radio { display:inline-flex; gap:6px; align-items:center; min-height:var(--tap); border:1px solid var(--line-strong); border-radius:var(--r-s); padding:8px 12px; font-size:var(--fs-s); color:var(--ink2); cursor:pointer; }

@@ -1,4 +1,4 @@
-/* Dashboard: header (.top .logo .acct .badge), list (.panel .row .act), insights (.ins*), habits card (.hab). Step 1: tokens, type scale, 44px targets. Layout of the rows is step 4. */
+/* Dashboard: header (.top .logo .acct), list (.panel .row .act), insights (.ins*) . Step 1: tokens, type scale, 44px targets. Layout of the rows is step 4. */
 .top { display:flex; align-items:center; justify-content:space-between; height:72px; color:var(--ink); }
 .logo { display:inline-flex; align-items:center; gap:var(--s2); font:var(--fw-ui) var(--fs-l)/1 var(--font-text); letter-spacing:var(--tr-title); color:var(--night); }
 .logo b { color:inherit; font-weight:inherit; }
@@ -7,8 +7,8 @@
 .pill { border:1px solid var(--line-strong); color:var(--ink2); border-radius:var(--r-s); padding:4px 12px; font-size:var(--fs-2xs); letter-spacing:.06em; text-transform:uppercase; }
 .total { color:var(--ink2); font-size:var(--fs-lead); margin:var(--s2) 0 var(--s6); }
 .total b { color:var(--ink); font:var(--fw-strong) var(--fs-lead) var(--font-text); letter-spacing:var(--tr-title); }
-/* the three cards (insights, list, habits): white, hairline, the 2px ice rule on top, sharp corners, no shadow */
-.panel, .ins, .hab { background:var(--ground); border:1px solid var(--line); border-top:2px solid var(--ice); border-radius:var(--r-m); box-shadow:none; }
+/* the three cards (insights, list): white, hairline, the 2px ice rule on top, sharp corners, no shadow */
+.panel, .ins { background:var(--ground); border:1px solid var(--line); border-top:2px solid var(--ice); border-radius:var(--r-m); box-shadow:none; }
 .panel { padding:var(--s1) var(--s5); }
 .row { display:grid; grid-template-columns:36px minmax(0,1fr) auto auto; gap:var(--s4); align-items:center; min-height:72px; padding:var(--s3) 0; border-top:1px solid var(--line); }
 .row:first-child { border-top:0; }
@@ -60,7 +60,6 @@
 .acct-verify { margin:0 0 var(--s3); }
 .acct-verify .acct-note { margin:0 0 var(--s2); }
 .acct-verify .btns { margin:0 0 var(--s2); }
-.badge { background:var(--tint); border:1px solid var(--line-strong); color:var(--brand); border-radius:var(--r-s); padding:2px 10px; font-size:var(--fs-2xs); letter-spacing:.05em; text-transform:uppercase; }   /* --brand on --tint 5.4:1 */
 @media (max-width:560px) {
   .pill { display:none; }
   .top { height:auto; min-height:64px; padding:var(--s2) 0; gap:var(--s3); }
@@ -108,8 +107,3 @@
 .ins-d { color:var(--ink2); }
 .ins-a { font-weight:var(--fw-ui); font-variant-numeric:tabular-nums; }
 @media (max-width:560px) { .ins { padding:var(--s4) var(--s4) var(--s3); margin-bottom:var(--s4); } .ins-tiles { grid-template-columns:repeat(2,1fr); } }
-/* four short questions about people's subscriptions (course research) */
-.hab { padding:var(--s4) var(--s5); margin:var(--s5) 0 0; display:flex; gap:var(--s3) var(--s5); align-items:center; justify-content:space-between; flex-wrap:wrap; }
-.hab[hidden] { display:none; }
-.hab p { margin:4px 0 0; color:var(--ink2); font-size:var(--fs-s); }
-.hab .btns { margin-top:0; }

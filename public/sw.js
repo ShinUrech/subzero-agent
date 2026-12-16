@@ -1,11 +1,11 @@
 /* Subzero service worker: the app shell and an offline page, nothing else.
    - Page loads (navigations) are network first; only when the network fails is the cached offline page (/offline) shown instead. HTML is never served from
-     the cache while the network works, so a new deploy is seen at once, and the pricing experiment never runs on old pages.
+     the cache while the network works, so a new deploy is seen at once.
    - The app shell is the set of hash-stamped files the front page loads (SHELL below: scripts, styles, font, icons; <= 1 MB; the build, build/stamp.mjs, writes
      the list). They are kept in the cache `subzero-shell-<VERSION>` and answered from it, because a URL "?v=<hash>" names exactly one file content: an old
      file can never be served for a new page. A new deploy with a changed file has a new VERSION: the new cache is filled on install, the old one deleted on activate.
-   - Everything else is not touched and goes to the network as without a service worker: /api/*, every POST, every request to another site (Firebase, Stripe,
-     Kernel, YouTube), the text-recognition and pdf.js files under /vendor (the browser's own HTTP cache keeps those, they are immutable), and any file not in SHELL.
+   - Everything else is not touched and goes to the network as without a service worker: /api/*, every POST, every request to another site (Firebase,
+     Kernel), the text-recognition and pdf.js files under /vendor (the browser's own HTTP cache keeps those, they are immutable), and any file not in SHELL.
    In the source (and so in tests and `npm run dev`) SHELL is empty and VERSION is 'dev'. Chrome's install criteria do not list a service worker any more
    (https://web.dev/articles/install-criteria); older Chrome versions asked for one with a fetch handler, so this one has it. */
 const SHELL = [];   /* stamp:shell */
