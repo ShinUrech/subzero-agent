@@ -47,7 +47,7 @@ describe('build/stamp.mjs on a copy of public/', () => {
     const lazy = readFileSync(join(out, 'lazy.js'), 'utf8');
     for (const f of ['anonymizer', 'redactor', 'statement-formats', 'redact-io', 'privacy']) expect(lazy).toContain("'/" + f + '.js?v=' + result.hashes['/' + f + '.js'] + "'");
     const app = readFileSync(join(out, 'app.js'), 'utf8');
-    for (const f of ['/sample.csv', '/ads.json', '/cancel-pages.json']) expect(app).toContain(f + '?v=' + result.hashes[f]);
+    for (const f of ['/sample.csv', '/cancel-pages.json']) expect(app).toContain(f + '?v=' + result.hashes[f]);
   });
   it('sw.js, the manifest and favicon.ico are not stamped (their URL must stay); vendor files are not touched', () => {
     expect(Object.keys(result.hashes).some((k) => k.startsWith('/vendor/') || k === '/sw.js' || k === '/manifest.webmanifest' || k === '/favicon.ico')).toBe(false);

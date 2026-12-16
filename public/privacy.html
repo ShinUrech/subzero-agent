@@ -48,7 +48,6 @@
       <li><b>The cancel agent's browser</b>: "Cancel it for me" opens a browser in the cloud (<span id="agent-by">from Kernel or Browserbase, depending on how the site is set up</span>). You log in to the service yourself in that browser; Subzero does not save that login. The run keeps the service's name, the link it opened and short lines such as 'Clicked "Account"' or 'Chose "Too expensive" in "Reason"'. While a run is going, its conversation with the model is kept with it; it is emptied when the run ends. No video of the run is recorded.</li>
       <li><b>Stripe (test mode)</b>: "Remove ads" opens Stripe's checkout page with your e-mail address (none for a test session without an account), account id and experiment group. Only Stripe's test card works there, so no real payment is taken.</li>
       <li><b>Resend</b> sends the renewal reminder e-mails. Only for accounts that switched reminders on: Resend receives your e-mail address and the e-mail, which lists the names, prices and renewal dates of the subscriptions that are about to renew. Nothing is sent to Resend for other accounts, for test sessions without an account, or while the site has no sending set up.</li>
-      <li><b>YouTube</b>: the simulated ads are YouTube videos (youtube-nocookie.com), so YouTube receives your IP address and browser details while an ad plays.</li>
       <li><b>Vercel</b> hosts the site and runs its server code.</li>
     </ul>
 
