@@ -12,7 +12,6 @@ import { waitUntil } from '@vercel/functions';
 import Anthropic from '@anthropic-ai/sdk';
 import { FirestoreAgentRuns } from '../hosted/agent-runs-firestore.js';
 import { agentBrowser, agentOn } from '../hosted/kernel.js';
-import { sheetStore } from '../study/handler.js';
 import { FirestoreStore } from './firestore-store.js';
 import type { Deps, Verifier } from './handlers.js';
 
@@ -26,15 +25,13 @@ export function getDeps(env: NodeJS.ProcessEnv = process.env): Deps {
     const d = await getAuth(app).verifyIdToken(token);
     return { uid: d.uid, email: d.email ?? '', emailVerified: d.email_verified === true };
   };
-  // The pilot's Google Sheet, when set up: every answer in the product is copied there too (one row per account, source = mvp).
-  const sheet = env.SHEETS_WEBHOOK_URL && env.SHEETS_SECRET ? sheetStore(env.SHEETS_WEBHOOK_URL, env.SHEETS_SECRET) : null;
   // The cancel agent: a Kernel or Browserbase browser driven by Claude (new Anthropic() reads ANTHROPIC_API_KEY itself). Without the keys the page offers the checklist only.
   const browser = agentOn(env) ? agentBrowser(env, fetch) : null;
   const agent = browser ? {
     browser, runs: new FirestoreAgentRuns(getFirestore(app)),
     client: new Anthropic(), model: env.AGENT_API_MODEL || 'claude-sonnet-5-5', perDay: Number(env.AGENT_RUNS_PER_DAY) || 3, perDayAll: Number(env.AGENT_RUNS_GLOBAL_PER_DAY) || undefined,
   } : null;
-  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, sheet, defer: waitUntil, agent };
+  cached = { store: new FirestoreStore(getFirestore(app)), verify, now: () => Date.now(), env: env as Deps['env'], fetch, defer: waitUntil, agent };
   return cached;
 }
 

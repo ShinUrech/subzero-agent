@@ -8,10 +8,13 @@
  *   and the Firebase Authentication user.
  * Deliberately kept: limits per IP (a hash of the network, not the account), meta/arms (group counters, no person), agentDays agent-all (the shared counter),
  *   and deletionRequests/{uid}, which is scrubbed (e-mail emptied, status done, doneAt) and not deleted: it proves the request was handled within 30 days.
- * Not Firestore, so only listed for the owner to do by hand: the Google Sheet row(s), the Stripe test customer, mail threads.
+ * Not Firestore, so only listed for the owner to do by hand: leftover rows in the old Google Sheet (no longer connected), the Stripe test customer, mail threads.
  */
 import type { Firestore } from 'firebase-admin/firestore';
-import { sheetId } from './sheet-row.js';
+import { createHash } from 'node:crypto';
+
+/** The id the old Google Sheet used for this account (its `id` column, `mvp-<hash>`): a one-way code of the uid, kept only for the by-hand checklist below. */
+const sheetId = (uid: string) => 'mvp-' + createHash('sha256').update('subzero-mvp:' + uid).digest('hex').slice(0, 24);
 
 export interface AuthUser { uid: string; email?: string | null }
 /** The three Firebase Auth calls used (the script wraps firebase-admin; tests pass a fake). get* answer null for an unknown user. */
@@ -147,7 +150,7 @@ export async function deleteAccount(db: Db, auth: AuthLike, input: Input, yes: b
 export function checklist(r: Report, emails: Set<string>, hadRequest: boolean): string[] {
   const out: string[] = [];
   const mail = r.email || [...emails][0] || '(the e-mail the person wrote from)';
-  out.push(`[ ] Google Sheet, tab "responses": delete this person's row(s). Press Ctrl+F in the sheet and find (a) column "id" = ${sheetId(r.uid!)} (the product row; the id is a one-way code of the account id), and (b) column "email" = ${mail} (the address is in that column for accounts made after 5 Dec 2026, for "testing" rows and for the address typed at the end of the account-less test; pilot and survey rows have it too). Delete every matching row, then the Summary tab refreshes at the next answer (or run refreshSummary in Apps Script). Do not use npm run sheet:sync-mvp for this: it only adds and rewrites rows.`);
+  out.push(`[ ] Old Google Sheet: the sheet is no longer connected to Subzero and nothing is copied there any more. If it still exists, delete this person's leftover row(s) by hand: in the \`responses\` tab press Ctrl+F and find (a) column "id" = ${sheetId(r.uid!)} (the old product row; the id is a one-way code of the account id), and (b) column "email" = ${mail}. Delete every matching row.`);
   out.push(r.stripeCustomer || r.stripeSubscription
     ? `[ ] Stripe TEST dashboard (this script never calls Stripe): delete the customer ${r.stripeCustomer ?? '(none stored)'}${r.stripeSubscription ? ` (subscription ${r.stripeSubscription}, it goes with the customer)` : ''}.`
     : '[ ] Stripe: no Stripe customer id was stored on this account, nothing to delete there (check the dashboard only if the person says they paid).');

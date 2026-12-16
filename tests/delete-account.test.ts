@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import type { Firestore } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
 import { deleteAccount, formatPending, formatReport, listPending, parseArgs, type AuthLike } from '../src/experiment/delete-account.js';
-import { sheetId } from '../src/experiment/sheet-row.js';
 
 /** A stand-in for the Admin SDK calls the script uses: collection().doc().get/set, collection().where('==').get(), collection().get(), recursiveDelete(ref). Also counts deletes. */
 function fakeDb() {
@@ -137,10 +136,10 @@ describe('delete-account', () => {
     expect(JSON.stringify([...s.data.entries()].filter(([k]) => k === 'deletionRequests/u1'))).not.toContain('a@x.ch');
   });
 
-  it('the checklist names the Sheet tab and columns, the Stripe customer id, and mail; the dry run prints it too', async () => {
+  it('the checklist says the Sheet is no longer connected and names the tab and columns, the Stripe customer id, and mail; the dry run prints it too', async () => {
     const s = seed();
     const out = formatReport(await deleteAccount(s.db, s.auth, { kind: 'email', value: 'a@x.ch' }, false, NOW)).join('\n');
-    expect(out).toContain('tab "responses"'); expect(out).toContain(`column "id" = ${sheetId('u1')}`); expect(out).toContain('column "email" = a@x.ch');
+    expect(out).toContain('no longer connected'); expect(out).toContain('`responses` tab'); expect(out).toMatch(/column "id" = mvp-[0-9a-f]{24}\b/); expect(out).toContain('column "email" = a@x.ch');
     expect(out).toContain('cus_TEST1'); expect(out).toContain('sub_TEST1'); expect(out).toContain('never calls Stripe');
     expect(out).toContain('threads with a@x.ch'); expect(out).toContain('answer by 2027-01-09');
     const none = formatReport(await deleteAccount(s.db, s.auth, { kind: 'uid', value: 'u3' }, false, NOW)).join('\n');
