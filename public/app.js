@@ -69,7 +69,7 @@
 
   // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, whether the e-mail address is confirmed
   // (with a button that sends Firebase's confirmation link again), "Delete my data" (a request to the team)
-  // and "Log out". A guest (/testing: an anonymous session, no e-mail address; session `guest`) sees a short note instead of the e-mail and the confirmation.
+  // and "Log out". A guest ("Try without an account" on the login screen: an anonymous session, no e-mail address; session `guest`) sees a short note instead of the e-mail and the confirmation.
   // The chip is kept (only its letter changes) so that a sheet opened from it can give the keyboard back to it.
   function updateAcct() {
     const a = $('acct');
@@ -189,6 +189,23 @@
           if (!e) { fieldError(email, 'Enter your email first.'); email.focus(); return; }
           try { await SZAuth.reset(e); say('If that account exists, a reset email is on its way.', true); } catch (x) { say(x.message); }
         } }, 'Forgot password?')]));
+    // "Try without an account": SZAuth.guest() (an anonymous session, no e-mail address), then the same startSession as an account. Same consent as sign-up, with its own box (the sign-up box exists only in sign-up mode).
+    const gConsent = h('input', { type: 'checkbox', id: 'g-consent', 'aria-describedby': 'e-gconsent' });
+    const gErr = h('p', { class: 'field__error', id: 'e-gconsent', hidden: true });
+    const gSay = h('p', { class: 'field__error', id: 'g-err', role: 'alert', hidden: true });
+    const gBtn = h('button', { type: 'button', class: 'auth-btn auth-btn--2', id: 'a-guest', onclick: async () => {
+      gErr.hidden = gSay.hidden = true; gConsent.removeAttribute('aria-invalid');
+      if (!gConsent.checked) { gErr.textContent = 'Please tick the box to continue.'; gErr.hidden = false; gConsent.setAttribute('aria-invalid', 'true'); gConsent.focus(); return; }
+      gBtn.disabled = true;
+      try { await SZAuth.guest(); } catch (x) { gBtn.disabled = false; gSay.textContent = x.message; gSay.hidden = false; return; }
+      startSession();
+    } }, 'Try without an account');
+    gConsent.addEventListener('change', () => { gErr.hidden = true; gConsent.removeAttribute('aria-invalid'); });
+    const guest = h('section', { class: 'auth-guest', 'aria-labelledby': 'g-h' },
+      h('h2', { id: 'g-h' }, 'Just want to look around?'),
+      h('p', {}, 'No e-mail address needed. Without one, Subzero cannot send you e-mail reminders. Logging out ends the session for good: you cannot get back to your list. Everything else works, including removing personal details on your device and "Delete my data".'),
+      h('div', { class: 'field' }, h('label', { class: 'check', for: 'g-consent' }, gConsent, h('span', {}, 'I agree to the terms in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy policy'), ' and that Subzero processes my subscription list to run the service.')), gErr),
+      gSay, gBtn);
     // only true things about the product; the list is an example with made-up entries and no amounts
     const exRow = (name, every) => h('li', { class: 'ex-row' }, h('span', { class: 'ex-ic' }, initials(name)), h('span', { class: 'ex-name' }, name, h('small', {}, every)), h('span', { class: 'ex-act' }, 'Cancel'));
     foot();
@@ -197,7 +214,7 @@
         h('p', { class: 'auth-chip' }, up ? 'Create a free account to start.' : 'Welcome back.'),
         h('h1', {}, 'Find the subscriptions you forgot about and how to cancel them'),
         h('p', { class: 'auth-lead' }, 'Subzero reads your bank statement, lists the payments that repeat every month or year, and shows you the way to cancel the ones you no longer use.')),
-      h('div', { class: 'auth-panel' }, form),
+      h('div', { class: 'auth-panel' }, form, guest),
       h('figure', { class: 'auth-ex' },
         h('figcaption', {}, h('b', {}, 'Example'), ' made-up entries, not your data'),
         h('ul', { class: 'ex-list', 'aria-hidden': 'true' }, exRow('Video streaming', 'every month'), exRow('Music app', 'every month'), exRow('Gym membership', 'every month'), exRow('Cloud storage', 'every year')))));
