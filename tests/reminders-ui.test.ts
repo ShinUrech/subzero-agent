@@ -5,7 +5,6 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { momentsSession } from './helpers/moments.js';
 import { openAccount } from './helpers/account.js';
 
 // The Renewals list on the subscription list, the calendar file, and the e-mail toggle in the account sheet (public/reminders.js). Static files from public/; the API is answered by the test.
@@ -38,7 +37,7 @@ function monthly(name: string, inDays: number, amount = 10) {
 interface Mock { events: { type: string; props: Record<string, unknown> }[]; prefs: Record<string, unknown>[]; session: Record<string, unknown>; prefsReply?: { status: number; body: unknown } }
 
 async function openApp(opts: { config?: Record<string, unknown>; session?: Record<string, unknown>; subs?: unknown[] } = {}): Promise<{ p: Page; m: Mock }> {
-  const m: Mock = { events: [], prefs: [], session: { email: 'ada@example.org', arm: 'p390', priceChf: 3.9, adFree: false, emailVerified: true, reminders: { enabled: false, daysBefore: 3 }, ...momentsSession(), ...opts.session } };
+  const m: Mock = { events: [], prefs: [], session: { email: 'ada@example.org', emailVerified: true, reminders: { enabled: false, daysBefore: 3 }, ...opts.session } };
   const p = await (await browser.newContext({ acceptDownloads: true })).newPage();
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key', ...opts.config })));
@@ -175,16 +174,4 @@ describe('E-mail reminders in the account sheet', () => {
     await p.context().close();
   });
 
-  it('looks the same for every price group and plan', async () => {
-    const seen: string[] = [];
-    for (const session of [{ arm: 'p290', priceChf: 2.9 }, { arm: 'p590', priceChf: 5.9, adFree: true }]) {
-      const { p } = await openApp({ subs, config: { emailReminders: true }, session });
-      const panel = (await p.locator('.remind').innerText()).replace(/\s+/g, ' ');
-      await openAccount(p);
-      seen.push(panel + ' | ' + (await sheet(p).locator('#remind-acct').innerText()).replace(/\s+/g, ' '));
-      await p.context().close();
-    }
-    expect(seen[0]).toBe(seen[1]);
-    expect(seen[0]).not.toMatch(/CHF (2\.90|5\.90|3\.90)|ad-free|premium/i);
-  });
 });

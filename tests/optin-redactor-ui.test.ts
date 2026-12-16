@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { polyfillPdfjs, textPdf } from './helpers/anon.js';
 import { camt053, ntry, sixEntries, workbook } from './helpers/statement-files.js';
-import { momentsSession, preMarkPreview } from './helpers/moments.js';
 import { logOutViaChip } from './helpers/account.js';
 
 /**
@@ -36,9 +35,9 @@ const ok = (body: unknown, status = 200) => ({ status, contentType: 'application
 type Ev = { type: string; props: Record<string, unknown> };
 interface World { p: Page; audits: Record<string, unknown>[]; auditHeaders: Record<string, string>[]; modelSaw: string[]; statuses: number[]; events: Ev[]; requests: { url: string; headers: Record<string, string>; body: string }[]; errors: string[] }
 
-/** The product page, logged in, every call answered here; /api/audit by the real handler. `live`: moments left unanswered. `failFirst`: the first
+/** The product page, logged in, every call answered here; /api/audit by the real handler.  `failFirst`: the first
  * /api/audit fails, by the model (502 from the handler) or with 401 (the session ended). */
-async function openApp(o: { variant?: string; live?: string[]; failFirst?: 'model' | 401 } = {}): Promise<World> {
+async function openApp(o: { failFirst?: 'model' | 401 } = {}): Promise<World> {
   const w: World = { p: null as unknown as Page, audits: [], auditHeaders: [], modelSaw: [], statuses: [], events: [], requests: [], errors: [] };
   const model: ModelCall = async (_s, user) => { w.modelSaw.push(user); if (o.failFirst === 'model' && w.modelSaw.length === 1) throw new Error('down'); return { text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 18.9, cycle: 'month', lastCharge: '2026-03-14' }] }), costUsd: 0 }; };
   const p = w.p = await (await browser.newContext()).newPage();
@@ -46,11 +45,10 @@ async function openApp(o: { variant?: string; live?: string[]; failFirst?: 'mode
   p.on('request', (r: PwRequest) => { w.requests.push({ url: r.url(), headers: r.headers(), body: r.postData() ?? '' }); });
   await p.clock.install();
   await polyfillPdfjs(p);
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://identitytoolkit.googleapis.com/**', (r) => r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })));
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession(o.live ?? [], { variant: o.variant ?? 'review' }) })));
+  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org' })));
   await p.route('**/api/event', (r) => { w.events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
   await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
   await p.route('**/api/audit', async (r) => {
@@ -70,7 +68,6 @@ async function openApp(o: { variant?: string; live?: string[]; failFirst?: 'mode
 
 type Upload = { name: string; mimeType: string; buffer: Buffer };
 const csv = (name: string, text: string): Upload => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
-const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
 /** Ticks the opt-in box and types the holder's name (the field only shows while the box is ticked). */
 const optIn = async (p: Page, name?: string) => { await p.locator('#f-anon').check(); if (name != null) await p.locator('#f-name').fill(name); };
 const choose = async (p: Page, files: Upload[]) => { await p.locator('#f-file').setInputFiles(files); await p.locator('.files li').first().waitFor(); };
@@ -120,7 +117,6 @@ describe('opt-in with the redactor: the name', () => {
     await p.locator('.pv').waitFor();
     expect(await p.locator('.pv').innerText()).toContain('The sample has no personal details');
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(Object.keys(w.audits[0]!)).toEqual(['statement']);
     expect(w.audits[0]!.statement).toContain('FITNESS PARK ZURICH');
@@ -146,7 +142,6 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(screen).toContain('IBAN');
     expect(w.audits).toEqual([]);
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.audits).toHaveLength(1);
     expect(Object.keys(w.audits[0]!)).toEqual(['statement']);                  // no csv, csvs or spending
@@ -178,7 +173,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     await p.clock.runFor(1000);
     const traces = (s: string) => /Zelda|Quixotefield/i.test(s);
@@ -206,9 +200,9 @@ describe('opt-in with the redactor: what is sent', () => {
     await findSubs(p);
     await expect.poll(() => reviews(w).length).toBe(1);
     const props = reviews(w)[0]!;
-    expect(Object.keys(props).sort()).toEqual(['anon_mode', 'holder_auto', 'kind', 'name_in_text', 'ocr', 'opened_rows', 'redacted', 'rows_read', 'rows_sent', 'sample', 'variant'].sort());
+    expect(Object.keys(props).sort()).toEqual(['anon_mode', 'holder_auto', 'kind', 'name_in_text', 'ocr', 'opened_rows', 'redacted', 'rows_read', 'rows_sent', 'sample'].sort());
     expect(Object.keys(props).length).toBeLessThanOrEqual(12);
-    expect(props).toMatchObject({ anon_mode: 'clean', variant: 'review', kind: 'csv', sample: false, opened_rows: false, ocr: false, name_in_text: true });
+    expect(props).toMatchObject({ anon_mode: 'clean', kind: 'csv', sample: false, opened_rows: false, ocr: false, name_in_text: true });
     expect(props.redacted).toMatch(/^[a-z]+ \d+(, [a-z]+ \d+)*$/);            // "name 4, iban 1"
     expect(props.redacted).toMatch(/\bname \d+/); expect(props.redacted).toMatch(/\biban 1\b/);
     expect(JSON.stringify(props)).not.toMatch(/Ada|Muster|CH93/);
@@ -224,7 +218,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.statement as string;
     expect(sent).toContain('Transfer to [NAME]'); expect(sent).toContain('Payment from [NAME]');
@@ -241,7 +234,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.statement as string;
     expect(sent).toMatch(/^=== statement 1 of 2 ===\n/);
@@ -260,7 +252,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.statement as string;
     expect(sent).toContain('NETFLIX.COM');
@@ -281,7 +272,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.statement as string;
     expect(sent).toContain('Buchungsdatum,Text,Belastung,Gutschrift');
@@ -313,7 +303,6 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(await p.locator('.pv').innerText()).toContain('read with text recognition');
     expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(true);
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.statement as string;
     expect(sent).toMatch(/NETFLIX/);
@@ -332,41 +321,31 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    await expect.poll(() => reviews(w)).toEqual([{ anon_mode: 'clean', stopped: true, sample: false, variant: 'review' }]);
+    await expect.poll(() => reviews(w)).toEqual([{ anon_mode: 'clean', stopped: true, sample: false }]);
     expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
-    expect(await p.locator('.adframe').count()).toBe(0);
     expect(await p.locator('.files li').count()).toBe(1);                      // the file is still there to read again
     expect(await p.locator('#f-name').inputValue()).toBe('');                  // the name was used once and forgotten
     expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
     await p.context().close();
   });
 
-  it('both variants: the same heading and buttons, data-variant, the feedback strip; only "review" offers the exact text', async () => {
-    const seen: string[] = [];
-    for (const variant of ['review', 'summary'] as const) {
-      const w = await openApp({ variant, live: ['privacy'] }), { p } = w;
-      await optIn(p, NAME);
-      await choose(p, [csv('bank.csv', OWN)]);
-      await read(p);
-      await p.locator('.pv').waitFor();
-      expect(await p.locator('.pv').getAttribute('data-variant')).toBe(variant);
-      seen.push(await p.locator('#modal h2').first().innerText());
-      expect(await p.locator('#modal .pv-btns button').allInnerTexts()).toEqual(['Find my subscriptions', 'Stop, send nothing']);
-      await p.locator('.pv #pv-feedback .mm-strip').waitFor();                 // the m_privacy strip, in both variants
-      const exact = p.getByText('Show exactly what will be sent');
-      expect(await exact.count()).toBe(variant === 'review' ? 1 : 0);
-      if (variant === 'review') {
-        await exact.click();
-        const text = await p.locator('.pv-exact pre').innerText();
-        expect(text).toContain('Dauerauftrag [NAME] Sparkonto');
-        expect(text).not.toMatch(/Ada|Muster|CH93/);
-      }
-      await findSubs(p);
-      await expect.poll(() => reviews(w)[0]?.variant).toBe(variant);
-      expect(reviews(w)[0]!.opened_rows).toBe(variant === 'review');
-      await p.context().close();
-    }
-    expect(seen).toEqual(['Check what leaves your device', 'Check what leaves your device']);
+  it('the review screen has the heading and buttons, and offers the exact text to be sent', async () => {
+    const w = await openApp(), { p } = w;
+    await optIn(p, NAME);
+    await choose(p, [csv('bank.csv', OWN)]);
+    await read(p);
+    await p.locator('.pv').waitFor();
+    expect(await p.locator('#modal h2').first().innerText()).toBe('Check what leaves your device');
+    expect(await p.locator('#modal .pv-btns button').allInnerTexts()).toEqual(['Find my subscriptions', 'Stop, send nothing']);
+    const exact = p.getByText('Show exactly what will be sent');
+    expect(await exact.count()).toBe(1);
+    await exact.click();
+    const text = await p.locator('.pv-exact pre').innerText();
+    expect(text).toContain('Dauerauftrag [NAME] Sparkonto');
+    expect(text).not.toMatch(/Ada|Muster|CH93/);
+    await findSubs(p);
+    await expect.poll(() => reviews(w)[0]?.opened_rows).toBe(true);
+    await p.context().close();
   });
 
   it('log out forgets a typed name', async () => {
@@ -390,7 +369,6 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.err', { hasText: 'Could not read the statement' }).waitFor();
     expect(w.statuses).toEqual([502]);
     expect(await p.locator('.files li .fname').allInnerTexts()).toEqual(['bank.csv', 'two.csv']);   // still there to read again
@@ -400,7 +378,6 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await read(p);
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.statuses).toEqual([502, 200]);
     expect(w.audits[1]).toEqual(w.audits[0]);                                  // the same redacted statement, read again from the same files
@@ -425,7 +402,6 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.getByRole('link', { name: 'Use a sample statement' }).click();     // the sample does not use the name: it is still typed in
     await p.locator('.pv').waitFor();
     await findSubs(p);
-    await passAd(p);
     await p.locator('#a-email').waitFor();                                     // 401: the session ended, back to log in
     expect(w.statuses).toEqual([401]);
     expect(await stored(p)).not.toMatch(/Ada|Muster/);
@@ -444,47 +420,12 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.locator('#f-anon').uncheck();
     await choose(p, [csv('bank.csv', OWN)]);
     await read(p);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.audits[0]).toEqual({ csvs: [OWN] });
     expect(w.auditHeaders[0]!['x-anon-mode']).toBe('raw');
     expect(await p.locator('.pv').count()).toBe(0);
     expect(reviews(w)).toEqual([]);
     expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);
-    await p.context().close();
-  });
-});
-
-describe('opt-in with the redactor on /preview (no backend)', () => {
-  it('the ticked path works from upload to results: name typed, review screen, redacted statement read by the demo', async () => {
-    const p = await (await browser.newContext()).newPage();
-    const errors: string[] = [], bodies: string[] = [];
-    p.on('pageerror', (e) => errors.push(e.message));
-    p.on('request', (r) => bodies.push(r.url() + ' ' + (r.postData() ?? '') + ' ' + JSON.stringify(r.headers())));
-    await p.clock.install();
-    await preMarkPreview(p);
-    await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
-    await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 204 }));
-    await p.goto(base + '/preview');
-    await p.getByRole('button', { name: 'Fill it in' }).click();
-    await p.getByRole('button', { name: 'Log in' }).click();
-    await p.locator('.drop').waitFor();
-    const name = 'Zelda Quixotefield';
-    const own = 'Kontoinhaber;' + name + '\nIBAN;' + IBAN + '\nDate,Description,Amount\n' + ['2026-01', '2026-02', '2026-03'].flatMap((m) => [`${m}-14,NETFLIX.COM,-18.90`, `${m}-20,SPOTIFY,-12.95`]).join('\n') + '\n';
-    await optIn(p, name);
-    await choose(p, [csv('own.csv', own)]);
-    await read(p);
-    await p.locator('.pv').waitFor();
-    expect(await p.locator('.pv').getAttribute('data-variant')).toMatch(/^(review|summary)$/);
-    await findSubs(p);
-    await p.getByRole('button', { name: 'Skip ad (preview only)' }).click();
-    await p.clock.runFor(2000);
-    await p.locator('.row').first().waitFor();
-    const list = await p.locator('#list').innerText();
-    expect(list).toMatch(/Netflix/i); expect(list).toMatch(/Spotify/i);
-    expect(bodies.join('\n')).not.toMatch(/Zelda|Quixotefield/);
-    expect(await stored(p)).not.toMatch(/Zelda|Quixotefield/);
-    expect(errors).toEqual([]);
     await p.context().close();
   });
 });
