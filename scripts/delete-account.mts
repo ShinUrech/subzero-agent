@@ -5,12 +5,12 @@
  *   FIREBASE_SERVICE_ACCOUNT='{...}' npm run delete:account -- <e-mail or uid>              (counts only)
  *   FIREBASE_SERVICE_ACCOUNT='{...}' npm run delete:account -- <e-mail or uid> --yes        (deletes)
  *   FIREBASE_SERVICE_ACCOUNT='{...}' npm run delete:account -- --request <deletionRequestId> [--yes]
- * Exit 0 ok, 1 not found / ambiguous / error. The work is in src/experiment/delete-account.ts (tested with stand-ins). Prints a by-hand checklist (old Google Sheet leftovers, Stripe test customer, mail).
+ * Exit 0 ok, 1 not found / ambiguous / error. The work is in src/backend/delete-account.ts (tested with stand-ins). Prints a by-hand checklist (old Google Sheet leftovers, Stripe test customer, mail).
  */
 import { cert, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { deleteAccount, formatPending, formatReport, listPending, parseArgs, USAGE, type AuthLike } from '../src/experiment/delete-account.js';
+import { deleteAccount, formatPending, formatReport, listPending, parseArgs, USAGE, type AuthLike } from '../src/backend/delete-account.js';
 
 const args = parseArgs(process.argv.slice(2));
 if (args.mode === 'error') { console.error(args.message + '\n' + USAGE); process.exit(1); }

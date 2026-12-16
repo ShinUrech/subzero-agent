@@ -79,7 +79,7 @@ export interface AgentRunStore {
   listLiveOlderThan(before: number): Promise<AgentRun[]>;
 }
 
-/** Everything the hosted agent needs. Built in src/experiment/deps.ts from the environment; tests pass fakes. */
+/** Everything the hosted agent needs. Built in src/backend/deps.ts from the environment; tests pass fakes. */
 export interface AgentKit {
   browser: BrowserProvider;
   runs: AgentRunStore;

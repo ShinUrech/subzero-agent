@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSubs, handleAgent, handleAuditAuthed, handleSession, handleSubs, type Deps } from '../src/experiment/handlers.js';
-import { MemoryStore } from '../src/experiment/store.js';
+import { cleanSubs, handleAgent, handleAuditAuthed, handleSession, handleSubs, type Deps } from '../src/backend/handlers.js';
+import { MemoryStore } from '../src/backend/store.js';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
 function mk(env: Deps['env'] = {}, fetchImpl?: typeof fetch) {

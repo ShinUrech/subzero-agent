@@ -15,7 +15,7 @@ Subzero is a free web app, with no ads and no payments, that finds the subscript
 |---|---|
 | `public/` | the static site (no build step except content-hash stamping): `index.html` + `app.js` (the app), `privacy.html`, `contact.html`, `install.html`, `docs.html`, `redact-lab.html` (a test page for the redactor), styles, `sw.js` |
 | `api/` | the six Vercel functions: `agent`, `audit`, `config`, `contact`, `session`, `subs` |
-| `src/experiment/` | endpoint logic and the Firestore store (the folder keeps its old name), `src/hosted/` the statement reader and the cancel agent runs, `src/agent/` the agent's tools and gate, `src/reminders.ts` the reminder rules |
+| `src/backend/` | endpoint logic and the Firestore store, `src/hosted/` the statement reader and the cancel agent runs, `src/agent/` the agent's tools and gate, `src/reminders.ts` the reminder rules |
 | `scripts/` | team tools (below) |
 | `tests/` | unit tests and browser tests (`vitest`, Playwright with Chrome) |
 | `docs/` | `HOSTED.md` (setup, environment variables, operations), `REDACTOR.md`, `ANONYMIZER.md`, `DEPLOY.md`, and the notes of the local demo |

@@ -2,7 +2,7 @@
  * Deletes ONE person's data on request ("Delete my data", or a mail to the team). Manual only, by the owner, through scripts/delete-account.mts: nothing in Subzero deletes
  * anything on a timer or by itself. The script's whole job is in this file so tests can run it against stand-ins (tests/delete-account.test.ts); it never runs in the app.
  *
- * What is tied to one account in Firestore (src/experiment/firestore-store.ts, src/hosted/agent-runs-firestore.ts, handleContact) and is deleted here:
+ * What is tied to one account in Firestore (src/backend/firestore-store.ts, src/hosted/agent-runs-firestore.ts, handleContact) and is deleted here:
  *   users/{uid} (the account record, with reminders prefs and the Stripe ids), subs/{uid}, events where uid, agentRuns where uid, agentDays where uid (and so {uid}_{day}),
  *   limits/contact-uid-{uid}_{day} (the contact form's daily count for the account), contactMessages with that uid or that e-mail (as account address or reply address),
  *   and the Firebase Authentication user.

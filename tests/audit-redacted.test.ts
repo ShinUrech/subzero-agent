@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { handleAudit, SYSTEM, type ModelCall } from '../src/hosted/audit-handler.js';
 import { breakLongRuns, checkRedacted, STATEMENT_NOTE } from '../src/hosted/redacted.js';
-import { handleAuditAuthed, handleSession, type Deps } from '../src/experiment/handlers.js';
-import { MemoryStore } from '../src/experiment/store.js';
+import { handleAuditAuthed, handleSession, type Deps } from '../src/backend/handlers.js';
+import { MemoryStore } from '../src/backend/store.js';
 
 // POST /api/audit with `statement`: the product's opt-in way ("remove my personal details on my device first"). The page sends ONE statement
 // already redacted on the device (public/redactor.js); the server redacts it once more, then the model reads it whole.

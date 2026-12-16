@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ipBucket, CONTACT_ALL_PER_DAY, CONTACT_MAX_CHARS, CONTACT_PER_DAY, handleContact, handleSession, type Deps } from '../src/experiment/handlers.js';
-import { MemoryStore } from '../src/experiment/store.js';
+import { ipBucket, CONTACT_ALL_PER_DAY, CONTACT_MAX_CHARS, CONTACT_PER_DAY, handleContact, handleSession, type Deps } from '../src/backend/handlers.js';
+import { MemoryStore } from '../src/backend/store.js';
 
 // Accounts and privacy: the e-mail check (emailVerified from the login token), "Delete my data" (a request, never a deletion)
 // and the /contact form (stored, limited per IP and per account; the team reads it with npm run inbox).

@@ -8,8 +8,8 @@
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { FirestoreStore } from '../src/experiment/firestore-store.js';
-import { MemoryStore, type SubRow } from '../src/experiment/store.js';
+import { FirestoreStore } from '../src/backend/firestore-store.js';
+import { MemoryStore, type SubRow } from '../src/backend/store.js';
 
 const PROJECT = 'demo-subzero';
 const host = process.env.FIRESTORE_EMULATOR_HOST ?? '';

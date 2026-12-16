@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import '../public/renewals.js';
-import { handleSession, type Deps } from '../src/experiment/handlers.js';
-import { handleCron, handleReminderPrefs, handleUnsubscribe, reminderRoute, resendMailer, type Mailer } from '../src/experiment/reminders.js';
-import { MemoryStore, type SubRow, type UserDoc } from '../src/experiment/store.js';
+import { handleSession, type Deps } from '../src/backend/handlers.js';
+import { handleCron, handleReminderPrefs, handleUnsubscribe, reminderRoute, resendMailer, type Mailer } from '../src/backend/reminders.js';
+import { MemoryStore, type SubRow, type UserDoc } from '../src/backend/store.js';
 import { cronAuthorized, dueReminders, reminderEmail, remindersOn, unsubscribeToken, unsubscribeUrl, verifyUnsubscribeToken, zurichDay } from '../src/reminders.js';
 import type { Mail } from '../src/reminders.js';
 

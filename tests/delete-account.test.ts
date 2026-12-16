@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Firestore } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
-import { deleteAccount, formatPending, formatReport, listPending, parseArgs, type AuthLike } from '../src/experiment/delete-account.js';
+import { deleteAccount, formatPending, formatReport, listPending, parseArgs, type AuthLike } from '../src/backend/delete-account.js';
 
 /** A stand-in for the Admin SDK calls the script uses: collection().doc().get/set, collection().where('==').get(), collection().get(), recursiveDelete(ref). Also counts deletes. */
 function fakeDb() {
@@ -185,7 +185,7 @@ describe('delete-account', () => {
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
     const used = new Set<string>();
     for (const f of files('src')) for (const m of readFileSync(f, 'utf8').matchAll(/collection\('([A-Za-z]+)'\)/g)) used.add(m[1]!);
-    const core = readFileSync('src/experiment/delete-account.ts', 'utf8').replace(/\/\*\*[\s\S]*?\*\//, '');
+    const core = readFileSync('src/backend/delete-account.ts', 'utf8').replace(/\/\*\*[\s\S]*?\*\//, '');
     const KEPT_ON_PURPOSE = ['meta'];   // group counters, no person
     expect([...used].filter((c) => !KEPT_ON_PURPOSE.includes(c) && !core.includes(`'${c}'`))).toEqual([]);
   });

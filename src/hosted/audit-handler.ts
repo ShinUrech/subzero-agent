@@ -22,7 +22,7 @@ export type ModelCall = (system: string, user: string) => Promise<{ text: string
 
 const MAX_FILE = 1_000_000, MAX_TOTAL = 3_000_000, MAX_BODY = MAX_TOTAL + 200_000;   // per statement, all statements, whole request
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-/** The model's cost of a read, for the logged-in endpoint to record (src/experiment/handlers.ts handleAuditAuthed, which removes the header before answering). */
+/** The model's cost of a read, for the logged-in endpoint to record (src/backend/handlers.ts handleAuditAuthed, which removes the header before answering). */
 export const COST_HEADER = 'x-sz-cost-usd';
 const withCost = (res: Response, costUsd: number | null) => { if (costUsd != null && Number.isFinite(costUsd)) res.headers.set(COST_HEADER, String(Math.round(costUsd * 1e6) / 1e6)); return res; };
 

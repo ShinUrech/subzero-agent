@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { checkRedacted, ResidualPiiError, residualBody } from '../src/hosted/redacted.js';
-import { handleAuditAuthed, handleSession, type Deps } from '../src/experiment/handlers.js';
-import { MemoryStore } from '../src/experiment/store.js';
+import { handleAuditAuthed, handleSession, type Deps } from '../src/backend/handlers.js';
+import { MemoryStore } from '../src/backend/store.js';
 
 interface Item { str: string; x: number; y: number; w: number; h?: number; page: number }
 interface Leak { ok: boolean; kinds: string[]; hits: { kind: string; line: number }[] }

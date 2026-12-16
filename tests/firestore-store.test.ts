@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { describe, expect, it } from 'vitest';
-import { FirestoreStore } from '../src/experiment/firestore-store.js';
+import { FirestoreStore } from '../src/backend/firestore-store.js';
 
 /** A tiny in-memory stand-in for the Admin SDK calls the store uses: collection/doc get, set (merge), update, add, where().get(), runTransaction. */
 function fakeDb() {

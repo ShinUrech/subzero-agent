@@ -3,7 +3,7 @@
  * Only `.get()` is called, nothing is ever written or deleted. E-mail addresses are shown only with --emails, and only for contact messages.
  */
 import type { Firestore } from 'firebase-admin/firestore';
-import { formatPending, listPending, type Pending } from './experiment/delete-account.js';
+import { formatPending, listPending, type Pending } from './backend/delete-account.js';
 
 export type Db = Pick<Firestore, 'collection'>;
 export const INBOX_USAGE = 'Usage: npm run inbox [-- --all] [-- --emails]\n  --all     also show handled contact messages and finished deletion requests\n  --emails  show reply-to and account e-mail addresses of contact messages (default: hidden)';

@@ -1,8 +1,8 @@
 // /api/agent (handleAgent) with a fake browser provider and a fake Anthropic client: no Browserbase, no model calls.
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { handleAgent, type Deps } from '../src/experiment/handlers.js';
-import { MemoryStore } from '../src/experiment/store.js';
+import { handleAgent, type Deps } from '../src/backend/handlers.js';
+import { MemoryStore } from '../src/backend/store.js';
 import { MemoryAgentRuns, type AgentKit, type RunView } from '../src/hosted/agent-types.js';
 import { BrowserBusy, type BrowserProvider } from '../src/hosted/browserbase.js';
 

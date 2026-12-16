@@ -1,5 +1,5 @@
 /**
- * Renewal reminders: the parts that need no store and no network (so they are easy to test). The routes are in src/experiment/reminders.ts.
+ * Renewal reminders: the parts that need no store and no network (so they are easy to test). The routes are in src/backend/reminders.ts.
  *  - which subscriptions are due for an e-mail today (the date rule is public/renewals.js, the same one the page uses),
  *  - the e-mail itself (plain text and minimal HTML),
  *  - the signed link that turns reminders off without a login,
@@ -7,7 +7,7 @@
  * Nothing here stores or deletes anything.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { SubRow, UserDoc } from './experiment/store.js';
+import type { SubRow, UserDoc } from './backend/store.js';
 
 // A plain browser script without types: it sets globalThis.SZRenewals (the one date rule for the page and the server). A side-effect import, so Vercel includes the file.
 import '../public/renewals.js';
