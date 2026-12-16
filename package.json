@@ -15,6 +15,8 @@
     "wait": "node --import tsx scripts/wait-for-click.mts",
     "wipe:experiment": "node --import tsx scripts/wipe-experiment.mts",
     "delete:account": "node --import tsx scripts/delete-account.mts",
+    "inbox": "node --import tsx scripts/inbox.mts",
+    "export:data": "node --import tsx scripts/export-data.mts",
     "test:emulator": "firebase emulators:exec --only firestore --project demo-subzero --config firebase.emulator.json \"\\\"$npm_node_execpath\\\" node_modules/vitest/vitest.mjs run tests/firestore-store.emulator.test.ts\"",
     "redact": "node --import tsx scripts/redact.mts"
   },
