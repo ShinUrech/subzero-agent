@@ -73,7 +73,6 @@ const optIn = async (p: Page, name?: string) => { await p.locator('#f-anon').che
 const choose = async (p: Page, files: Upload[]) => { await p.locator('#f-file').setInputFiles(files); await p.locator('.files li').first().waitFor(); };
 const read = (p: Page) => p.getByRole('button', { name: 'Read my statement' }).click();
 const findSubs = (p: Page) => p.getByRole('button', { name: 'Find my subscriptions' }).click();
-const reviews = (w: World) => w.events.filter((e) => e.type === 'privacy_review').map((e) => e.props);
 /** Every value the page stored, in localStorage and sessionStorage. */
 const stored = (p: Page) => p.evaluate(() => [localStorage, sessionStorage].flatMap((s) => Object.keys(s).map((k) => k + '=' + s.getItem(k))).join('\n'));
 
@@ -122,7 +121,7 @@ describe('opt-in with the redactor: the name', () => {
     expect(w.audits[0]!.statement).toContain('FITNESS PARK ZURICH');
     expect(w.auditHeaders[0]!['x-anon-mode']).toBe('clean');
     expect(w.statuses).toEqual([200]);
-    expect(reviews(w)[0]).toMatchObject({ anon_mode: 'clean', sample: true });
+    expect(w.events).toEqual([]);   // the page sends no events any more
     expect(w.errors).toEqual([]);
     await p.context().close();
   });
@@ -191,25 +190,6 @@ describe('opt-in with the redactor: what is sent', () => {
     await p.context().close();
   });
 
-  it('privacy_review on continue carries the contract props (counts only, never a value), at most 12', async () => {
-    const w = await openApp(), { p } = w;
-    await optIn(p, NAME);
-    await choose(p, [csv('bank.csv', OWN)]);
-    await read(p);
-    await p.locator('.pv').waitFor();
-    await findSubs(p);
-    await expect.poll(() => reviews(w).length).toBe(1);
-    const props = reviews(w)[0]!;
-    expect(Object.keys(props).sort()).toEqual(['anon_mode', 'holder_auto', 'kind', 'name_in_text', 'ocr', 'opened_rows', 'redacted', 'rows_read', 'rows_sent', 'sample'].sort());
-    expect(Object.keys(props).length).toBeLessThanOrEqual(12);
-    expect(props).toMatchObject({ anon_mode: 'clean', kind: 'csv', sample: false, opened_rows: false, ocr: false, name_in_text: true });
-    expect(props.redacted).toMatch(/^[a-z]+ \d+(, [a-z]+ \d+)*$/);            // "name 4, iban 1"
-    expect(props.redacted).toMatch(/\bname \d+/); expect(props.redacted).toMatch(/\biban 1\b/);
-    expect(JSON.stringify(props)).not.toMatch(/Ada|Muster|CH93/);
-    expect(typeof props.rows_read).toBe('number');
-    await p.context().close();
-  });
-
   it('a joint account: "Ada and Beat Muster" removes both names', async () => {
     const w = await openApp(), { p } = w;
     const joint = 'Date,Description,Amount\n' + ['01', '02', '03'].flatMap((m) => [`2026-${m}-05,Transfer to Beat Muster,-200.00`, `2026-${m}-06,Payment from Ada Muster,150.00`, `2026-${m}-14,NETFLIX.COM,-18.90`]).join('\n') + '\n';
@@ -257,7 +237,7 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(sent).toContain('NETFLIX.COM');
     expect(sent).toContain('[NAME]'); expect(sent).toContain('[IBAN]');
     expect(sent).not.toMatch(/Ada|Muster|CH93/);
-    expect(reviews(w)[0]).toMatchObject({ kind: 'pdf', ocr: false });
+    expect(w.events).toEqual([]);
     expect(w.requests.some((r) => r.url.includes('/vendor/pdfjs-'))).toBe(true);
     expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);
     await p.context().close();
@@ -279,7 +259,7 @@ describe('opt-in with the redactor: what is sent', () => {
     expect(sent).toContain('Date,Description,Debit,Credit,Currency');
     expect(sent).toContain('Uebertrag [NAME]');
     expect(sent).not.toMatch(/Laura|Meier|Bahnhof|CH93/);
-    expect(reviews(w)[0]).toMatchObject({ kind: 'xlsx+camt', ocr: false });
+    expect(w.events).toEqual([]);
     await p.context().close();
   });
 
@@ -307,13 +287,13 @@ describe('opt-in with the redactor: what is sent', () => {
     const sent = w.audits[0]!.statement as string;
     expect(sent).toMatch(/NETFLIX/);
     expect(sent).not.toMatch(/Muster/);
-    expect(reviews(w)[0]).toMatchObject({ kind: 'image', ocr: true });
+    expect(w.events).toEqual([]);
     await p.context().close();
   }, 120_000);
 });
 
 describe('opt-in with the redactor: the privacy screen', () => {
-  it('stop sends nothing, records only the stop, and the typed name is not kept for the next read', async () => {
+  it('stop sends nothing, records nothing, and the typed name is not kept for the next read', async () => {
     const w = await openApp(), { p } = w;
     await optIn(p, NAME);
     await choose(p, [csv('bank.csv', OWN)]);
@@ -321,7 +301,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     await p.locator('.pv').waitFor();
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
-    await expect.poll(() => reviews(w)).toEqual([{ anon_mode: 'clean', stopped: true, sample: false }]);
+    expect(w.events).toEqual([]);
     expect(w.requests.filter((r) => r.url.includes('/api/audit'))).toEqual([]);
     expect(await p.locator('.files li').count()).toBe(1);                      // the file is still there to read again
     expect(await p.locator('#f-name').inputValue()).toBe('');                  // the name was used once and forgotten
@@ -344,7 +324,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(text).toContain('Dauerauftrag [NAME] Sparkonto');
     expect(text).not.toMatch(/Ada|Muster|CH93/);
     await findSubs(p);
-    await expect.poll(() => reviews(w)[0]?.opened_rows).toBe(true);
+    expect(w.events).toEqual([]);
     await p.context().close();
   });
 
@@ -424,7 +404,7 @@ describe('opt-in with the redactor: the privacy screen', () => {
     expect(w.audits[0]).toEqual({ csvs: [OWN] });
     expect(w.auditHeaders[0]!['x-anon-mode']).toBe('raw');
     expect(await p.locator('.pv').count()).toBe(0);
-    expect(reviews(w)).toEqual([]);
+    expect(w.events).toEqual([]);
     expect(w.requests.some((r) => r.url.includes('/vendor/tesseract-'))).toBe(false);
     await p.context().close();
   });

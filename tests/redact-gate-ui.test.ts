@@ -60,10 +60,9 @@ async function review(p: Page, miss = '') {
   await p.locator('.pv').waitFor();
 }
 const send = (p: Page) => p.getByRole('button', { name: 'Find my subscriptions' });
-const blocked = (events: Ev[]) => events.filter((e) => e.type === 'redact_blocked').map((e) => e.props);
 
 describe('the final check on the review screen', () => {
-  it('a clean statement: Find my subscriptions works, no warning, no redact_blocked event', async () => {
+  it('a clean statement: Find my subscriptions works, no warning, no event request', async () => {
     const { p, events, audits } = await openApp();
     await review(p);
     expect(await p.locator('.pv-leak').count()).toBe(0);
@@ -71,7 +70,7 @@ describe('the final check on the review screen', () => {
     await send(p).click();
     await p.locator('.row').first().waitFor();
     expect(audits).toHaveLength(1);
-    expect(blocked(events)).toEqual([]);
+    expect(events).toEqual([]);   // the page records no events any more
   });
 
   it('an IBAN and a phone number still in the text: Send is off, the screen names the kind and the line, never the value, and nothing is sent', async () => {
@@ -95,9 +94,7 @@ describe('the final check on the review screen', () => {
     await p.waitForTimeout(100);
     expect(audits).toEqual([]);                                   // nothing was sent
     expect(await p.locator('.pv').count()).toBe(1);                // still on the screen
-    expect(blocked(events)).toEqual([{ where: 'device', kinds: 'iban, phone', hits_count: 2, sample: false }]);
-    expect(JSON.stringify(blocked(events))).not.toMatch(/CH93|555|0076/);
-    expect(events.filter((e) => e.type === 'privacy_review')).toEqual([]);   // it was not "reviewed and continued"
+    expect(events).toEqual([]);                                   // blocked on the device, and nothing is reported anywhere
   });
 
   it('every kind blocks: e-mail, card, AHV number', async () => {
@@ -117,7 +114,8 @@ describe('the final check on the review screen', () => {
     await p.getByRole('button', { name: 'Stop, send nothing' }).click();
     await p.locator('.pv').waitFor({ state: 'hidden' });
     expect(audits).toEqual([]);
-    expect(events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped)).toEqual([true]);
+    expect(events).toEqual([]);
+    await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // back on the upload screen
   });
 
   it('the sentence under the box says what the check is, and that it cannot see names or addresses', async () => {
@@ -140,7 +138,7 @@ describe('the server stops it (422 residual_pii)', () => {
     expect(msg).toContain('an IBAN, a phone number'); expect(msg).toContain('lines 3, 9'); expect(msg).toContain('Remove that line from your file');
     expect(msg).not.toContain('residual_pii');
     expect(audits).toHaveLength(1);
-    expect(blocked(events)).toEqual([]);   // the server counts its own blocks (redact_blocked, where: server)
+    expect(events).toEqual([]);
     expect(await p.getByRole('button', { name: 'Read my statement' }).count()).toBe(1);
   });
 });
