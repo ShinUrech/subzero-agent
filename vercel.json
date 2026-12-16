@@ -19,10 +19,6 @@
       "maxDuration": 60,
       "includeFiles": "public/redactor.js"
     },
-    "api/study.ts": {
-      "maxDuration": 60,
-      "includeFiles": "public/redactor.js"
-    },
     "api/agent.ts": {
       "maxDuration": 120
     }

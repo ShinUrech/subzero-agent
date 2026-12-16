@@ -10,7 +10,6 @@ import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { checkRedacted, ResidualPiiError, residualBody } from '../src/hosted/redacted.js';
 import { handleAuditAuthed, handleEvent, handleSession, type Deps } from '../src/experiment/handlers.js';
 import { MemoryStore } from '../src/experiment/store.js';
-import { handleStudy } from '../src/study/handler.js';
 
 interface Item { str: string; x: number; y: number; w: number; h?: number; page: number }
 interface Leak { ok: boolean; kinds: string[]; hits: { kind: string; line: number }[] }
@@ -258,12 +257,6 @@ describe('the server runs the same final check', () => {
     expect(e).toBeInstanceOf(ResidualPiiError);
     expect(residualBody(e as ResidualPiiError)).toEqual({ error: 'residual_pii', kinds: ['iban', 'phone'], lines: [6] });
     expect(JSON.stringify(e)).not.toMatch(/CH93|555/);
-  });
-  it('the pilot\'s /api/study detect answers the same 422', async () => {
-    const study = { call: call(), store: null, now: () => new Date(Date.UTC(2026, 11, 4, 12)) } as never;
-    const res = await withBlindRedactor(() => handleStudy(new Request('http://x/api/study', { method: 'POST', body: JSON.stringify({ action: 'detect', id: 'abcdefghij', statement: LEAKY }), headers: { 'content-type': 'application/json' } }), study));
-    expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({ error: 'residual_pii', kinds: ['iban', 'phone'], lines: [6] });
   });
   it('a logged-in read stopped by it is counted as redact_blocked (where, kinds, how many lines), not as a failed read, and no value is stored', async () => {
     const store = new MemoryStore(() => 0.5);

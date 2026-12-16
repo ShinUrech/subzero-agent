@@ -9,9 +9,7 @@ Used by:
   On continue the redacted statement goes to `POST /api/audit` as `{ statement }` with `x-anon-mode: clean`; the server
   (`src/hosted/redacted.ts`) runs the redactor over it once more and the AI model reads it whole. Unticked (the default), the file is
   sent as it is, as before. `/preview` has no model: its mock in `public/preview.js` reads the redacted text with simple rules.
-- **The stand-alone pilot (`/pilot`, task 1)**, which is no longer used as a separate study (its questions now run inside the
-  product, `docs/STUDY.md`). There the AI (when on) gets the redacted text through `/api/study` (action `detect`), which also
-  redacts it once more.
+- **The stand-alone pilot (`/pilot`, task 1)** was removed; it used to pass the redacted text through `/api/study` (action `detect`).
 
 **The person's name is always asked first** (decided Dec 2026). A name has no shape or check digit, so the rules find the holder only
 from context (a label, the postal address under it); a statement that prints the name with neither would send it. The test page
@@ -52,7 +50,7 @@ KIND and the line number of each hit, never the value.
   opens the exact text with line numbers and the offending lines marked, and says what to do (remove the line from the file or choose a period without it, read it again, or
   "Stop, send nothing"). No override. The event `redact_blocked` (`where: device`, `kinds: "iban, phone"`, `hits_count`, `sample`) is recorded; no value. `/pilot` does the same
   (its Continue is disabled).
-- **Server** (`src/hosted/redacted.ts` `checkRedacted`, used by `POST /api/audit` with `statement` and by `/api/study` action `detect`): after its own redaction pass it runs the same
+- **Server** (`src/hosted/redacted.ts` `checkRedacted`, used by `POST /api/audit` with `statement`): after its own redaction pass it runs the same
   check; a hit throws `ResidualPiiError` and the handler answers `422 { error: "residual_pii", kinds: [...], lines: [...] }` (first 20 lines). Nothing reaches the model; no value is in the
   answer or in a log. `handleAuditAuthed` records it as `redact_blocked` (`where: server`, kinds, `hits_count`), not as `statement_failed`. The page shows a plain message
   (`SZPrivacy.blockedMessage`) and the person is back on the upload screen.
