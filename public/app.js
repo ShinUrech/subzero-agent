@@ -46,18 +46,6 @@
       return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
     } catch { return { ok: false, status: 0, data: {} }; }
   };
-  const track = (type, props) => { api('/api/event', 'POST', { type, props: props || {} }); };
-  // Where this person came from (?ref=… in the link, e.g. ?ref=dp for design partners; the pilot's rule: a-z 0-9 - _, 20 characters, else "direct"), read when
-  // the page opens and kept for this tab, and the kind of screen (mobile up to 700px wide). Sent once per account in this browser as the event "visit".
-  const REF = (() => {
-    const q = (new URLSearchParams(location.search).get('ref') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
-    try { if (q) sessionStorage.setItem('sz-ref', q); return q || sessionStorage.getItem('sz-ref') || 'direct'; } catch { return q || 'direct'; }
-  })();
-  function sendVisit() {
-    const key = 'sz-visit-' + acctKey();
-    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { /* storage blocked: once per page */ }
-    track('visit', { ref: REF, device: matchMedia('(max-width: 700px)').matches ? 'mobile' : 'desktop' });
-  }
   let saveTimer = 0;
   const saveSubs = () => {
     clearTimeout(saveTimer);
@@ -77,7 +65,7 @@
   };
   const close = () => SZSheet.close();
   // Renewals list and renewal e-mails (reminders.js). emailReminders: the server can send e-mail (GET /api/config).
-  if (window.SZRemind) SZRemind.init({ api, track, me: () => me, on: () => emailReminders, change: () => render(), openAcct: () => openAcct() });
+  if (window.SZRemind) SZRemind.init({ api, me: () => me, on: () => emailReminders, change: () => render(), openAcct: () => openAcct() });
 
   // The account area is one avatar chip (the initial of the e-mail). It opens a sheet with the e-mail, whether the e-mail address is confirmed
   // (with a button that sends Firebase's confirmation link again), "Delete my data" (a request to the team)
@@ -139,13 +127,12 @@
   }
   /** Every way out (log out, or a session that ended): nothing of this person stays in the tab, not the chosen files, the typed name or the ticked box. */
   function signOut() { forgetNotes(acctKey()); SZAuth.signOut(); me = null; subs = []; currency = 'CHF'; picked = []; holderName = ''; anon = true; }
-  function logout() { track('logout'); signOut(); stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
+  function logout() { signOut(); stage = 'auth'; authMode = 'in'; updateAcct(); render(); foot(); }
   // ---- account ----
   async function startSession() {
     const r = await api('/api/session', 'POST', {});
     if (!r.ok) { authErr = r.status === 503 ? 'The site is not set up yet. Please try again later.' : 'Could not open your account. Try again.'; signOut(); stage = 'auth'; return render(); }
     me = r.data; updateAcct();
-    sendVisit();
     const s = await api('/api/subs');
     subs = s.ok && Array.isArray(s.data.subs) ? s.data.subs.map((x) => ({ ...x, currency: curOf(x.currency), id: 'r' + Math.random() })) : [];
     currency = subs.length ? subs[0].currency : 'CHF';
@@ -314,18 +301,15 @@
     if (st.text.length > MAX_STATEMENT) { close(); auditErr = 'That statement is too long to send (150,000 characters at most). Use a shorter period or fewer files.'; return render(); }
     let opened = false;
     // The final check, over the exact text that would be sent: if an IBAN, phone number, e-mail address, card, AHV number ... is still in it, Send is off (the server runs
-    // the same check). The event carries the kinds and how many lines, never a value.
+    // the same check).
     const leak = SZPrivacy.leakCheck(st);
-    if (!leak.ok) track('redact_blocked', { where: 'device', kinds: leak.kinds.join(', '), hits_count: leak.hits.length, sample: !!sample });
     const send = h('button', { disabled: leak.ok ? false : 'disabled', 'aria-disabled': leak.ok ? false : 'true', onclick: () => {
       if (!leak.ok) return;
-      // counts only (redacted: "name 2, iban 1"), never a removed value or the typed name
-      track('privacy_review', { anon_mode: 'clean', rows_read: st.rowsRead, rows_sent: st.rowsRead, kind: st.kinds || 'csv', sample: !!sample, opened_rows: opened, redacted: SZPrivacy.countsLine(st.counts), ocr: !!st.ocr, name_in_text: !!st.nameInText, holder_auto: !!st.holderAuto });   // holder_auto: the redactor found the holder's name by itself (label or address), not only from the typed name
       close(); readStatement(st.text, 'clean', undefined, !!sample);   // `picked` stays until the read worked (readStatement clears it), so a failed read can be retried
     } }, 'Find my subscriptions');
     show(h('h2', {}, 'Check what leaves your device'),
       SZPrivacy.redactedPanel(st, { product: true, sample: !!sample, typed: names, leak, onExpand: () => { opened = true; } }),
-      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => { track('privacy_review', { anon_mode: 'clean', stopped: true, sample: !!sample }); close(); } }, 'Stop, send nothing')));
+      h('div', { class: 'btns pv-btns' }, send, h('button', { class: 'ghost', onclick: () => close() }, 'Stop, send nothing')));
     modal.classList.add('wide');
   }
 
@@ -457,7 +441,6 @@
       const old = same.find((o) => key(o) === key(s));
       if (!old || !old.cancelled) return s;
       const charged = !!old.stillCharged || !!(old.cancelledAt && s.lastCharge && s.lastCharge > old.cancelledAt);
-      if (charged && !old.stillCharged) track('still_charged', { service: s.name });
       return { ...s, cancelled: true, cancelledAt: old.cancelledAt || null, stillCharged: charged };
     }), ...same.filter((o) => !names.has(key(o)))];
     subs = sample ? [...merged, ...subs.filter((o) => !o.sample)] : merged;
@@ -467,7 +450,6 @@
 
   // ---- cancelling. Two ways: the agent does it (and asks before every click that is not plain navigation), or a checklist. ----
   function confirmCancel(s) {
-    track('cancel_confirm_opened', { service: s.name });
     const later = () => openChecklist(s);
     const info = cancelInfo(s);
     const agentHere = agentOn && !NOT_ONLINE.has(info.how);   // phone or in person: only the checklist, the agent cannot do it
@@ -484,12 +466,10 @@
   // The tester's own mark (nothing checks it): the day is kept, so a later statement with a charge after it can show "Still being charged".
   function markCancelled(s, via) {
     s.cancelled = true; s.cancelledAt = isoDay(new Date()); s.stillCharged = false;
-    track('marked_cancelled', via === 'agent' ? { service: s.name, via } : { service: s.name });
     saveSubs(); render(); foot();
   }
   function unmarkCancelled(s) {
     s.cancelled = false; s.cancelledAt = null; s.stillCharged = false;
-    track('unmarked_cancelled', { service: s.name });
     saveSubs(); render(); foot();
   }
   // Who runs the browser and when it closes: Browserbase ends a session after 20 minutes; Kernel deletes an idle browser about 5 minutes after the page stops showing it.
@@ -503,7 +483,6 @@
   const sessionEnded = () => { signOut(); stage = 'auth'; authMode = 'in'; authErr = 'Your session ended. Please log in again.'; close(); updateAcct(); render(); };
   // The agent runs in a cloud browser (Kernel or Browserbase) that the server drives one step at a time; the page shows that browser (live view) and asks the tester.
   async function runAgent(s) {
-    track('agent_started', { service: s.name });
     const started = api('/api/agent', 'POST', { action: 'start', service: s.name, url: s.cancelUrl || null });
     lock(true); show(h('h2', {}, 'Opening a browser…'), h('p', {}, 'One moment.'));
     const r = await started;
@@ -545,7 +524,6 @@
     const stop = async (e) => {
       if (!on) return;
       off(); e.target.disabled = true;
-      track('agent_declined', { service: s.name });
       await api('/api/agent', 'POST', { action: 'stop', id });   // the agent only moves when this page asks for a step, so it does nothing more either way
       lock(false); stopped();
     };
@@ -554,7 +532,6 @@
     const decide = async (approve) => {
       if (!on) return;
       if (approve) approved = true;
-      track(approve ? 'agent_confirmed' : 'agent_declined', { service: s.name });
       working();
       drive(await call({ action: 'decision', approve }));   // "no": the server ends the run as declined at once and closes the browser
     };
@@ -612,7 +589,6 @@
   }
   function openChecklist(s) {
     const info = cancelInfo(s);
-    track('checklist_opened', { service: s.name, how: info.how || 'unknown' });
     const link = info.how !== 'phone' && info.how !== 'in-person' && info.url && isHttps(info.url) ? info.url : null;
     const help = info.helpUrl && isHttps(info.helpUrl) ? info.helpUrl : null;
     const search = 'https://www.google.com/search?q=' + encodeURIComponent('how to cancel ' + s.name + ' subscription');
@@ -644,7 +620,6 @@
       if (u && !isHttps(u)) { err.textContent = 'The cancel page link must start with https://'; return; }
       const found = lookup(n);
       subs.push({ id: 'm' + Date.now(), name: n, amount: Math.round(a * 100) / 100, cycle, currency, lastCharge: null, manual: true, ...found, cancelUrl: u || found.cancelUrl });
-      track('subs_added_manual', { service: n });
       stage = 'list'; saveSubs(); close(); render();
     };
     show(h('h2', {}, 'Add a subscription'), h('p', {}, 'Add something you pay for every month or year.'),

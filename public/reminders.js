@@ -1,6 +1,6 @@
 /* Renewal reminders on the page (docs/HOSTED.md). Loaded before app.js; needs renewals.js (the one date rule).
    window.SZRemind:
-   - init({ api, track, me, on, change, openAcct }): `on()` is whether the server can send e-mail (GET /api/config: emailReminders); `change()` redraws the list.
+   - init({ api, me, on, change, openAcct }): `on()` is whether the server can send e-mail (GET /api/config: emailReminders); `change()` redraws the list.
    - panel(subs): the "Renewals" list for the subscription list (everyone, guests too): "Renews in N days", soonest first, the ones inside the chosen lead time marked
      "Soon", and a calendar file (.ics) made on this device. false when there is nothing to show.
    - acctItems(): the block in the account sheet: the e-mail toggle and the lead time (1, 3 or 7 days). The same for every price group and plan.
@@ -13,7 +13,7 @@
     return e;
   };
   const LEADS = [1, 3, 7], KEY = 'sz-remind-days';
-  let ctx = { api: async () => ({ ok: false, data: {} }), track: () => {}, me: () => null, on: () => false, change: () => {}, openAcct: () => {} };
+  let ctx = { api: async () => ({ ok: false, data: {} }), me: () => null, on: () => false, change: () => {}, openAcct: () => {} };
   const init = (c) => { ctx = { ...ctx, ...c }; };
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const when = (n) => (n === 0 ? 'Renews today' : n === 1 ? 'Renews tomorrow' : 'Renews in ' + n + ' days');
@@ -54,7 +54,6 @@
       const f = R.ics(live, t, n, Date.now());
       if (!f.count) return;
       download('subzero-renewals.ics', f.text);
-      ctx.track('ics_download', { subs: list.length });
     };
     return el('section', { class: 'remind', 'aria-labelledby': 'remind-h' },
       el('h3', { id: 'remind-h' }, 'Renewals'),
@@ -86,7 +85,6 @@
       box.disabled = false;
       if (!r.ok) { box.checked = !want; status.textContent = r.data.code === 'unverified' ? 'Confirm your e-mail address first.' : r.status === 503 ? 'E-mail reminders are not switched on yet.' : 'Could not save. Try again in a moment.'; return; }
       m.reminders = r.data.reminders;
-      ctx.track(want ? 'reminders_on' : 'reminders_off', { days_before: m.reminders.daysBefore });
       status.textContent = want ? 'On. You get one e-mail per renewal, ' + m.reminders.daysBefore + (m.reminders.daysBefore === 1 ? ' day' : ' days') + ' ahead at the latest.' : 'Off. No more renewal e-mails.';
       ctx.change();
     });
