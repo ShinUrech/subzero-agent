@@ -234,9 +234,9 @@ describe('login screen: design "Day"', () => {
       expect(await p.evaluate(() => document.documentElement.classList.contains('is-auth'))).toBe(false);
       expect(await p.locator('#acct .acct-chip').innerText()).toBe('T');
       const t = await accountText(p);
-      expect(t).toContain('Test session (no account)');
+      expect(t).toContain('Guest session (no account)');
       expect(t).toMatch(/no e-mail address for you/);
-      expect(t).toMatch(/Logging out ends this test session for good/);
+      expect(t).toMatch(/Logging out ends this guest session for good/);
       expect(t).toContain('Delete my data');
       await logOutViaChip(p);
       await p.locator('#a-guest').waitFor();

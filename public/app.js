@@ -90,11 +90,11 @@
       try { await SZAuth.verifyEmail(); sent.textContent = 'Sent to ' + me.email + '. Open the link in that e-mail.'; } catch (x) { b.disabled = false; sent.textContent = x.message; }
     };
     show(h('h2', {}, 'Account'),
-      h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.guest ? 'Test session (no account)' : me.email)),
+      h('div', { class: 'acct-id' }, h('p', { class: 'acct-mail' }, me.guest ? 'Guest session (no account)' : me.email)),
       h('div', { class: 'btns' },
         me.deletionRequestedAt ? false : h('button', { type: 'button', class: 'ghost', onclick: openDelete }, 'Delete my data'),
         h('button', { type: 'button', class: 'ghost', onclick: () => { close(); logout(); } }, 'Log out')),
-      me.guest ? h('p', { class: 'acct-note', id: 'acct-guest' }, 'You are testing without an account, so Subzero has no e-mail address for you. Logging out ends this test session for good.') : false,
+      me.guest ? h('p', { class: 'acct-note', id: 'acct-guest' }, 'You are in a guest session, so Subzero has no e-mail address for you. Logging out ends this guest session for good.') : false,
       !me.guest && me.emailVerified === false ? h('div', { class: 'acct-verify' },
         h('p', { class: 'acct-note' }, 'Your e-mail address is not confirmed yet.'),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'ghost', onclick: resend }, 'Send a confirmation link')), sent) : false,

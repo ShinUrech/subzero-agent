@@ -166,7 +166,7 @@ describe('the product page /', () => {
     await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
     await openAccount(p);
     const t = await p.locator('#modal').innerText();
-    expect(t).toContain('Test session (no account)');
+    expect(t).toContain('Guest session (no account)');
     expect(t).toContain('Subzero has no e-mail address for you');
     expect(t).not.toContain('not confirmed');
     for (const name of ['Delete my data', 'Log out']) expect(await p.locator('#modal').getByRole('button', { name }).count()).toBe(1);
