@@ -169,7 +169,7 @@ describe('bottom sheet at 390x844', () => {
   });
 });
 
-describe('non-dismissable sheet (forced final feedback, checkout steps)', () => {
+describe('non-dismissable sheet (a locked dialog, e.g. while the agent runs)', () => {
   it('ignores Escape, the scrim and the handle, shows no grab pill, and still closes from its own content', async () => {
     const p = await harness(390, 844);
     await openSheet(p, { dismissable: false }); await settled(p);

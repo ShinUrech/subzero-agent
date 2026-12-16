@@ -3,12 +3,11 @@
      run, unless a test sets window.__SZ_SW = true before the page loads.
    - "Install Subzero" for Android and other Chromium browsers: keeps the browser's beforeinstallprompt event and shows every [data-pwa-install]
      element while the browser offers an install. preventDefault() keeps Chrome's own install mini-infobar away: no popup, only our button in the
-     footer, the account sheet and /install, the same for every price group. Nothing is shown inside the installed app or where the browser
+     footer, the account sheet and /install. Nothing is shown inside the installed app or where the browser
      never fires the event (Safari, Firefox): /install has the steps for those.
      https://developer.chrome.com/blog/a2hs-updates , https://web.dev/articles/customize-install
    - Marks <html> with .pwa-standalone inside the installed app (pwa.css hides the install links there).
-   window.SZPwa: standalone(), canInstall(), install(), acctItems() (the line for the account sheet, or null inside the installed app),
-   checkoutMark(on), checkoutOpen() (a checkout started inside the installed app that Stripe has not returned from yet). */
+   window.SZPwa: standalone(), canInstall(), install(), acctItems() (the line for the account sheet, or null inside the installed app). */
 (() => {
   const DEV = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   if ('serviceWorker' in navigator && (!DEV || window.__SZ_SW === true)) {
@@ -59,14 +58,6 @@
     return p;
   }
 
-  // A checkout opened from inside the installed app (app.js openOffer / checkoutFromApp). Stripe's return (/?checkout=success|cancel) clears it here,
-  // before app.js runs that return, so the sheet's Close does not count a "checkout_cancelled" twice when the return already did (where the payment
-  // window shares this storage). Blocked storage: nothing is remembered, and Close counts it.
-  const CHECKOUT_KEY = 'sz-checkout-open';
-  const checkoutMark = (on) => { try { if (on) localStorage.setItem(CHECKOUT_KEY, '1'); else localStorage.removeItem(CHECKOUT_KEY); } catch { /* see above */ } };
-  const checkoutOpen = () => { try { return localStorage.getItem(CHECKOUT_KEY) === '1'; } catch { return true; } };
-  if (/[?&]checkout=/.test(location.search)) checkoutMark(false);
-
-  window.SZPwa = { standalone, canInstall: () => !!deferred && !standalone(), install, acctItems, checkoutMark, checkoutOpen };
+  window.SZPwa = { standalone, canInstall: () => !!deferred && !standalone(), install, acctItems };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paint, { once: true }); else paint();
 })();

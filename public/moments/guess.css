@@ -1,4 +1,0 @@
-/* Moment "guess": styles for this moment only (the shared form styles are in /moments.css). The buttons follow the shared .btns rules (column on a phone, 48px). */
-.mm-guess .qrow input { max-width:180px; }
-.mm-guess .qrow input[aria-invalid="true"] { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }   /* errors without red */
-@media (max-width:480px) { .mm-guess h2 { font-size:var(--fs-title); letter-spacing:var(--tr-title); } .mm-guess .qrow input { max-width:none; } }

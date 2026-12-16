@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { momentsSession, preMarkPreview } from './helpers/moments.js';
 import { openAccount } from './helpers/account.js';
 
 // Accounts and privacy in the browser: the footer links, /privacy, the /contact form, Firebase's confirmation e-mail after sign-up,
@@ -30,15 +29,14 @@ async function page(): Promise<{ p: Page; errors: string[] }> {
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   return { p, errors };
 }
 
 describe('footer links', () => {
-  it('/ and /preview link to /privacy and /contact', async () => {
+  it('/ links to /privacy and /contact', async () => {
     const { p } = await page();
     await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-    for (const path of ['/', '/preview']) {
+    for (const path of ['/']) {
       await p.goto(base + path);
       const nav = p.locator('nav.legal');
       expect(await nav.getByRole('link', { name: 'Privacy' }).getAttribute('href'), path).toBe('/privacy');
@@ -46,7 +44,7 @@ describe('footer links', () => {
     }
     await p.goto(base + '/');
     await p.locator('#a-consent').waitFor();
-    expect(await p.locator('.auth-more a').getAttribute('href')).toBe('/privacy');   // next to the consent box
+    expect(await p.locator('label[for=a-consent] a').getAttribute('href')).toBe('/privacy');   // the consent names the privacy policy
     expect((await p.locator('nav.legal a').first().boundingBox())!.height).toBeGreaterThanOrEqual(44 - 0.5);
     await p.context().close();
   });
@@ -60,7 +58,7 @@ describe('/privacy', () => {
     const heads = await p.locator('h2').allInnerTexts();
     expect(heads).toEqual(expect.arrayContaining(['Who runs Subzero', 'What is stored with your account', 'Where your data goes', 'How long data is kept', 'Asking for deletion']));
     const text = await p.locator('.legal-text').innerText();
-    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'YouTube', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'A test session without an account']) expect(text).toContain(w);
+    for (const w of ['Firebase', 'Anthropic', 'Stripe', 'Vercel', 'CS-500', 'Nothing is deleted automatically', 'Delete my data', 'last digits of a card', 'conversation with the model is emptied when the run ends', 'can include your e-mail address and are removed when you log out', 'CHF 2.90, 3.90 or 5.90', 'do not tell other testers', 'A test session without an account']) expect(text).toContain(w);
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);   // no e-mail address is published
     // what the merged features store or send: Stripe codes after a test payment, each row's currency, the example-statement and cancel marks,
     // files turned into rows on the device, and the agent's page text and choices (never field values)
@@ -129,32 +127,33 @@ describe('/contact', () => {
 describe('the product page /', () => {
   async function openApp(session: Record<string, unknown>) {
     const { p, errors } = await page();
-    const firebase: Record<string, unknown>[] = [], contact: Record<string, unknown>[] = [];
+    const firebase: Record<string, unknown>[] = [], contact: Record<string, unknown>[] = [], sessionBodies: Record<string, unknown>[] = [];
     let contactReply = ok({ ok: true, requestedAt: Date.UTC(2026, 11, 5), already: false });
     await p.route('https://identitytoolkit.googleapis.com/**', async (r) => { firebase.push({ path: new URL(r.request().url()).pathname, ...JSON.parse(r.request().postData() ?? '{}') }); await r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600', email: 'ada@example.org' })); });
     await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
     await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', arm: 'p390', priceChf: 3.9, adFree: false, ...momentsSession(), ...session })));
+    await p.route('**/api/session', (r) => { sessionBodies.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ email: 'ada@example.org', ...session })); });
     await p.route('**/api/event', (r) => r.fulfill(ok({ ok: true })));
     await p.route('**/api/subs', (r) => r.fulfill(ok({ subs: [] })));
     await p.route('**/api/contact', (r) => { contact.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(contactReply); });
     await p.goto(base + '/');
-    return { p, errors, firebase, contact, setContactReply: (x: ReturnType<typeof ok>) => { contactReply = x; } };
+    return { p, errors, firebase, contact, sessionBodies, setContactReply: (x: ReturnType<typeof ok>) => { contactReply = x; } };
   }
 
   it('sign-up asks Firebase to send its confirmation e-mail and does not wait for it; the account menu can send it again', async () => {
-    const { p, errors, firebase } = await openApp({ emailVerified: false, contactOk: true });
-    const consent = await p.locator('label[for=a-consent]').innerText();   // the real product (not /preview): short, the details are on /privacy (Dec 2026)
-    for (const w of ['student experiment', 'not stored', 'can miss some', 'AI model', 'keeps my e-mail address with my answers', 'ask for deletion in the account menu']) expect(consent).toContain(w);
-    for (const w of ['Google Sheet', 'Anthropic', 'HTTPS']) expect(consent).not.toContain(w);   // no tool names
-    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check(); await p.locator('#a-contact').check();
+    const { p, errors, firebase, sessionBodies } = await openApp({ emailVerified: false });
+    const consent = await p.locator('label[for=a-consent]').innerText();   // plain consent, the details are on /privacy
+    expect(consent).toBe('I agree to the terms in the privacy policy and that Subzero processes my e-mail and my subscription list to run the service.');
+    expect(await p.locator('#a-contact').count()).toBe(0);                   // no optional "e-mail me later" box
+    await p.locator('#a-email').fill('ada@example.org'); await p.locator('#a-pw').fill('correct horse battery'); await p.locator('#a-consent').check();
     await p.getByRole('button', { name: 'Create account' }).click();
     await p.getByRole('button', { name: 'Read my statement' }).waitFor();   // not blocked
     expect(firebase.map((x) => x.path)).toEqual(['/v1/accounts:signUp', '/v1/accounts:sendOobCode']);
     expect(firebase[1]).toMatchObject({ requestType: 'VERIFY_EMAIL', idToken: 'tok-u1' });
+    expect(sessionBodies[0]).toEqual({});                                      // nothing about contact or the sheet is sent any more
     await openAccount(p);
     const sheet = p.locator('#modal');
-    expect(await sheet.innerText()).toContain('Your e-mail address is not confirmed yet. Only confirmed addresses are on the team\'s main list of people who agreed to be e-mailed. The team sees unconfirmed ones apart and may ask you to confirm first.');
+    expect(await sheet.innerText()).toContain('Your e-mail address is not confirmed yet.');
     await sheet.getByRole('button', { name: 'Send a confirmation link' }).click();
     await p.locator('#acct-sent', { hasText: 'Sent to ada@example.org' }).waitFor();
     expect(firebase.filter((x) => x.requestType === 'VERIFY_EMAIL')).toHaveLength(2);
@@ -177,7 +176,7 @@ describe('the product page /', () => {
   });
 
   it('a confirmed account sees no confirmation line', async () => {
-    const { p } = await openApp({ emailVerified: true, contactOk: true });
+    const { p } = await openApp({ emailVerified: true });
     await p.evaluate(() => localStorage.setItem('sz-rt', 'rt-1')); await p.reload();
     await openAccount(p);
     expect(await p.locator('#modal').innerText()).not.toContain('not confirmed');

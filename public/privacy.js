@@ -288,14 +288,12 @@
     hint: 'Names of shops, and of people you paid or who paid you, stay in. Our server removes personal details once more and runs a last pattern check (it stops everything if an IBAN, phone number, e-mail address, card or AHV number is still in the text), then an AI model from Anthropic names your subscriptions. Subzero does not store the statement.',
   };
   /**
-   * The review of a redacted statement. opts.variant: 'review' (summary + "show exactly what will be sent") or 'summary' (summary only).
+   * The review of a redacted statement: what was removed, what is shared, and "show exactly what will be sent" (the exact rows).
    * opts.sample: the sample statement. opts.typed: the names typed in. opts.onExpand(): the exact text was opened.
-   * Optional, for the product (app.js); /pilot passes none of them and gets the screen as before:
-   * opts.product: the product's look and wording (the SVG lock, data-variant on .pv, PRODUCT_COPY).
-   * opts.feedback(host): HOOK for the privacy feedback moment, as in panel(): an empty element at the end of the screen, in both variants.
+   * Optional, for the product (app.js): opts.product: the product's look and wording (the SVG lock, PRODUCT_COPY).
    */
   function redactedPanel(st, opts = {}) {
-    const variant = opts.variant || 'review', product = !!opts.product;
+    const product = !!opts.product;
     const removed = Object.keys(WHAT).filter((k) => st.counts[k]).map((k) => {
       const vals = st.found.filter((f) => f.type === k).map((f) => f.value);
       return h('li', {}, h('b', {}, WHAT[k][0] + (st.counts[k] > 1 ? ' (' + st.counts[k] + ' places)' : '')), vals.length ? h('small', { class: 'pv-vals' }, vals.slice(0, 4).join(' · ') + (vals.length > 4 ? ' …' : '')) : false);
@@ -307,17 +305,17 @@
     const warn = !opts.sample && opts.typed && opts.typed.length && !st.nameInText
       ? h('p', { class: 'hintbox' }, product ? PRODUCT_COPY.warn : 'Your name, as you typed it, does not appear in this statement. If the bank prints it differently (initials, another spelling), go back and type it that way, or check the text below before you continue.')
       : false;
-    // The final check stopped this text (opts.leak, from leakCheck): what it found, by kind and line, and the text itself with those lines marked, open in both variants.
+    // The final check stopped this text (opts.leak, from leakCheck): what it found, by kind and line, and the text itself with those lines marked, open.
     const leak = opts.leak && !opts.leak.ok ? opts.leak : null;
     const pre = h('pre', { class: 'pv-rows pv-text' });
     if (leak) numbered(pre, st.text, new Set(leak.hits.map((x) => x.line)));
-    const exact = variant === 'review' || leak ? h('details', { class: 'pv-exact', open: leak ? 'open' : false, ontoggle: leak ? () => {} : (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre) : false;
+    const exact = h('details', { class: 'pv-exact', open: leak ? 'open' : false, ontoggle: leak ? () => {} : (e) => { if (e.target.open) { if (!pre.firstChild) highlighted(pre, st.text); if (opts.onExpand) opts.onExpand(); } } }, h('summary', {}, 'Show exactly what will be sent'), pre);
     const stop = leak ? h('div', { class: 'hintbox pv-leak', role: 'alert' },
       h('b', {}, 'Not sent: this text still holds something that looks like a personal detail'),
       h('ul', {}, leak.hits.slice(0, 12).map((x) => h('li', {}, 'Line ' + x.line + ': ' + LEAK_WHAT[x.kind]))),
       leak.hits.length > 12 ? h('p', {}, 'and ' + (leak.hits.length - 12) + ' more.') : false,
       h('p', {}, 'Nothing has left your device and you cannot continue with this text. Remove ' + (leak.hits.length === 1 ? 'that line' : 'those lines') + ' from your file (or choose a period without ' + (leak.hits.length === 1 ? 'it' : 'them') + ') and read it again, or press "Stop, send nothing". This check looks for patterns such as IBANs, phone numbers and card numbers; it cannot spot a name or an address.')) : false;
-    return h('div', { class: 'pv', 'data-variant': product ? variant : false }, head, stop, warn,
+    return h('div', { class: 'pv' }, head, stop, warn,
       h('div', { class: 'pv-cols' },
         h('div', { class: 'pv-box pv-gone' }, h('b', {}, 'Removed on this device'),
           removed.length ? h('ul', {}, removed) : h('p', { class: 'pv-hint' }, opts.sample ? 'The sample has no personal details (it is made up).' : product ? PRODUCT_COPY.none : 'No personal details were found besides what is listed.'),
@@ -325,7 +323,7 @@
         h('div', { class: 'pv-box pv-keep' }, h('b', {}, 'Shared with Subzero'),
           product ? h('p', { class: 'pv-share' }, PRODUCT_COPY.share(st.rowsRead)) : h('p', { class: 'pv-share' }, 'The rest of the statement as it is: ', h('b', {}, String(st.rowsRead)), ' rows with dates, descriptions, amounts and balances.'),
           h('p', { class: 'pv-hint' }, product ? PRODUCT_COPY.hint : 'Names of shops, and of people you paid or who paid you, stay in. Your statement file itself is not uploaded or kept.'))),
-      exact, opts.feedback ? feedback(opts.feedback) : false);
+      exact);
   }
 
   window.SZPrivacy = { check, read, readRaw, isImage, readText, panel, isPdf, heading, emptyMessage, checkAny, readStatements, readSample, redactedPanel, countsLine, highlighted, leakCheck, blockedMessage, LEAK_WHAT };

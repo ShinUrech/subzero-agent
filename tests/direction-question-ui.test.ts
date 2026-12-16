@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleAudit, type ModelCall } from '../src/hosted/audit-handler.js';
 import { anonCalls, polyfillPdfjs, spyAnon, textPdf } from './helpers/anon.js';
 import { camt053, sixEntries, workbook } from './helpers/statement-files.js';
-import { momentsSession } from './helpers/moments.js';
 
 /**
  * "Which sign means money going out?": a file that does not say is never guessed (default path only: the opt-in path sends the redacted statement whole). The page talks to the REAL /api/audit handler (a recording model behind it),
@@ -30,18 +29,17 @@ afterAll(async () => { await browser.close(); server.close(); });
 
 const ok = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 interface World { p: Page; audits: { csvs: string[]; spending?: string }[]; modelSaw: string[]; statuses: number[] }
-async function openApp(variant = 'review'): Promise<World> {
+async function openApp(): Promise<World> {
   const w: World = { p: null as unknown as Page, audits: [], modelSaw: [], statuses: [] };
   const model: ModelCall = async (_s, user) => { w.modelSaw.push(user); return { text: JSON.stringify({ currency: 'CHF', subscriptions: [{ name: 'Netflix', amount: 15.9, cycle: 'month', lastCharge: '2026-11-05' }] }), costUsd: 0 }; };
   const p = w.p = await (await browser.newContext()).newPage();
   await p.clock.install();
   await polyfillPdfjs(p);
   await spyAnon(p);
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://identitytoolkit.googleapis.com/**', (r) => r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })));
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession([], { variant }) })));
+  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org' })));
   await p.route('**/api/event', (r) => r.fulfill(ok({ ok: true })));
   await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
   await p.route('**/api/audit', async (r) => {
@@ -65,16 +63,14 @@ const CLEAR = ['Date,Description,Amount', ...months.map((m) => `${m}-05,NETFLIX.
 type Upload = { name: string; mimeType: string; buffer: Buffer };
 const csv = (name: string, text: string): Upload => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 const pdf = (name: string, lines: [number, string][][]): Upload => ({ name, mimeType: 'application/pdf', buffer: textPdf(lines) });
-const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
 const choose = async (p: Page, files: Upload[], raw = true) => { if (raw) await p.locator('#f-anon').uncheck(); await p.locator('#f-file').setInputFiles(files); await p.locator('.files li').first().waitFor(); await p.getByRole('button', { name: 'Read my statement' }).click(); };   // raw: untick the box (ticked by default since Dec 2026)
 const question = (p: Page) => p.locator('#modal', { has: p.getByRole('heading', { name: 'Which sign means money going out?' }) });
 const MINUS = 'Payments out are shown as minus (-)', PLUS = 'Payments out are shown as plus (+)';
 
 describe('the question "which sign means money going out?"', () => {
-  it('raw path: asks before anything reaches the model, resends the same file with the answer (no second ad), and remembers nothing', async () => {
+  it('raw path: asks before anything reaches the model, resends the same file with the answer, and remembers nothing', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [csv('bank.csv', AMBIGUOUS)]);
-    await passAd(p);                                              // the ad plays while the first read runs
     await question(p).waitFor();
     expect(w.statuses).toEqual([422]);
     expect(w.modelSaw).toEqual([]);                               // nothing was sent to the model before the answer
@@ -84,7 +80,7 @@ describe('the question "which sign means money going out?"', () => {
     expect(text).not.toMatch(/Meier|Fakemieter/);                 // and only that one row
     expect(await question(p).getByRole('button').allInnerTexts()).toEqual([MINUS, PLUS, 'Cancel']);
     await question(p).getByRole('button', { name: MINUS }).click();
-    await p.locator('.row').first().waitFor();                    // no second ad: the list is there
+    await p.locator('.row').first().waitFor();                    // the list is there
     expect(w.audits).toHaveLength(2);
     expect(w.audits[1]).toEqual({ csvs: w.audits[0]!.csvs, spending: 'negative' });   // the same files, plus the answer
     expect(w.audits[0]).not.toHaveProperty('spending');
@@ -95,7 +91,6 @@ describe('the question "which sign means money going out?"', () => {
     // Nothing is remembered: the next ambiguous file is asked about again.
     await p.getByRole('button', { name: 'Upload statements' }).click();
     await choose(p, [csv('bank2.csv', AMBIGUOUS)]);
-    await passAd(p);
     await question(p).waitFor();
     expect(w.audits).toHaveLength(3);
     expect(w.audits[2]).not.toHaveProperty('spending');
@@ -106,7 +101,6 @@ describe('the question "which sign means money going out?"', () => {
     const w = await openApp(), { p } = w;
     const german = ['Datum;Buchungstext;Betrag;Saldo;IBAN', ...months.flatMap((m) => [`01.${m.slice(5)}.2026;Honorar Kunde Anna Weber;1200,00;5000,00;CH93 0076 2011 6238 5295 7`, `02.${m.slice(5)}.2026;Auftrag Rolf Meier;800,00;5800,00;CH93 0076 2011 6238 5295 7`, `05.${m.slice(5)}.2026;NETFLIX.COM;-15,90;5784,10;CH93 0076 2011 6238 5295 7`, `06.${m.slice(5)}.2026;Miete Eingang Fakemieter;1500,00;7284,10;CH93 0076 2011 6238 5295 7`])].join('\n');
     await choose(p, [csv('konto.csv', german)]);
-    await passAd(p);
     await question(p).waitFor();
     const text = await question(p).innerText();
     expect(text).not.toMatch(/A row of the file|Weber|Meier|Fakemieter|CH93|5000/);
@@ -117,7 +111,6 @@ describe('the question "which sign means money going out?"', () => {
   it('a file that says it is clear is never asked about', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [csv('clear.csv', CLEAR)]);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.statuses).toEqual([200]);
     expect(await question(p).count()).toBe(0);
@@ -127,7 +120,6 @@ describe('the question "which sign means money going out?"', () => {
   it('Cancel and Escape send nothing more and leave the files in place', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [csv('bank.csv', AMBIGUOUS)]);
-    await passAd(p);
     await question(p).waitFor();
     await question(p).getByRole('button', { name: 'Cancel' }).click();
     await p.locator('#veil').waitFor({ state: 'hidden' });
@@ -135,8 +127,6 @@ describe('the question "which sign means money going out?"', () => {
     expect(await p.locator('.err').count()).toBe(0);
     expect(w.audits).toHaveLength(1);
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.locator('.adframe').waitFor();                        // a new read starts again from the top
-    await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click();
     await question(p).waitFor();
     await p.keyboard.press('Escape');
     await p.locator('#veil').waitFor({ state: 'hidden' });
@@ -148,7 +138,6 @@ describe('the question "which sign means money going out?"', () => {
   it('with several files, the question names the one in doubt', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [csv('clear.csv', CLEAR), csv('odd-one.csv', AMBIGUOUS)]);
-    await passAd(p);
     await question(p).waitFor();
     expect(await question(p).innerText()).toContain('odd-one.csv');
     expect(await question(p).innerText()).not.toContain('clear.csv');
@@ -163,7 +152,6 @@ describe('the question "which sign means money going out?"', () => {
     const line = (d: string, text: string, a: string): [number, string][] => [[50, d], [150, text], [400, a]];
     const rows = months.flatMap((m) => [line(`01.${m.slice(5)}.2026`, 'Honorar Kunde Anna Weber Fakeprojekt Nummer 1234567890', '1200.00'), line(`02.${m.slice(5)}.2026`, 'Miete Eingang Fakemieter', '1500.00'), line(`03.${m.slice(5)}.2026`, 'Auftrag Rolf Meier', '800.00'), line(`05.${m.slice(5)}.2026`, 'NETFLIX.COM', '15.90')]);
     await choose(p, [pdf('statement.pdf', [[[50, 'Date'], [150, 'Description'], [400, 'Amount']], ...rows])]);
-    await passAd(p);
     await question(p).waitFor();
     const text = await question(p).innerText();
     expect(text).toMatch(/01\.06\.2026 · Honorar Kunde Anna Weber Fakep · 1200\.00/);   // description shortened to 30 characters
@@ -183,7 +171,6 @@ describe('the question "which sign means money going out?"', () => {
     expect(await question(p).count()).toBe(0);
     expect(w.audits).toEqual([]);
     await p.getByRole('button', { name: 'Find my subscriptions' }).click();
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(await question(p).count()).toBe(0);
     expect(w.statuses).toEqual([200]);
@@ -206,7 +193,6 @@ describe('raw PDF: the amount keeps its direction', () => {
       L(`05.${m.slice(5)}.2026`, 'NETFLIX.COM', [330, '15.90'], [490, '7784.10']),
       L(`09.${m.slice(5)}.2026`, 'SPOTIFY', [330, '12.95'], [490, '7771.15'])]);
     await choose(p, [pdf('statement.pdf', [head, ...rows])]);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.statuses).toEqual([200]);                           // not ambiguous: the direction came from the columns
     const sent = w.audits[0]!.csvs[0]!;
@@ -222,7 +208,6 @@ describe('raw PDF: the amount keeps its direction', () => {
     const w = await openApp(), { p } = w;
     const rows = months.flatMap((m) => [L(`01.${m.slice(5)}.2026`, 'LOHN ACME AG', [400, '+5400.00']), L(`02.${m.slice(5)}.2026`, 'Miete Eingang Fakemieter', [400, '+1500.00']), L(`05.${m.slice(5)}.2026`, 'NETFLIX.COM', [400, '-15.90'])]);
     await choose(p, [pdf('statement.pdf', [[[40, 'Date'], [110, 'Description'], [400, 'Amount']], ...rows])]);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     expect(w.audits[0]!.csvs[0]).toContain('05.06.2026,NETFLIX.COM,-15.90');
     expect(w.audits[0]!.csvs[0]).toContain('01.06.2026,LOHN ACME AG,+5400.00');
@@ -233,20 +218,15 @@ describe('raw PDF: the amount keeps its direction', () => {
 });
 
 describe('review heading and error messages', () => {
-  it('the heading is the same, and true, in both variants', async () => {
-    const texts: string[] = [];
-    for (const variant of ['review', 'summary']) {
-      const w = await openApp(variant), { p } = w;
-      await p.locator('#f-anon').check();
-      await p.getByRole('link', { name: 'Use a sample statement' }).click();
-      await p.locator('.pv').waitFor();
-      expect(await p.locator('.pv').getAttribute('data-variant')).toBe(variant);
-      texts.push(await p.locator('#modal h2').first().innerText());
-      await p.context().close();
-    }
-    expect(texts[0]).toBe(texts[1]);
-    expect(texts[0]).toBe('Check what leaves your device');
-    expect(texts[0]).not.toMatch(/all that leaves|only the cleaned list/i);
+  it('the heading of the review screen is true', async () => {
+    const w = await openApp(), { p } = w;
+    await p.locator('#f-anon').check();
+    await p.getByRole('link', { name: 'Use a sample statement' }).click();
+    await p.locator('.pv').waitFor();
+    const text = await p.locator('#modal h2').first().innerText();
+    expect(text).toBe('Check what leaves your device');
+    expect(text).not.toMatch(/all that leaves|only the cleaned list/i);
+    await p.context().close();
   });
 
   it('read errors carry no file name (the pilot stores them); the index says which file, and the page adds the name on its own screen', async () => {
@@ -283,7 +263,6 @@ describe('other statement files on the default path: turned into rows on the dev
   it('an Excel workbook: its first worksheet as CSV; the server reads the debit column', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [{ name: 'Umsaetze.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(workbook()) }]);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.csvs[0]!;
     expect(sent.split('\n')[2]).toBe('Buchungsdatum,Text,Belastung,Gutschrift');
@@ -298,7 +277,6 @@ describe('other statement files on the default path: turned into rows on the dev
   it('a camt.053 XML statement: one row per booking with Debit and Credit, no owner, no question about the sign', async () => {
     const w = await openApp(), { p } = w;
     await choose(p, [{ name: 'camt053.xml', mimeType: 'application/xml', buffer: Buffer.from(camt053(sixEntries)) }]);
-    await passAd(p);
     await p.locator('.row').first().waitFor();
     const sent = w.audits[0]!.csvs[0]!;
     expect(sent.split('\n')[0]).toBe('Date,Description,Debit,Credit,Currency');
@@ -323,9 +301,7 @@ describe('other statement files on the default path: turned into rows on the dev
     expect(await p.locator('.err').count()).toBe(0);
     expect(await p.locator('#f-drop').getAttribute('aria-label')).toBe('Choose one or more bank statements: CSV, Excel, camt XML, PDF or a photo');
     await p.getByRole('button', { name: 'Read my statement' }).click();
-    await p.locator('.adframe').waitFor({ timeout: 85_000 });   // text recognition first, then the read starts
-    await passAd(p);
-    await p.locator('.row').first().waitFor();
+    await p.locator('.row').first().waitFor({ timeout: 85_000 });   // text recognition first, then the read
     expect(w.audits[0]!.csvs[0]).toMatch(/^Date,Description,Amount\n14\.01\.2026,NETFLIX\.COM,-18\.90/);
     expect(await anonCalls(p)).toEqual([]);
     await p.context().close();

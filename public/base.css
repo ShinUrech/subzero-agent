@@ -42,8 +42,7 @@ body .logo > span:last-child::first-letter { text-transform:uppercase; }
 body .logo b { color:inherit; font-weight:inherit; }
 body .mark { width:24px; height:24px; border-radius:0; background:none; box-shadow:none; }
 body .mark svg { width:24px; height:24px; stroke:var(--night); stroke-width:2; }
-body .pill, body .badge { border:1px solid var(--line-strong); border-radius:var(--r-s); background:none; color:var(--ink2); }
-body .badge { background:var(--tint); color:var(--brand); }
+body .pill { border:1px solid var(--line-strong); border-radius:var(--r-s); background:none; color:var(--ink2); }
 body .acct-chip { border:1px solid var(--line-strong); border-radius:var(--r-s); background:var(--tint); color:var(--brand); font-weight:var(--fw-strong); }
 @media (hover:hover) { body .acct-chip:hover { background:var(--ghost-hover); border-color:var(--brand); } }
 body .total { color:var(--ink2); font-size:var(--fs-lead); margin:var(--s2) 0 var(--s6); }
@@ -75,9 +74,9 @@ body .legal a { display:inline-flex; align-items:center; min-height:var(--tap); 
 
 /* Press feedback starts on pointer-down: scale .97 in 100ms, transform only. Colour/shadow steps ease in 200ms.
    :where() keeps the specificity at zero, so a component can still set its own colours. */
-:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, summary, .acct a, .alt a) {
+:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .opt, .radio, .drop, summary, .acct a, .alt a) {
   transition:transform var(--d-press) var(--ease), background-color var(--d-fade) ease, color var(--d-fade) ease, border-color var(--d-fade) ease, box-shadow var(--d-fade) ease, opacity var(--d-fade) ease; }
-:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, .acct a):active { transform:scale(.97); transition-duration:var(--d-press); }
+:where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .opt, .radio, .drop, .acct a):active { transform:scale(.97); transition-duration:var(--d-press); }
 :where(summary):active { opacity:.7; }
 :where(button, input, textarea, select):disabled, [aria-disabled=true] { opacity:var(--disabled); cursor:not-allowed; }
 :where(button):disabled:active { transform:none; }
@@ -87,14 +86,13 @@ body .legal a { display:inline-flex; align-items:center; min-height:var(--tap); 
   .btn-secondary:hover:not(:disabled) { background:var(--ghost-hover); }
   .btn-ghost:hover:not(:disabled) { background:var(--tint); }
   .opt:hover:not(.on), .radio:hover { border-color:var(--brand); }
-  .offer:hover { text-decoration:underline; }
   summary:hover { color:var(--brand); }
 }
 
 /* Reduced motion: no scale, no slide, only opacity and colour. */
 @media (prefers-reduced-motion:reduce) {
-  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, .acct a):active { transform:none; opacity:.8; }
-  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .offer, .opt, .radio, .drop, summary, .acct a, .alt a) { transition-property:background-color,color,border-color,box-shadow,opacity; }
+  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .opt, .radio, .drop, .acct a):active { transform:none; opacity:.8; }
+  :where(button, .btn, .btn-secondary, .btn-ghost, .btnlink, .opt, .radio, .drop, summary, .acct a, .alt a) { transition-property:background-color,color,border-color,box-shadow,opacity; }
   html { scroll-behavior:auto; }
 }
 

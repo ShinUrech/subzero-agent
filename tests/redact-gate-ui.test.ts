@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { momentsSession } from './helpers/moments.js';
 
 // The final check on "Check what leaves your device" (public/privacy.js leakCheck / redactedPanel, public/app.js readRedacted): when the text that would be sent still
 // holds an IBAN, phone number, e-mail address, card or AHV number, "Find my subscriptions" is off, the screen says which kind on which line (never the value), and
@@ -33,11 +32,10 @@ async function openApp(audit: { status: number; body: unknown } = { status: 200,
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
   const p = await ctx.newPage();
   await p.clock.install();
-  await p.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>video</p>' }));
   await p.route('https://identitytoolkit.googleapis.com/**', (r) => r.fulfill(ok({ idToken: 'tok-u1', refreshToken: 'rt-1', expiresIn: '3600' })));
   await p.route('https://securetoken.googleapis.com/**', (r) => r.fulfill(ok({ id_token: 'tok-u1', refresh_token: 'rt-1', expires_in: '3600' })));
   await p.route('**/api/config', (r) => r.fulfill(ok({ firebaseApiKey: 'test-key' })));
-  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession([]) })));
+  await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org' })));
   await p.route('**/api/event', (r) => { events.push(JSON.parse(r.request().postData() ?? '{}')); return r.fulfill(ok({ ok: true })); });
   await p.route('**/api/subs', (r) => r.fulfill(r.request().method() === 'PUT' ? ok({ ok: true }) : ok({ subs: [] })));
   await p.route('**/api/audit', (r) => { audits.push({ body: JSON.parse(r.request().postData() ?? '{}'), headers: r.request().headers() }); return r.fulfill(ok(audit.body, audit.status)); });
@@ -61,7 +59,6 @@ async function review(p: Page, miss = '') {
   await p.getByRole('button', { name: 'Read my statement' }).click();
   await p.locator('.pv').waitFor();
 }
-const passAd = async (p: Page) => { await p.locator('.adframe').waitFor(); await p.clock.runFor(16_000); await p.getByRole('button', { name: 'Continue' }).click(); };
 const send = (p: Page) => p.getByRole('button', { name: 'Find my subscriptions' });
 const blocked = (events: Ev[]) => events.filter((e) => e.type === 'redact_blocked').map((e) => e.props);
 
@@ -71,7 +68,7 @@ describe('the final check on the review screen', () => {
     await review(p);
     expect(await p.locator('.pv-leak').count()).toBe(0);
     expect(await send(p).isDisabled()).toBe(false);
-    await send(p).click(); await passAd(p);
+    await send(p).click();
     await p.locator('.row').first().waitFor();
     expect(audits).toHaveLength(1);
     expect(blocked(events)).toEqual([]);
@@ -123,16 +120,6 @@ describe('the final check on the review screen', () => {
     expect(events.filter((e) => e.type === 'privacy_review').map((e) => e.props.stopped)).toEqual([true]);
   });
 
-  it('the summary screen (the other group) is stopped the same way: the exact text opens, Send is off', async () => {
-    const { p } = await openApp();
-    await p.route('**/api/session', (r) => r.fulfill(ok({ email: 'ada@example.org', adFree: false, arm: 'p390', priceChf: 3.9, ...momentsSession([], { variant: 'summary' }) })));
-    await p.reload(); await p.getByRole('button', { name: 'Read my statement' }).waitFor();
-    await review(p, '\n2026-10-20,Twint an +41 79 555 01 23,-5.00');
-    expect(await p.locator('.pv').getAttribute('data-variant')).toBe('summary');
-    expect(await send(p).isDisabled()).toBe(true);
-    expect(await p.locator('.pv-ln.bad').count()).toBe(1);
-  });
-
   it('the sentence under the box says what the check is, and that it cannot see names or addresses', async () => {
     const { p } = await openApp();
     const note = await p.locator('#f-anon-note').innerText();
@@ -146,7 +133,7 @@ describe('the server stops it (422 residual_pii)', () => {
   it('says which kind and line in plain words, never a value, and the person is back on the upload screen', async () => {
     const { p, audits, events } = await openApp({ status: 422, body: { error: 'residual_pii', kinds: ['iban', 'phone'], lines: [3, 9] } });
     await review(p);
-    await send(p).click(); await passAd(p);
+    await send(p).click();
     const err = p.locator('.err').filter({ hasText: 'last check' }).first();
     await err.waitFor();
     const msg = await err.innerText();
